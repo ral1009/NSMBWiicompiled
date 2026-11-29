@@ -46,7 +46,9 @@ inline uint32_t PpcCrLogicalResident(
         case 3: result = ~(a & b) & 1u; break;
         case 4: result = a & b; break;
         case 5: result = ~(a ^ b) & 1u; break;
-        case 6: result = (~a & 1u) | b; break;
+        // crorc: a | ~b (the second operand is complemented). Was (~a) | b until 2026-11-29; fixed
+        // upstream in WiiCompiled #420. NSMBW's translated code had no call to it (2026-11-18 grep).
+        case 6: result = a | (~b & 1u); break;
         case 7: result = a | b; break;
     }
     return PpcCrSetBitResident(cr, bt, result);
