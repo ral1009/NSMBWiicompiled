@@ -4,7 +4,7 @@
 
 ---
 
-**New Super Mario Bros. Wii as a native Windows game.** Play the PAL or USA version in high resolution, widescreen or ultrawide, at up to 240 fps, with keyboard or any gamepad, Dolphin HD texture packs, any character and up to four players. No emulator needed.
+**New Super Mario Bros. Wii as a native Windows game.** Play the PAL or USA version in high resolution, widescreen or ultrawide, at up to 240 fps, in any language your disc has, with keyboard or any gamepad, Dolphin HD texture packs, any character and up to four players. No emulator needed.
 
 <p align="center">
   <img src="docs/images/hero.jpg" alt="The title screen in widescreen at high resolution" width="800">
@@ -20,6 +20,7 @@
 - [How to install](#how-to-install)
 - [Features](#features)
 - [Controls](#controls)
+- [Future plans](#future-plans)
 - [Known issues](#known-issues)
 - [FAQ](#faq)
 - [Building from source](#building-from-source)
@@ -55,9 +56,15 @@ Press **F10**, or choose **Options** in the pause menu or the world-map menu. Th
 - **Graphics:** windowed, borderless or fullscreen; resolution from native (528p) up to 6K; aspect ratio (16:9, an experimental 21:9, or the game's own letterboxed 4:3); frame interpolation; HD textures
 - **Audio:** separate volumes for music, sound effects and menu sounds
 - **Controls:** pick which controller each player uses, and rebind any button, including to combinations such as L + R
-- **System:** the game's language (any the disc has; the options menu follows it in English, French, German, Spanish or Italian), the title screen's look (grass, desert, snow, beach, forest, mountain, sky, lava, underground, underwater, or a random one each time, the default), the power-up freeze, FPS counter, the Wii's CRT anti-flicker blur (copy filter, off by default), and Quit game (select it twice; progress since your last save is lost). On the title screen, + twice also quits
+- **System:** the game's language, the title screen's look, the power-up freeze, an FPS counter, the Wii's CRT anti-flicker blur (copy filter, off by default), and **Quit game**
 
-To quit, press **+** twice on the title screen (the first press shows a prompt), or close the window.
+To quit: press **+** (keyboard: **=** or **Esc**) twice on the title screen (the first press shows a prompt), select **Quit game** twice in the options menu, or close the window. Progress since your last save is lost, as on the Wii.
+
+### Your disc's languages
+Choose **Language** in the options menu (System) and restart: English, French, German, Spanish or Italian, whichever your disc has (the PAL disc has all five, the USA disc English, French and Spanish). The options menu follows the same language.
+
+### Title screen biomes
+The title screen's flat grass level can be desert, snow, beach, forest, mountain, sky, lava, underground or underwater, each with its world's own background and lighting. By default a random one is picked each time the title loads; choose one, or Grass for the original, under **Title screen** in the options menu (System).
 
 ### High resolution and widescreen
 Render at up to 6K (3456 rows, 6.5 times the Wii's native 528). Pick a preset by height: 528p (native), 720p, 1080p, 1440p, 4K, 5K, 6K, or Auto to match the window. The game logic still runs at 60 fps like the original. **Frame interpolation** adds in-between frames for 120, 180 or 240 fps on high-refresh monitors, or **Match display** to follow your monitor's exact refresh rate.
@@ -135,7 +142,8 @@ Later:
 - The other game versions (Japan, Korea, PAL and USA revision 2)
 - Full-screen 4:3 and 16:10
 - Extended levels in ultrawide (so narrow rooms show more instead of zooming in)
-- Android, Linux and Mac
+- A native Linux version ([AppImage](https://github.com/ral1009/NSMBWiicompiled/pull/7), by RivierGrullon); until then, use Proton (see [FAQ](#faq))
+- Android and Mac
 
 ## Known issues
 - **Brief stutters the first time you see a new area.** The game ships with about 2,000 prepared shaders collected from playing through the worlds, but not every area is covered yet; anything missing is compiled on first visit, saved, and does not stutter again.
@@ -143,8 +151,9 @@ Later:
 - **5K and 6K are not available with frame interpolation on**, because they ran badly on the hardware tested.
 - **No Wii Remote support.** Use a keyboard or gamepad.
 - Only the PAL and USA discs, revision 1, are supported.
-- **Do not keep your disc image inside the game's `disc` folder (v0.3.0 and earlier).** Picking an image stored there deleted it while extracting (issue #10, fixed after 0.3.0). Keep the image anywhere else, and re-copy it if it was lost.
-- **The USA version is new.** Please report anything that differs from the PAL version.
+- **v0.3.0 and earlier deleted a disc image kept inside the game's `disc` folder** when you picked it (issue #10, fixed in 0.3.1). If you used one of those versions that way, re-copy the image.
+- **With an HD texture pack, text is only in HD in English.** Each language has its own font files, and packs are made for the English ones.
+- **The USA version is newer and less tested than PAL.** Please report anything that differs from the PAL version.
 - **The compatibility build for CPUs without AVX2 has not been tested on such a CPU yet.** It is chosen automatically; please report how it runs.
 
 ## FAQ
@@ -159,7 +168,10 @@ The PAL release (SMNP01) and the USA release (SMNE01), both revision 1. The game
 In `%LOCALAPPDATA%\WiiCompiled\`: settings in `Config.toml`, controls in `nsmbw_controls.ini`, and the save in `NAND\title\00010004\534d4e50\wiimj2d.sav` (PAL) or `...\534d4e45\wiimj2d.sav` (USA); the two versions keep separate saves. To keep everything inside the game folder instead, put an empty file named `portable.txt` next to `NSMBWCompiled.exe`. Saves and settings then go to a `UserData` folder there.
 
 #### It runs slowly on my laptop. What should I change?
-Lower the resolution first. On an Intel Iris Xe laptop, 528p and 792p (the old 1x and 1.5x settings) hold 180 fps with frame interpolation, 1056p (2x) holds 120 and 2112p (4x) holds 60. Keep the game window in front, since a covered window can run noticeably slower.
+Lower the resolution first. On an Intel Iris Xe laptop (measured before the presets were renamed), 528p and 792p held 180 fps with frame interpolation, 1056p held 120 and 2112p held 60; pick the preset at or below the height that suits you. Keep the game window in front, since a covered window can run noticeably slower.
+
+#### Does it run on Linux or the Steam Deck?
+Run the Windows version through Proton or Wine; it uses Vulkan there by default. It has not been tested on a Steam Deck. A native Linux AppImage is planned.
 
 #### Something broke. Where is the log?
 `nsmbw_data\NSMBWCompiled.log` next to the game. Include it if you [open an issue](https://github.com/ral1009/NSMBWiicompiled/issues).
@@ -172,6 +184,7 @@ You don't need to build anything to play. To build the port yourself or work on 
 - [aurora](https://github.com/encounter/aurora), which draws the game's graphics on modern GPUs
 - [Dolphin](https://github.com/dolphin-emu/dolphin)'s `DolphinTool`, which extracts your disc image (GPLv2+)
 - Button prompt art: [Kenney's Input Prompts](https://kenney.nl/assets/input-prompts) (CC0)
+- Contributors: RivierGrullon (native Linux launcher, [#7](https://github.com/ral1009/NSMBWiicompiled/pull/7)), ElAmine01 (language option, [#11](https://github.com/ral1009/NSMBWiicompiled/pull/11))
 - Repository art (Will be added to game): [POOTERMAN](https://www.deviantart.com/pooterman)
 
 This is a student project, made with AI assistance. Licensed under [GPL-3.0](LICENSE); third-party licenses are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
