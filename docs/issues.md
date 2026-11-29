@@ -1157,6 +1157,13 @@ the affected translations and shard manifest. Both map to the same USA addresses
 - **Verified (2026-11-29, portable copy, PAL, 21:9):** walking through 2-2's start, the background matches 16:9 at every screenshot (`bg219f_*` vs `bg169_*`); 1-1 and the World 1 map at 21:9 look as before (`reg219_*`). The title screen at 21:9 was not caught on screen in that run.
 - **Scope:** General to the ultrawide squeeze (aurora); the corner-viewport trick is NSMBW's (EGG post effects).
 
+## 2026-11-29 — Underwater title: stale picture for half a second
+
+- **Symptom:** with F10 > System > Title screen = Underwater, the title first showed a smeared, magnified picture of the seafloor tiles, green ground and no water tint for about half a second, then looked right (developer report, 16:9 and 21:9).
+- **Root cause:** the water (`AC_BG_WATER`, sprite 138) redraws a capture of the screen. Its first frames read that capture before it holds the scene. Ruled out: the HD pack (same with it off), and the water appearing late (without the water sprite the background is right). 1-4 has the same water, but there its first frames sit under the black course-in screen: 40 ms captures of 1-4's entry were correct from the first visible frame. The title's circle wipe starts at once, so they show.
+- **Fix:** `nsmbw_title_biome::Draw` (called from the options menu's per-frame draw) keeps the underwater title black for 0.75 s from the scene's start, then fades in over 0.2 s. Verified with 80 ms captures: black, then a fade into the correct water.
+- **Scope:** NSMBW-specific (our title-screen biomes). The timing is fixed rather than tied to the water being ready; a much slower load could still show the end of it.
+
 ## Open / unconfirmed items
 
 Not fixed, or fixed by a guess. Listed so the scope split later does not miss them.

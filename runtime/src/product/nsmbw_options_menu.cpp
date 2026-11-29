@@ -5,12 +5,15 @@
 #include "nsmbw_va.h"  // NSMBW_VA / NSMBW_FUNC: guest addresses are PAL rev 1, mapped per version
 #include "nsmbw_options_menu.h"
 
+#include "aurora_events.h"
+
 #include "nsmbw_button_glyphs.h"
 #include "nsmbw_controls.h"
 #include "nsmbw_menu_art.h"
 #include "nsmbw_menu_draw.h"
 #include "nsmbw_menu_text.h"
 #include "nsmbw_movie_skip.h"
+#include "nsmbw_title_biome.h"
 #include "nsmbw_title_quit.h"
 
 #include "memory.h"
@@ -48,16 +51,20 @@ using nsmbw_menu_text::Fmt;
 using nsmbw_menu_text::T;
 
 constexpr draw::Color kNumberTop = Rgb(255, 255, 0), kNumberBottom = Rgb(20, 220, 0); // T_worldNum_00
-constexpr std::array<const char*, 4> kTabs = {"Graphics", "Audio", "Controls", "Advanced"};
+constexpr std::array<const char*, 4> kTabs = {"Graphics", "Audio", "Controls", "System"};
 constexpr std::array<float, 5> kRowY = {50, 20, -10, -40, -70};
+// A tab with six rows (System, since the title-screen biome, 2026-11-29) packs them 25 apart in the
+// same band: a selected button (21 drawn 1.13x, ~24 high) then just clears its neighbours.
+constexpr std::array<float, 6> kRowY6 = {52, 27, 2, -23, -48, -73};
+float RowY(size_t row, size_t rows) { return rows > kRowY.size() ? kRowY6[row] : kRowY[row]; }
 constexpr int kControlsTab = 2;
 
-enum class Kind { Picker, Toggle, Slider, Player };
+enum class Kind { Picker, Toggle, Slider, Player, Action };
 
 struct Row {
     std::string label;
     Kind kind = Kind::Picker;
-    std::vector<std::string> options; // Picker: shown values
+    std::vector<std::string> options; // Picker: shown values; Action: its button's text
     int value = 0;                    // Picker: option index; Toggle: 0 / 1; Slider: percent
     std::function<void(int)> set;     // applies a new value; empty = read only
     std::function<bool(int)> allowed; // Picker: options that may be chosen (all when empty)
@@ -85,7 +92,12 @@ struct State {
     SDL_JoystickID heldPad = 0;
     int heldButton = -1;
     std::array<int, 2> stick{}; // last left-stick direction (x, y), for edge detection
+    // System > Quit game: the first Select arms it (the button asks to confirm), a second one quits.
+    // Moving off the row, changing tab or closing disarms it.
+    bool quitArmed = false;
 } g;
+
+void LogMenu(const char* what, const char* why); // below
 
 std::vector<Row> BuildRows(int tab) {
     std::vector<Row> rows;
@@ -187,6 +199,16 @@ std::vector<Row> BuildRows(int tab) {
             language.note = T("Applies after a restart");
             rows.push_back(std::move(language));
         }
+        // The title screen's level in another world's look, or a random one each time
+        // (nsmbw_title_biome.cpp). Hidden when the disc's title course couldn't be rebuilt.
+        if (nsmbw_title_biome::Available()) {
+            Row biome{T("Title screen"), Kind::Picker};
+            for (int i = 0; i < nsmbw_title_biome::ChoiceCount(); ++i) biome.options.push_back(T(nsmbw_title_biome::ChoiceLabel(i)));
+            biome.value = nsmbw_title_biome::ChoiceIndex();
+            biome.set = [](int v) { nsmbw_title_biome::SetChoiceIndex(v); };
+            biome.note = T("Shown the next time the title screen loads");
+            rows.push_back(std::move(biome));
+        }
         // On = the game's own freeze while a player grows or shrinks; off = the level keeps moving,
         // as the game itself does when its "player game stop" flag is clear (nsmbw_power_up_freeze.cpp).
         rows.push_back({T("Power-up freeze"), Kind::Toggle, {}, settings::PowerUpFreeze() ? 1 : 0,
@@ -195,6 +217,22 @@ std::vector<Row> BuildRows(int tab) {
         rows.push_back({T("Show FPS"), Kind::Toggle, {}, settings::ShowFps() ? 1 : 0, [](int v) { settings::SetShowFps(v != 0); }});
         rows.push_back({T("Copy filter"), Kind::Toggle, {}, settings::CopyFilterDisabled() ? 0 : 1,
                         [](int v) { settings::SetCopyFilterDisabled(v == 0); }});
+        // Quit game (developer request, 2026-11-29; the title's + + is the other way out). Exits the
+        // way the window's close button does (ExitForAuroraWindowClose): nothing is saved, so progress
+        // since the last save is lost, which the note says. Last row: the tab holds five.
+        {
+            Row quit{T("Quit game"), Kind::Action, {g.quitArmed ? T("Confirm") : T("Quit")}};
+            quit.set = [](int) {
+                if (!g.quitArmed) {
+                    g.quitArmed = true;
+                    return;
+                }
+                LogMenu("quit", "System tab");
+                ExitForAuroraWindowClose();
+            };
+            quit.note = g.quitArmed ? T("Select again to quit") : T("Progress since your last save is lost");
+            rows.push_back(std::move(quit));
+        }
         // Not shown (2026-11-18 audit, docs/MASTER_PLAN.md): "Skip draws while compiling" and "Audio
         // mixing thread". Neither made a measurable difference here (the shader cache is prewarmed at
         // boot, so nothing is usually compiling; the mixing thread saved ~0.7% of the game thread,
@@ -205,7 +243,7 @@ std::vector<Row> BuildRows(int tab) {
         break;
     }
     }
-    if (rows.size() > kRowY.size()) rows.resize(kRowY.size());
+    if (rows.size() > kRowY6.size()) rows.resize(kRowY6.size());
     return rows;
 }
 
@@ -361,6 +399,7 @@ void Open(const char* why, bool fromPause) {
     g.closing = false;
     g.openedAt = draw::Now();
     g.fromPause = fromPause;
+    g.quitArmed = false;
     g.heldKey = SDL_SCANCODE_UNKNOWN;
     g.heldButton = -1;
     g.stick = {};
@@ -412,6 +451,19 @@ void Change(int dx, bool select) {
             g.pressPending = select;
         }
         return;
+    case Kind::Action:
+        if (r.set && select) {
+            Play(kSndDecide);
+            g.pressPending = true;
+            if (g.quitArmed) {
+                // Quit after the button's press animation, as Rebind opens its screen.
+                g.afterPress = [set = r.set] { set(0); };
+                g.afterPressAt = draw::Now() + 8;
+            } else {
+                r.set(0);
+            }
+        }
+        return;
     case Kind::Slider:
         if (r.set && !select) {
             const int v = std::clamp(r.value + dx * 5, 0, 100);
@@ -457,6 +509,7 @@ void Move(int dy) {
     if (n == 0) return;
     int& f = g.focus[size_t(g.tab)];
     f = ((f + dy) % n + n) % n;
+    g.quitArmed = false;
     if (n > 1) Play(kSndCursor);
 }
 
@@ -464,6 +517,7 @@ void SwitchTab(int d) {
     const int n = int(kTabs.size());
     g.tab = ((g.tab + d) % n + n) % n;
     g.rebindFocused = false;
+    g.quitArmed = false;
     Play(kSndCursor);
 }
 
@@ -736,6 +790,13 @@ void DrawRow(const draw::Canvas& c, const Row& r, float y, bool focused) {
             if (focused && chosen) c.Cursor(x, y, size.x, size.y, 0.55f);
         }
         break;
+    case Kind::Action: {
+        const std::string& text = r.options.empty() ? std::string() : r.options[0];
+        if (focused && g.pressPending) c.Press(150, y, 160);
+        const ImVec2 size = c.Button(text, 150, y, 160, 21, focused, 17, false, true); // 160: selected (1.13x) it spans the toggles above
+        if (focused) c.Cursor(150, y, size.x + 4, size.y + 4, 0.55f);
+        break;
+    }
     case Kind::Slider: {
         const float cx = 128, w = 190, h = 14, pct = float(std::clamp(r.value, 0, 100)), fw = w * pct / 100;
         c.Rect(cx, y, w, h, Rgb(0, 0, 0, 150), Rgb(0, 0, 0, 150));
@@ -762,7 +823,7 @@ void DrawOptions(const draw::Canvas& c) {
     const std::vector<Row> rows = BuildRows(g.tab);
     int& focus = g.focus[size_t(g.tab)];
     focus = rows.empty() ? 0 : std::clamp(focus, 0, int(rows.size()) - 1);
-    for (size_t i = 0; i < rows.size(); ++i) DrawRow(c, rows[i], kRowY[i], int(i) == focus);
+    for (size_t i = 0; i < rows.size(); ++i) DrawRow(c, rows[i], RowY(i, rows.size()), int(i) == focus);
 
     c.Rect(0, -98, 540, 1.5f, Rgb(255, 255, 255, 70), Rgb(255, 255, 255, 70));
     // No description lines (turned down as too long, 2026-10-29); only a note that matters, such as
@@ -932,6 +993,25 @@ void RunScriptedOpenClose() {
         // NSMBW_OPTIONS_MENU_TEST_ROW=<n> puts the cursor on that row of the tab (tests the focused look).
         if (const char* row = std::getenv("NSMBW_OPTIONS_MENU_TEST_ROW")) g.focus[size_t(g.tab)] = std::atoi(row);
         step = 1;
+    } else if (step == 1 && t < closeAt) {
+        // NSMBW_OPTIONS_MENU_TEST_SELECT=<t>[,<t>...]: press Select at those times (same units as
+        // the open time), e.g. to arm and then use System > Quit game.
+        static std::vector<int> selects = [] {
+            std::vector<int> v;
+            if (const char* e = std::getenv("NSMBW_OPTIONS_MENU_TEST_SELECT")) {
+                for (const char* q = e; *q;) {
+                    v.push_back(std::atoi(q));
+                    while (*q && *q != ',') ++q;
+                    if (*q == ',') ++q;
+                }
+            }
+            return v;
+        }();
+        static size_t next = 0;
+        if (next < selects.size() && t >= selects[next]) {
+            ++next;
+            Change(0, true);
+        }
     } else if (step == 1 && t >= closeAt) {
         Close("test");
         step = 2;
@@ -946,6 +1026,7 @@ void Draw() noexcept {
         ClearHeldIfReleased();
         nsmbw_movie_skip::Draw();
         nsmbw_title_quit::Draw();
+        nsmbw_title_biome::Draw();
         return;
     }
     if (!art::Load()) { // logged once by Load; without the art there is nothing to draw with

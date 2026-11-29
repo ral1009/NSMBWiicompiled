@@ -646,6 +646,23 @@ bool ServeFile(const std::string& dvdPath, const fs::path& hostPath) {
     RT_LOG(RT_TAG_DVD) << "serving generated " << dvdPath << " (" << size << " bytes)" << std::endl;
     return true;
 }
+
+bool RetargetFile(const std::string& dvdPath, const fs::path& hostPath) {
+    const auto it = g_pathToEntry.find(NormalizePath(DvdFstContract::CanonicalizePath(dvdPath)));
+    if (it == g_pathToEntry.end() || it->second < 0 || it->second >= static_cast<int32_t>(g_fileEntries.size())) {
+        return false;
+    }
+    DVDFileEntry& entry = g_fileEntries[it->second];
+    std::error_code ec;
+    const auto size = fs::file_size(hostPath, ec);
+    // The guest sizes its buffer from the published FST entry, so only a file of the same size
+    // can take its place.
+    if (ec || entry.isDirectory || size != entry.size) {
+        return false;
+    }
+    entry.hostPath = hostPath;
+    return true;
+}
 } // namespace RuntimeDvd
 
 static void BuildAndPublishRuntimeFst() {

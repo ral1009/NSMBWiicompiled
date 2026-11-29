@@ -58,6 +58,10 @@ struct RuntimeUserConfig {
     // NSMBW: [game] language = "en" | "fr" | "de" | "es" | "it" | "auto" (the Windows display
     // language). Answers the game's SCGetLanguage (runtime/src/hle/sc.cpp); applies after a restart.
     std::optional<std::string> language;
+    // NSMBW: [game] title_biome = "grass" | "desert" | "snow" | "beach" | "forest" | "mountain" |
+    // "sky" | "lava" | "underground" | "underwater" | "random" (the default) - the title screen's
+    // level (nsmbw_title_biome.cpp).
+    std::optional<std::string> titleBiome;
     std::optional<bool> attenuateMusicWhenMediaPlays;
     std::optional<bool> networkEnabled;
     std::optional<std::string> nandRoot;
@@ -450,6 +454,7 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.audioMixWorker = FindConfigValue<bool>(document, "audio", "mix_worker");
     config.powerUpFreeze = FindConfigValue<bool>(document, "gameplay", "power_up_freeze");
     config.language = FindConfigValue<std::string>(document, "game", "language");
+    config.titleBiome = FindConfigValue<std::string>(document, "game", "title_biome");
     config.attenuateMusicWhenMediaPlays =
         FindConfigValue<bool>(document, "audio", "attenuate_music_when_media_plays");
     config.networkEnabled = FindConfigValue<bool>(document, "network", "enabled");
@@ -1015,6 +1020,14 @@ inline bool AudioMixWorkerEnabled(bool fallback = true) {
 }
 
 // Default on: the game's own behaviour.
+inline std::string TitleBiome(const std::string& fallback = "random") { // default since 2026-11-29
+    return Get().titleBiome.value_or(fallback);
+}
+inline bool SetTitleBiome(const std::string& value) {
+    Mutable().titleBiome = value;
+    return WriteSetting("game", "title_biome", FormatString(value));
+}
+
 inline bool PowerUpFreeze(bool fallback = true) {
     return Get().powerUpFreeze.value_or(fallback);
 }

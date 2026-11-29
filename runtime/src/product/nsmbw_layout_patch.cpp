@@ -26,11 +26,14 @@
 #include "nsmbw_layout_patch.h"
 
 #include "dvd_generated_files.h"
+#include "nsmbw_title_biome.h"
 #include "runtime_config.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -814,7 +817,178 @@ Bytes SwapAreas12(const Bytes& in) {
     return out;
 }
 
+// ---- Title-screen biomes (nsmbw_title_biome.cpp explains the design) -----------------------------
+
+// A course file (course1.bin) starts with 14 (offset, size) pairs, one per block (Reggie's layout).
+std::pair<uint32_t, uint32_t> CourseBlock(const Bytes& course, int block) {
+    Require(course.size() >= 14 * 8, "course header too short");
+    const uint32_t off = Get32(course, size_t(block) * 8), size = Get32(course, size_t(block) * 8 + 4);
+    Require(off + size <= course.size(), "course block out of range");
+    return {off, size};
+}
+
+// The title course with another world's look: `source` is that world's first course1.bin.
+Bytes TitleInBiome(const Bytes& titleArc, const Bytes& sourceArc, int sourceArea,
+                   const std::vector<nsmbw_title_biome::Decoration>& decorations,
+                   const std::vector<nsmbw_title_biome::Sprite>& sprites) {
+    Archive title = ReadArchive(titleArc);
+    Archive source = ReadArchive(sourceArc);
+    Bytes& course = File(title, "course/course1.bin");
+    const Bytes& from = File(source, "course/course" + std::to_string(sourceArea) + ".bin");
+    // Block 0: four 32-byte tileset names. Slots 0 (shared tiles; World 8 and underground areas have
+    // their own) and 1.
+    const auto [to0, toSize0] = CourseBlock(course, 0);
+    const auto [from0, fromSize0] = CourseBlock(from, 0);
+    Require(toSize0 >= 64 && fromSize0 >= 64, "tileset block too short");
+    std::copy(from.begin() + from0, from.begin() + from0 + 64, course.begin() + to0);
+    // Blocks 4 and 5: the top and bottom background, 24 bytes each (id, x/y scroll rates, y/x
+    // position, then three file numbers at +10). Only the file numbers are taken: the title's own
+    // scroll and position stay, since its camera is not the source course's.
+    for (const int block : {4, 5}) {
+        const auto [to, toSize] = CourseBlock(course, block);
+        const auto [src, srcSize] = CourseBlock(from, block);
+        Require(toSize >= 24 && srcSize >= 24, "background block too short");
+        std::copy(from.begin() + src + 10, from.begin() + src + 16, course.begin() + to + 10);
+    }
+    // Layer 1: 10-byte objects (tileset << 12 | object, x, y, w, h) up to 0xFFFF. Keep the ground
+    // (slot 1 objects 0 and 1); Pa1_nohara's grass tufts and flowers (41-51) give way to the
+    // biome's decorations, put where the tufts were.
+    Bytes& layer = File(title, "course/course1_bgdatL1.bin");
+    Bytes kept;
+    std::vector<uint16_t> spots;               // x of each grass decoration
+    uint16_t groundTop = 0, groundEnd = 0;     // object 0: the ground's top row and right end
+    for (size_t o = 0; o + 10 <= layer.size() && Get16(layer, o) != 0xFFFF; o += 10) {
+        const uint16_t id = Get16(layer, o);
+        if ((id >> 12) != 1 || (id & 0xFFF) <= 1) {
+            kept.insert(kept.end(), layer.begin() + o, layer.begin() + o + 10);
+            if (id == 0x1000) {
+                groundTop = Get16(layer, o + 4);
+                groundEnd = uint16_t(Get16(layer, o + 2) + Get16(layer, o + 6));
+            }
+        } else {
+            spots.push_back(Get16(layer, o + 2));
+        }
+    }
+    Require(groundTop > 3, "title ground not found");
+    std::sort(spots.begin(), spots.end());
+    spots.erase(std::unique(spots.begin(), spots.end()), spots.end());
+    uint16_t free = 0; // the first column not covered by a decoration placed already
+    for (size_t i = 0; i < spots.size() && !decorations.empty(); ++i) {
+        const uint16_t x = spots[i];
+        if (x < free) continue;
+        // A fixed scatter (the same every launch): the spot's column picks the decoration.
+        const auto& d = decorations[(size_t(x) * 7u + i) % decorations.size()];
+        if (x + d.width > groundEnd) continue;
+        Bytes obj(10);
+        Put16(obj, 0, uint16_t(0x1000 | d.object));
+        Put16(obj, 2, x);
+        Put16(obj, 4, uint16_t(groundTop - d.height));
+        Put16(obj, 6, d.width);
+        Put16(obj, 8, d.height);
+        kept.insert(kept.end(), obj.begin(), obj.end());
+        free = uint16_t(x + d.width + 1); // a free column between neighbours
+    }
+    kept.push_back(0xFF);
+    kept.push_back(0xFF);
+    layer = std::move(kept);
+    // Block 9, the zones (24 bytes each): +8 is the lighting the zone gives actors, the runners
+    // included (World 8's 0x12 tints them red as in its courses). Taken from the source's first zone.
+    {
+        const auto [toZone, toZoneSize] = CourseBlock(course, 9);
+        const auto [fromZone, fromZoneSize] = CourseBlock(from, 9);
+        if (toZoneSize >= 24 && fromZoneSize >= 24) {
+            std::copy(from.begin() + fromZone + 8, from.begin() + fromZone + 10, course.begin() + toZone + 8);
+        }
+    }
+    // Blocks 7 (sprites: type, x, y, six parameter bytes, zone, layer, two spare; 0xFFFFFFFF at the
+    // end) and 8 (the sprite types to load: u16 + 2 spare each). The title's are empty; new ones go
+    // at the end of the file and the block table points there.
+    if (!sprites.empty()) {
+        Bytes list, load;
+        std::vector<uint16_t> types;
+        for (const auto& s : sprites) {
+            Bytes e(16, 0);
+            Put16(e, 0, s.type);
+            Put16(e, 2, s.x);
+            Put16(e, 4, s.y);
+            std::copy(std::begin(s.params), std::end(s.params), e.begin() + 6);
+            list.insert(list.end(), e.begin(), e.end());
+            if (std::find(types.begin(), types.end(), s.type) == types.end()) types.push_back(s.type);
+        }
+        list.insert(list.end(), {0xFF, 0xFF, 0xFF, 0xFF});
+        for (const uint16_t t : types) {
+            Bytes e(4, 0);
+            Put16(e, 0, t);
+            load.insert(load.end(), e.begin(), e.end());
+        }
+        for (const auto& [block, data] : {std::pair<int, const Bytes*>{7, &list}, {8, &load}}) {
+            course.resize((course.size() + 3) & ~size_t(3), 0);
+            Put32(course, size_t(block) * 8, uint32_t(course.size()));
+            Put32(course, size_t(block) * 8 + 4, uint32_t(data->size()));
+            course.insert(course.end(), data->begin(), data->end());
+        }
+    }
+    return WriteArchive(title);
+}
+
+void GenerateTitleBiomes() {
+    namespace tb = nsmbw_title_biome;
+    const fs::path titleHost = RuntimeDvd::HostPathFor("/Stage/01-40.arc");
+    const auto title = titleHost.empty() ? std::nullopt : ReadFile(titleHost);
+    if (!title) {
+        std::fprintf(stderr, "[nsmbw][title] /Stage/01-40.arc not found; title biomes off\n");
+        return;
+    }
+    std::vector<Bytes> variants;
+    try {
+        variants.push_back(*title); // grass: the disc's own title, decorations and all
+        for (int i = 1; i < tb::BiomeCount(); ++i) {
+            // NSMBW_DEBUG_TITLE_SOURCE=<biome>=<course>[,...] (e.g. lava=08-06): take that biome's look
+            // from another course, to compare candidates.
+            std::string stage = tb::BiomeStage(i);
+            if (const char* e = std::getenv("NSMBW_DEBUG_TITLE_SOURCE")) {
+                const std::string spec = std::string(",") + e + ",", key = std::string(",") + tb::BiomeKey(i) + "=";
+                if (const auto at = spec.find(key); at != std::string::npos) {
+                    const auto from = at + key.size();
+                    stage = "/Stage/" + spec.substr(from, spec.find(',', from) - from) + ".arc";
+                }
+            }
+            const fs::path host = RuntimeDvd::HostPathFor(stage);
+            const auto source = host.empty() ? std::nullopt : ReadFile(host);
+            Require(source.has_value(), "a biome's course is missing");
+            variants.push_back(TitleInBiome(*title, *source, tb::BiomeArea(i), tb::BiomeDecorations(i), tb::BiomeSprites(i)));
+        }
+    } catch (const Failure& f) {
+        std::fprintf(stderr, "[nsmbw][title] title biomes off: %s\n", f.what.c_str());
+        return;
+    }
+    // One size for all (zero padding after the archive's last file), so any of them can stand in
+    // for the published entry.
+    size_t size = 0;
+    for (const Bytes& v : variants) size = std::max(size, v.size());
+    const fs::path dir = RuntimeConfigFile::ApplicationDataDirectory() / "generated";
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    std::vector<fs::path> files;
+    for (int i = 0; i < tb::BiomeCount(); ++i) {
+        Bytes& v = variants[size_t(i)];
+        v.resize(size, 0);
+        const fs::path out = dir / (std::string("title_") + tb::BiomeKey(i) + ".arc");
+        std::ofstream f(out, std::ios::binary | std::ios::trunc);
+        f.write(reinterpret_cast<const char*>(v.data()), std::streamsize(v.size()));
+        if (!f) {
+            std::fprintf(stderr, "[nsmbw][title] cannot write %s; title biomes off\n", out.string().c_str());
+            return;
+        }
+        files.push_back(out);
+    }
+    if (!RuntimeDvd::ServeFile("/Stage/01-40.arc", files[0])) return;
+    tb::SetVariants(std::move(files));
+    std::fprintf(stderr, "[nsmbw][title] %d title biomes ready (%zu bytes each)\n", tb::BiomeCount(), size);
+}
+
 void GenerateFiles() {
+    GenerateTitleBiomes();
     if (const char* stage = std::getenv("NSMBW_DEBUG_SWAP_AREAS"); stage != nullptr && *stage != 0) {
         std::string name = stage;
         if (const auto colon = name.find(':'); colon != std::string::npos) {

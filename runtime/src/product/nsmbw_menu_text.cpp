@@ -39,7 +39,7 @@ constexpr Entry kEntries[] = {
     {"Graphics", "Grafik", "Graphismes", "Gráficos", "Grafica"},
     {"Audio", "Audio", "Son", "Sonido", "Audio"},
     {"Controls", "Steuerung", "Commandes", "Controles", "Comandi"},
-    {"Advanced", "Erweitert", "Avancé", "Avanzado", "Avanzate"},
+    {"System", "System", "Système", "Sistema", "Sistema"},
     {"Select", "Auswählen", "Choisir", "Elegir", "Scegli"},
     {"Back", "Zurück", "Retour", "Atrás", "Indietro"},
     {"On", "An", "Oui", "Sí", "Sì"},
@@ -83,7 +83,7 @@ constexpr Entry kEntries[] = {
     {"Wii Remote (original)", "Wii-Fernbedienung (Original)", "Wiimote (original)", "Mando de Wii (original)", "Telecomando Wii (originale)"},
     {" (connected)", " (verbunden)", " (connectée)", " (conectado)", " (collegato)"},
 
-    // Advanced
+    // System
     {"Language", "Sprache", "Langue", "Idioma", "Lingua"},
     {"English", "Englisch", "Anglais", "Inglés", "Inglese"},
     {"German", "Deutsch", "Allemand", "Alemán", "Tedesco"},
@@ -95,6 +95,23 @@ constexpr Entry kEntries[] = {
     {"Off: the level keeps moving while Mario changes size", "Aus: Das Level läuft beim Verwandeln weiter", "Non : pas de pause quand Mario change", "No: el nivel no se detiene al transformarse", "No: niente pausa quando Mario cambia"},
     {"Show FPS", "FPS anzeigen", "Afficher les FPS", "Mostrar FPS", "Mostra FPS"},
     {"Copy filter", "Kopierfilter", "Filtre de copie", "Filtro de copia", "Filtro di copia"},
+    {"Title screen", "Titelbild", "Écran titre", "Pantalla de título", "Schermata del titolo"},
+    {"Grass", "Wiese", "Prairie", "Pradera", "Prateria"},
+    {"Desert", "Wüste", "Désert", "Desierto", "Deserto"},
+    {"Snow", "Schnee", "Neige", "Nieve", "Neve"},
+    {"Beach", "Strand", "Plage", "Playa", "Spiaggia"},
+    {"Forest", "Wald", "Forêt", "Bosque", "Foresta"},
+    {"Mountain", "Berge", "Montagne", "Montaña", "Montagna"},
+    {"Sky", "Himmel", "Ciel", "Cielo", "Cielo"},
+    {"Lava", "Lava", "Lave", "Lava", "Lava"},
+    {"Underground", "Untergrund", "Souterrain", "Subterráneo", "Sotterraneo"},
+    {"Underwater", "Unterwasser", "Sous l'eau", "Submarino", "Sott'acqua"},
+    {"Random", "Zufällig", "Aléatoire", "Aleatorio", "Casuale"},
+    {"Shown the next time the title screen loads", "Beim nächsten Titelbild sichtbar", "Visible au prochain écran titre", "Se verá en la próxima pantalla de título", "Visibile alla prossima schermata del titolo"},
+    {"Quit game", "Spiel beenden", "Quitter le jeu", "Salir del juego", "Esci dal gioco"},
+    {"Quit", "Beenden", "Quitter", "Salir", "Esci"},
+    {"Progress since your last save is lost", "Nicht Gespeichertes geht verloren", "Toute progression non sauvegardée est perdue", "Se pierde lo que no se haya guardado", "I progressi non salvati vanno persi"},
+    {"Select again to quit", "Zum Beenden erneut wählen", "Choisir à nouveau pour quitter", "Elige de nuevo para salir", "Scegli di nuovo per uscire"},
 
     // Bindings screen ("Player N buttons", drawn in the Mario font)
     {"Player %d buttons", "Spieler %d: Tasten", "Touches joueur %d", "Botones jugador %d", "Tasti giocatore %d"},

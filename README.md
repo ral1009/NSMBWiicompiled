@@ -55,7 +55,7 @@ Press **F10**, or choose **Options** in the pause menu or the world-map menu. Th
 - **Graphics:** windowed, borderless or fullscreen; resolution from native (528p) up to 6K; aspect ratio (16:9, an experimental 21:9, or the game's own letterboxed 4:3); frame interpolation; HD textures
 - **Audio:** separate volumes for music, sound effects and menu sounds
 - **Controls:** pick which controller each player uses, and rebind any button, including to combinations such as L + R
-- **Advanced:** the game's language (any the disc has; the options menu follows it in English, French, German, Spanish or Italian), the power-up freeze, FPS counter, and the Wii's CRT anti-flicker blur (copy filter, off by default)
+- **System:** the game's language (any the disc has; the options menu follows it in English, French, German, Spanish or Italian), the title screen's look (grass, desert, snow, beach, forest, mountain, sky, lava, underground, underwater, or a random one each time, the default), the power-up freeze, FPS counter, the Wii's CRT anti-flicker blur (copy filter, off by default), and Quit game (select it twice; progress since your last save is lost). On the title screen, + twice also quits
 
 To quit, press **+** twice on the title screen (the first press shows a prompt), or close the window.
 
@@ -95,7 +95,7 @@ After choosing the number of players, every player, player 1 included, picks Mar
 - The Wii Remote strap and "hold the remote sideways" screens are skipped.
 - The opening cutscene and hint movies can be skipped: press **-** once to show the prompt, then again to skip.
 - The options menu pauses the whole game, sound and hint-movie replays included.
-- **Optional: no power-up freeze.** The game stops everything for about a second while a player grows, shrinks or changes power-up, and while another player dies. Turn off **Power-up freeze** in the options menu (Advanced) and the level keeps moving. On by default.
+- **Optional: no power-up freeze.** The game stops everything for about a second while a player grows, shrinks or changes power-up, and while another player dies. Turn off **Power-up freeze** in the options menu (System) and the level keeps moving. On by default.
 - **Save backups.** Your save is copied to a `SaveBackups` folder each time you start the game; the last 10 copies are kept.
 
 ### Screenshots

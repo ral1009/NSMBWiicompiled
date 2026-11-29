@@ -16,4 +16,10 @@ void SetGeneratedFilesHook(GeneratedFilesHook hook) noexcept;
 std::filesystem::path HostPathFor(const std::string& dvdPath);
 // Inside the hook: serve `hostPath` for `dvdPath` from now on. False when it can't be read.
 bool ServeFile(const std::string& dvdPath, const std::filesystem::path& hostPath);
+
+// After DVDInit: serve another host file of exactly the same size for a published path (NSMBW's
+// title-screen biomes, nsmbw_title_biome.cpp). Reads look the host path up each time, so the next
+// read uses it. Call it only while nothing is reading that file: the path is swapped unlocked.
+// False when the path is unknown or the size differs.
+bool RetargetFile(const std::string& dvdPath, const std::filesystem::path& hostPath);
 } // namespace RuntimeDvd
