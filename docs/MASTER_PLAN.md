@@ -2054,3 +2054,21 @@ smbw.rvz`, `NSMBW_SETUP_IMAGE` pointing at it): the old build deleted the image;
   - **Verified:** screenshots of lava without rocks, underground, and underwater. Each logs its biome, with no faults. Underwater went from the title to the opening movie (profile 8) about 17 s in and back to the title, which is the title's normal idle cycle.
   - **Underwater's first frames:** the developer then saw a stale, magnified tile picture for about half a second before the water settled. The cause, the ruled-out alternatives and the fix are in docs/issues.md (2026-11-29, "Underwater title"). In short: the water's first frames read its screen capture before it is filled. In 1-4 those frames are under the course-in screen; on the title the wipe shows them. The underwater title is now held black for 0.75 s and then faded in.
 - Not checked: 21:9 (the title ground's edge fix with other tilesets), USA, the HD pack's tiles in other biomes, choosing the row by hand.
+
+## 2026-11-29 — 0.3.1 builds and package
+
+**What I did**
+- Ported the `crorc` fix from upstream WiiCompiled #420 (`630ce58`). `PpcCrLogicalResident` case 6, which is `crorc` in the translator's numbering (`PpcLifter.cs`), computed `~a | b`; `crorc` is `a | ~b`. Nothing in NSMBW is known to use it.
+- Version 0.3.1 in the exe's version resource and the package name (`447c527`).
+- Regenerated the USA tables (`gen_version_tables.py E1`) and the USA shard list. The USA native scan now includes `nsmbw_texture_buffer_pool.cpp` and `nsmbw_title_start.cpp`. The function map had no changes since the USA translation, so no re-translation was needed.
+- Built all six configurations from the committed `447c527`, with a clean tree: `build_nsmbw`, `build_nsmbw-E1`, `build_release`, `build_release-E1`, `build_release_compat`, `build_release_compat-E1`. No errors; 1.5-2 minutes each.
+- Packaged: `dist\NSMBWCompiled-v0.3.1-447c527.zip` (273 MB, 32 files, all four game DLLs, no missing-file warnings).
+
+**What I verified**
+- Extracted the zip twice into folders outside the repo, each with `portable.txt` and a copy of a test save. Each was set up with the launcher's scripted setup (`NSMBW_SETUP_FOLDER`): PAL from `NSMBW-Files`, USA from `C:\Emulation\roms\wii\DATA`. In both, the launcher wrote `dvd_root` and picked the matching DLL. The self-test reached the title (random biome: sky / underwater), the map and 1-1, with no `missing_target` or faults (screenshots).
+- The first PAL run stopped on the map: that save shows a prompt that the self-test's two map presses don't clear (the known case in CLAUDE.md). With `NSMBW_TEST_INPUT=3.1@200+3000=100/60:8` it entered 1-1.
+- This is the first USA run with the 11-29 changes (release build).
+
+**What's next**
+- The compat DLLs were packaged but not run (they load only on a CPU without AVX2, or with `MKW_FORCE_UNSUPPORTED_CPU=1`).
+- The developer's own play pass (several PAL worlds, 21:9, + to quit and Quit game by hand), then release notes.
