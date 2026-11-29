@@ -1168,6 +1168,8 @@ the affected translations and shard manifest. Both map to the same USA addresses
 
 Not fixed, or fixed by a guess. Listed so the scope split later does not miss them.
 
+- HD pack text only in English (2026-11-29, developer report; left as is by the developer's call). The pack's text art matches the English fonts (`EU/EngEU/Font`). Each language has its own fonts with different glyph sheets: the message font is 8 sheets of 1024x32 in English, 18 of 32x512 in French and 282 of 32x32 in German, and the Mario font file differs per language. So no other language's text matches the pack, in the game's menus and in F10. Fixing it needs HD sheets per language in the pack. For F10 only, the English HD glyphs could be used for every letter English has.
+
 
 - Compat exe (2026-11-14): never run on a pre-AVX2 CPU. The ~700 above-v2 instructions in the prebuilt Dawn/DXC DLLs are assumed to be CPU-dispatched, not proven (Intel SDE `-snb` would settle it). Speed on old hardware is unmeasured. Packaged since 2026-11-15 as compat DLLs for PAL and USA, chosen by the launcher.
 
