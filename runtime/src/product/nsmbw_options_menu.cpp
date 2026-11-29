@@ -9,7 +9,9 @@
 #include "nsmbw_controls.h"
 #include "nsmbw_menu_art.h"
 #include "nsmbw_menu_draw.h"
+#include "nsmbw_menu_text.h"
 #include "nsmbw_movie_skip.h"
+#include "nsmbw_title_quit.h"
 
 #include "memory.h"
 #include "runtime_config.h"
@@ -42,6 +44,8 @@ namespace draw = nsmbw_menu_draw;
 namespace settings = settings_overlay::settings;
 using draw::Align;
 using draw::Rgb;
+using nsmbw_menu_text::Fmt;
+using nsmbw_menu_text::T;
 
 constexpr draw::Color kNumberTop = Rgb(255, 255, 0), kNumberBottom = Rgb(20, 220, 0); // T_worldNum_00
 constexpr std::array<const char*, 4> kTabs = {"Graphics", "Audio", "Controls", "Advanced"};
@@ -87,18 +91,18 @@ std::vector<Row> BuildRows(int tab) {
     std::vector<Row> rows;
     switch (tab) {
     case 0: {
-        rows.push_back({"Display mode", Kind::Picker, {"Windowed", "Borderless", "Fullscreen"}, settings::DisplayMode(),
+        rows.push_back({T("Display mode"), Kind::Picker, {T("Windowed"), T("Borderless"), T("Fullscreen")}, settings::DisplayMode(),
                         [](int v) { settings::SetDisplayMode(v); }});
-        Row res{"Resolution", Kind::Picker};
-        for (int i = 0; i < settings::ResolutionCount(); ++i) res.options.push_back(settings::ResolutionLabel(i));
+        Row res{T("Resolution"), Kind::Picker};
+        for (int i = 0; i < settings::ResolutionCount(); ++i) res.options.push_back(T(settings::ResolutionLabel(i)));
         res.value = settings::ResolutionIndex();
         if (res.value < 0) {
-            res.options.push_back("Custom");
+            res.options.push_back(T("Custom"));
             res.value = int(res.options.size()) - 1;
         }
         res.set = [](int v) { settings::SetResolutionIndex(v); };
         res.allowed = [](int v) { return settings::ResolutionAllowed(v); };
-        if (settings::FrameInterpolation() != 0) res.note = "5K and 6K need frame interpolation off";
+        if (settings::FrameInterpolation() != 0) res.note = T("5K and 6K need frame interpolation off");
         rows.push_back(std::move(res));
         // 4:3 is the game's own 4:3 mode (SCGetAspectRatio answers 0), for CRTs and 4:3 screens. That
         // mode letterboxes the 3D view into a 640x352 strip (the game's own viewport, per
@@ -107,27 +111,27 @@ std::vector<Row> BuildRows(int tab) {
         // canvas (nsmbw_product.cpp, ApplyAspectSetting). The game reads the ratio at boot and as it
         // builds objects, so a change applies after a restart; the note is always shown (the rows
         // are built once per tab visit, so a note computed from "has it changed" would be stale).
-        Row aspect{"Aspect ratio", Kind::Picker};
-        for (int i = 0; i < settings::AspectCount(); ++i) aspect.options.push_back(settings::AspectLabel(i));
+        Row aspect{T("Aspect ratio"), Kind::Picker};
+        for (int i = 0; i < settings::AspectCount(); ++i) aspect.options.push_back(T(settings::AspectLabel(i)));
         aspect.value = settings::AspectIndex();
         if (aspect.value < 0) {
-            aspect.options.push_back("Custom");
+            aspect.options.push_back(T("Custom"));
             aspect.value = int(aspect.options.size()) - 1;
         }
         aspect.set = [](int v) { settings::SetAspectIndex(v); };
-        aspect.note = "Applies after a restart";
+        aspect.note = T("Applies after a restart");
         rows.push_back(std::move(aspect));
-        rows.push_back({"Frame interpolation", Kind::Picker, {"Off", "120 fps", "180 fps", "240 fps", "Match display"}, settings::FrameInterpolation(),
+        rows.push_back({T("Frame interpolation"), Kind::Picker, {T("Off"), "120 fps", "180 fps", "240 fps", T("Match display")}, settings::FrameInterpolation(),
                         [](int v) { settings::SetFrameInterpolation(v); }});
-        rows.push_back({"HD texture pack", Kind::Toggle, {}, settings::HdTextures() ? 1 : 0,
+        rows.push_back({T("HD texture pack"), Kind::Toggle, {}, settings::HdTextures() ? 1 : 0,
                         [](int v) { settings::SetHdTextures(v != 0); }, {},
-                        settings::HdTexturesNeedRestart() ? "Applies after a restart" : ""});
+                        settings::HdTexturesNeedRestart() ? T("Applies after a restart") : ""});
         break;
     }
     case 1: {
         using V = settings_overlay::settings::Volume;
         const auto slider = [&](const char* label, V v) {
-            rows.push_back({label, Kind::Slider, {}, settings::GetVolume(v), [v](int p) { settings::SetVolume(v, p); }});
+            rows.push_back({T(label), Kind::Slider, {}, settings::GetVolume(v), [v](int p) { settings::SetVolume(v, p); }});
         };
         slider("Master", V::Master);
         slider("Music", V::Music);
@@ -139,7 +143,7 @@ std::vector<Row> BuildRows(int tab) {
     }
     case kControlsTab: {
         for (uint32_t p = 0; p < 4; ++p) {
-            Row r{"Player " + std::to_string(p + 1), Kind::Player};
+            Row r{Fmt(T("Player %d"), int(p + 1)), Kind::Player};
             const auto choices = nsmbw_controls::ControllerChoices(p);
             std::vector<std::string> ids;
             for (const auto& choice : choices) {
@@ -150,14 +154,20 @@ std::vector<Row> BuildRows(int tab) {
             r.set = [p, ids](int v) { nsmbw_controls::SetControllerChoice(p, ids[size_t(v)]); };
             const std::string name = nsmbw_controls::PlayerControllerName(p);
             r.dim = name.empty();
-            r.note = name.empty() ? "No controller for this player" : "Using: " + name;
+            r.note = name.empty() ? std::string(T("No controller for this player")) : Fmt(T("Using: %s"), name.c_str());
             rows.push_back(std::move(r));
         }
         // Which button pictures the game's prompts use. Any style can be picked with or without
         // that controller; one that matches a connected pad is labelled "(connected)".
-        Row prompts{"Button prompts", Kind::Picker};
+        Row prompts{T("Button prompts"), Kind::Picker};
         for (int i = 0; i < nsmbw_button_glyphs::ChoiceCount(); ++i) {
-            prompts.options.push_back(nsmbw_button_glyphs::ChoiceLabel(i));
+            // "<style> (connected)": both parts translated.
+            std::string label = nsmbw_button_glyphs::ChoiceLabel(i);
+            static const std::string kConnected = " (connected)";
+            const bool connected = label.size() > kConnected.size() &&
+                                   label.compare(label.size() - kConnected.size(), kConnected.size(), kConnected) == 0;
+            if (connected) label.resize(label.size() - kConnected.size());
+            prompts.options.push_back(std::string(T(label.c_str())) + (connected ? T(kConnected.c_str()) : ""));
         }
         prompts.wide = true;
         prompts.value = nsmbw_button_glyphs::ChoiceIndex();
@@ -170,20 +180,20 @@ std::vector<Row> BuildRows(int tab) {
         // language's folder as scenes start, so a change applies after a restart. Only the languages
         // the disc has are listed; a disc with one language (or an unknown layout) shows no row.
         if (settings::LanguageCount() > 1) {
-            Row language{"Language", Kind::Picker};
-            for (int i = 0; i < settings::LanguageCount(); ++i) language.options.push_back(settings::LanguageLabel(i));
+            Row language{T("Language"), Kind::Picker};
+            for (int i = 0; i < settings::LanguageCount(); ++i) language.options.push_back(T(settings::LanguageLabel(i)));
             language.value = settings::LanguageIndex();
             language.set = [](int v) { settings::SetLanguageIndex(v); };
-            language.note = "Applies after a restart";
+            language.note = T("Applies after a restart");
             rows.push_back(std::move(language));
         }
         // On = the game's own freeze while a player grows or shrinks; off = the level keeps moving,
         // as the game itself does when its "player game stop" flag is clear (nsmbw_power_up_freeze.cpp).
-        rows.push_back({"Power-up freeze", Kind::Toggle, {}, settings::PowerUpFreeze() ? 1 : 0,
+        rows.push_back({T("Power-up freeze"), Kind::Toggle, {}, settings::PowerUpFreeze() ? 1 : 0,
                         [](int v) { settings::SetPowerUpFreeze(v != 0); }, {},
-                        "Off: the level keeps moving while Mario changes size"});
-        rows.push_back({"Show FPS", Kind::Toggle, {}, settings::ShowFps() ? 1 : 0, [](int v) { settings::SetShowFps(v != 0); }});
-        rows.push_back({"Copy filter", Kind::Toggle, {}, settings::CopyFilterDisabled() ? 0 : 1,
+                        T("Off: the level keeps moving while Mario changes size")});
+        rows.push_back({T("Show FPS"), Kind::Toggle, {}, settings::ShowFps() ? 1 : 0, [](int v) { settings::SetShowFps(v != 0); }});
+        rows.push_back({T("Copy filter"), Kind::Toggle, {}, settings::CopyFilterDisabled() ? 0 : 1,
                         [](int v) { settings::SetCopyFilterDisabled(v == 0); }});
         // Not shown (2026-11-18 audit, docs/MASTER_PLAN.md): "Skip draws while compiling" and "Audio
         // mixing thread". Neither made a measurable difference here (the shader cache is prewarmed at
@@ -713,7 +723,7 @@ void DrawRow(const draw::Canvas& c, const Row& r, float y, bool focused) {
         const ImVec2 size = c.Button(text, 126, y, 150, 21, onPick, 17, false, true);
         if (onPick) c.Cursor(126, y, size.x + 4, size.y + 4, 0.55f);
         if (onRebind && g.pressPending) c.Press(242, y, 68);
-        const ImVec2 rebind = c.Button("Rebind", 242, y, 68, 21, onRebind, 17, r.dim, true);
+        const ImVec2 rebind = c.Button(T("Rebind"), 242, y, 68, 21, onRebind, 17, r.dim, true);
         if (onRebind) c.Cursor(242, y, rebind.x, rebind.y, 0.55f);
         break;
     }
@@ -722,7 +732,7 @@ void DrawRow(const draw::Canvas& c, const Row& r, float y, bool focused) {
             const bool chosen = (r.value != 0) == (j == 0);
             const float x = 106 + j * 90.0f;
             if (focused && chosen && g.pressPending) c.Press(x, y, 80);
-            const ImVec2 size = c.Button(j == 0 ? "On" : "Off", x, y, 80, 21, chosen, 17, !chosen);
+            const ImVec2 size = c.Button(T(j == 0 ? "On" : "Off"), x, y, 80, 21, chosen, 17, !chosen);
             if (focused && chosen) c.Cursor(x, y, size.x, size.y, 0.55f);
         }
         break;
@@ -742,10 +752,10 @@ void DrawRow(const draw::Canvas& c, const Row& r, float y, bool focused) {
 }
 
 void DrawOptions(const draw::Canvas& c) {
-    c.Mario("Options", 0, 132, 40);
+    c.Mario(T("Options"), 0, 132, 40);
     constexpr float span = 512, step = span / kTabs.size();
     for (size_t i = 0; i < kTabs.size(); ++i) {
-        c.Button(kTabs[i], -span / 2 + step * (float(i) + 0.5f), 94, step - 12, 30, int(i) == g.tab, 19);
+        c.Button(T(kTabs[i]), -span / 2 + step * (float(i) + 0.5f), 94, step - 12, 30, int(i) == g.tab, 19);
     }
     c.Rect(0, 70, 540, 1.5f, Rgb(255, 255, 255, 70), Rgb(255, 255, 255, 70));
 
@@ -760,7 +770,7 @@ void DrawOptions(const draw::Canvas& c) {
     if (!rows.empty() && !rows[size_t(focus)].note.empty()) {
         c.Text(rows[size_t(focus)].note, -262, kPromptY, 16, {.white = Rgb(255, 255, 80), .align = Align::Left, .outline = true});
     }
-    DrawPrompts(c, kPromptY, {MenuPrompt("Select", "confirm"), MenuPrompt("Back", "back")});
+    DrawPrompts(c, kPromptY, {MenuPrompt(T("Select"), "confirm"), MenuPrompt(T("Back"), "back")});
 }
 
 // One control of a slot: its glyph, or its name when there's no glyph (F keys: "F10").
@@ -808,21 +818,20 @@ void DrawBindings(const draw::Canvas& c) {
     g_bind.scroll = std::clamp(g_bind.scroll, 0, std::max(0, n - kBindRowsShown));
     g_bind.slot = std::clamp(g_bind.slot, 0, BindSlots() - 1);
 
-    c.Mario("Player " + std::to_string(g_bind.player + 1) + " buttons", 0, 132, 34);
+    c.Mario(Fmt(T("Player %d buttons"), int(g_bind.player + 1)), 0, 132, 34);
     constexpr float span = 450, step = span / kBindTabs.size();
     for (size_t i = 0; i < kBindTabs.size(); ++i) {
-        c.Button(kBindTabs[i], -span / 2 + step * (float(i) + 0.5f), 94, step - 12, 30, int(i) == g_bind.tab, 19);
+        c.Button(T(kBindTabs[i]), -span / 2 + step * (float(i) + 0.5f), 94, step - 12, 30, int(i) == g_bind.tab, 19);
     }
     c.Rect(0, 70, 540, 1.5f, Rgb(255, 255, 255, 70), Rgb(255, 255, 255, 70));
 
     const draw::TextStyle header{.white = Rgb(200, 215, 230), .outline = true};
-    c.Text("Controller", 70, 58, 15, header);
-    c.Text("Keyboard", 205, 58, 15, header);
+    c.Text(T("Controller"), 70, 58, 15, header);
+    c.Text(T("Keyboard"), 205, 58, 15, header);
     if (n > kBindRowsShown) {
         draw::TextStyle count = header;
         count.align = Align::Right;
-        c.Text(std::to_string(g_bind.scroll + 1) + "-" + std::to_string(std::min(n, g_bind.scroll + kBindRowsShown)) +
-                   " of " + std::to_string(n),
+        c.Text(Fmt(T("%d-%d of %d"), g_bind.scroll + 1, std::min(n, g_bind.scroll + kBindRowsShown), n),
                -150, 58, 15, count);
     }
     constexpr float kSlotX[4] = {45, 95, 180, 230};
@@ -830,7 +839,7 @@ void DrawBindings(const draw::Canvas& c) {
         const int i = g_bind.scroll + k;
         const float y = 38 - 24.0f * float(k);
         const bool focusedRow = i == g_bind.row;
-        c.Label(rows[size_t(i)].label, -262, y, 20, Align::Left, false, focusedRow ? draw::kWhite : Rgb(215, 225, 215));
+        c.Label(T(rows[size_t(i)].label.c_str()), -262, y, 20, Align::Left, false, focusedRow ? draw::kWhite : Rgb(215, 225, 215));
         for (int s = 0; s < BindSlots(); ++s) {
             const bool key = s >= 2;
             DrawSlot(c, key ? rows[size_t(i)].keys[s - 2] : rows[size_t(i)].pads[s], key, kSlotX[s], y);
@@ -839,22 +848,22 @@ void DrawBindings(const draw::Canvas& c) {
     }
 
     c.Rect(0, -98, 540, 1.5f, Rgb(255, 255, 255, 70), Rgb(255, 255, 255, 70));
-    DrawPrompts(c, kPromptY, {MenuPrompt("Change", "confirm"), {"Clear", "west", "delete"}, {"Reset", "north", "r"},
-                              MenuPrompt("Back", "back")});
+    DrawPrompts(c, kPromptY, {MenuPrompt(T("Change"), "confirm"), {T("Clear"), "west", "delete"}, {T("Reset"), "north", "r"},
+                              MenuPrompt(T("Back"), "back")});
 
     if (g_bind.capturing && n > 0) {
         c.FillDisplay(Rgb(0, 0, 0, 110));
         c.PauseWindow(0, 0, 340, 124, 225);
-        c.Label(g_bind.slot >= 2 ? "Press a key for" : "Press a button for", 0, 30, 20, Align::Center, false);
-        c.Mario(rows[size_t(g_bind.row)].label, 0, 0, 30, kNumberTop, kNumberBottom);
+        c.Label(T(g_bind.slot >= 2 ? "Press a key for" : "Press a button for"), 0, 30, 20, Align::Center, false);
+        c.Mario(T(rows[size_t(g_bind.row)].label.c_str()), 0, 0, 30, kNumberTop, kNumberBottom);
         if (const ImTextureID esc = nsmbw_button_glyphs::ControlTexture("escape", true); esc != ImTextureID{}) {
             c.Image(esc, -82, -36, 22);
         }
-        c.Text("Cancel", -66, -36, 16, {.align = Align::Left, .outline = true});
+        c.Text(T("Cancel"), -66, -36, 16, {.align = Align::Left, .outline = true});
         if (const ImTextureID del = nsmbw_button_glyphs::ControlTexture("delete", true); del != ImTextureID{}) {
             c.Image(del, 22, -36, 22);
         }
-        c.Text("Clear", 38, -36, 16, {.align = Align::Left, .outline = true});
+        c.Text(T("Clear"), 38, -36, 16, {.align = Align::Left, .outline = true});
     }
 }
 
@@ -936,6 +945,7 @@ void Draw() noexcept {
     if (!g.open) {
         ClearHeldIfReleased();
         nsmbw_movie_skip::Draw();
+        nsmbw_title_quit::Draw();
         return;
     }
     if (!art::Load()) { // logged once by Load; without the art there is nothing to draw with

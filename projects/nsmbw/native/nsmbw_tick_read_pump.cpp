@@ -22,6 +22,7 @@
 #include "ppc_runtime.h"
 #include "abi_bridge.h"
 #include "memory.h"
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -577,6 +578,130 @@ void NsmbwDebugP1Powerup() {
     std::fprintf(stderr, "[nsmbw][diag] P1 power-up %u -> %ld at tick %u (player 0x%08X)\n", now, powerup,
                  g_nsmbwCurrentViTick, player);
 }
+
+// NSMBW_LOG_CAMERA_Y=1: in a course, one line each time the camera's top edge changes, with exact
+// floats: dBgParameter_c mPos.y (+0x3C) and mSize.y (+0x44) - what the actor spawner truncates to
+// tiles - and dBg_c's own camera y (+0x8FE8C) and offset (+0x9001C) used by 0x8007E0E0. Test-only.
+void NsmbwLogCameraY() {
+    static const bool on = AURORA_ENV("NSMBW_LOG_CAMERA_Y") != nullptr;
+    if (!on || g_nsmbwCurrentSceneProfile != 5u) return;
+    const uint32_t bgp = MemoryInline::FlatRead32(NSMBW_VA(0x8042A0E0u)); // dBgParameter_c::ms_Instance_p
+    const uint32_t bg = MemoryInline::FlatRead32(NSMBW_VA(0x8042A0B0u));  // dBg_c::m_bg_p
+    if (bgp == 0 || bg == 0) return;
+    const float y = MemoryInline::FlatReadFloat32(bgp + 0x3Cu), h = MemoryInline::FlatReadFloat32(bgp + 0x44u);
+    static float lastY = 0, lastH = 0;
+    static int lines = 0;
+    if ((y == lastY && h == lastH) || lines >= 400) return;
+    lastY = y;
+    lastH = h;
+    ++lines;
+    // Zone entry (0x801567EC..0x80156840) sets pos.y = bgp[+92] (or a constant) + bgp[+124].
+    std::fprintf(stderr, "[nsmbw][camy] tick %u: pos.y %.6f size.y %.6f; dBg y %.6f off %.6f; bgp +88 %.6f +92 %.6f +120 %.6f +124 %.6f\n",
+                 g_nsmbwCurrentViTick, y, h, MemoryInline::FlatReadFloat32(bg + 0x8FE8Cu),
+                 MemoryInline::FlatReadFloat32(bg + 0x9001Cu), MemoryInline::FlatReadFloat32(bgp + 88u),
+                 MemoryInline::FlatReadFloat32(bgp + 92u), MemoryInline::FlatReadFloat32(bgp + 120u),
+                 MemoryInline::FlatReadFloat32(bgp + 124u));
+    // The camera's y limit is its height + dBg +0x9003C; zone entry (0x801565B0) sets that to
+    // +0x9004C + t * (+0x9005C - +0x9004C).
+    // The camera's height there is 224 * (1 / +0x9000C) (+0x9000C = 1/zoom); it keeps width and height at
+    // +0x8FE70 / +0x8FE74 (0x8007A7A8).
+    const float inv = MemoryInline::FlatReadFloat32(bg + 0x9000Cu), camH = MemoryInline::FlatReadFloat32(bg + 0x8FE74u);
+    uint32_t invBits, hBits;
+    std::memcpy(&invBits, &inv, 4);
+    std::memcpy(&hBits, &camH, 4);
+    std::fprintf(stderr, "[nsmbw][camy]   dBg +0x90038 %.6f +0x9003C %.6f +0x9004C %.6f +0x9005C %.6f; +0x9000C %.9g (%08X) cam w %.6f h %.6f (%08X)\n",
+                 MemoryInline::FlatReadFloat32(bg + 0x90038u), MemoryInline::FlatReadFloat32(bg + 0x9003Cu),
+                 MemoryInline::FlatReadFloat32(bg + 0x9004Cu), MemoryInline::FlatReadFloat32(bg + 0x9005Cu), inv, invBits,
+                 MemoryInline::FlatReadFloat32(bg + 0x8FE70u), camH, hBits);
+}
+
+// NSMBW_DEBUG_P1_POS=<x>,<y>@<ticks>: <ticks> VI ticks into the first level after a world map (the
+// same count as NSMBW_DEBUG_P1_POWERUP, so a NSMBW_DEBUG_GOTO before it is included), move player 1
+// to (x, y) in course-file units (Reggie's: y grows downwards; the game's y is its negative), then
+// log player 1's position every 10 ticks for 360 ticks. dBaseActor_c::mPos is at +0xAC (x, y, z
+// floats). Test-only, to reach a spot a script can't platform to (World 2-2's sky zone, issue 13);
+// does nothing when unset.
+void NsmbwDebugP1Pos() {
+    static double x = 0, y = 0;
+    static long atTicks = -1;
+    static bool parsed = false;
+    if (!parsed) {
+        parsed = true;
+        if (const char* v = AURORA_ENV("NSMBW_DEBUG_P1_POS")) {
+            long t = 120;
+            if (std::sscanf(v, "%lf,%lf@%ld", &x, &y, &t) >= 2) atTicks = t;
+        }
+    }
+    if (atTicks < 0) return;
+    static bool seenMap = false, done = false;
+    static long levelTicks = 0, logTicks = -1;
+    if (g_nsmbwCurrentSceneProfile == 3u) seenMap = true;
+    if (!seenMap || g_nsmbwCurrentSceneProfile != 5u) return;
+    ++levelTicks;
+    const auto playerOne = [] {
+        CpuContext* ctx = CurrentCpuContext();
+        const CpuContext saved = *ctx;
+        ctx->gpr[3] = 0;
+        InvokeDirectCpu<NSMBW_VA(0x8005F900u)>(ctx); // daPyMng_c::getPlayer(0)
+        const uint32_t p = ctx->gpr[3];
+        *ctx = saved;
+        return p;
+    };
+    if (logTicks >= 0 && logTicks < 360) {
+        if (logTicks % 10 == 0) {
+            const uint32_t p = playerOne();
+            uint32_t px = 0, py = 0;
+            if (p != 0 && Memory::TryRead32(p + 0xAC, px) && Memory::TryRead32(p + 0xB0, py)) {
+                float fx, fy;
+                std::memcpy(&fx, &px, 4);
+                std::memcpy(&fy, &py, 4);
+                // The camera rectangle: dBgParameter_c::ms_Instance_p (0x8042A0E0) mPos +0x38, mSize +0x40
+                // (d_bg_parameter.hpp), in file units with y negated.
+                const uint32_t bgp = MemoryInline::FlatRead32(NSMBW_VA(0x8042A0E0u));
+                float cx = 0, cy = 0, cw = 0, ch = 0;
+                if (bgp != 0) {
+                    cx = MemoryInline::FlatReadFloat32(bgp + 0x38u);
+                    cy = MemoryInline::FlatReadFloat32(bgp + 0x3Cu);
+                    cw = MemoryInline::FlatReadFloat32(bgp + 0x40u);
+                    ch = MemoryInline::FlatReadFloat32(bgp + 0x44u);
+                }
+                std::fprintf(stderr, "[nsmbw][diag] P1 pos +%ld: x=%.1f y=%.1f (file y %.1f); camera file x %.1f..%.1f y %.1f..%.1f (pos.y %.6f size.y %.6f)\n",
+                             logTicks, fx, fy, -fy, cx, cx + cw, -cy, -cy + ch, cy, ch);
+            }
+        }
+        ++logTicks;
+    }
+    if (done || levelTicks < atTicks) return;
+    const uint32_t p = playerOne();
+    if (p == 0) {
+        done = true;
+        std::fprintf(stderr, "[nsmbw][diag] P1 pos: no player 1 at tick %u\n", g_nsmbwCurrentViTick);
+        return;
+    }
+    // The game clamps the player to the camera's edges every frame (daPlBase_c::calcSideLimitMultL/R),
+    // so a jump past the screen only reaches its edge. Hold the target each tick (the camera follows
+    // the clamped player) for 300 ticks (the tick pump can run twice per game frame, so a read-back
+    // can see this hook's own write before the game clamps it).
+    static long holdTicks = 0;
+    uint32_t rx = 0;
+    float cur = 0;
+    if (Memory::TryRead32(p + 0xAC, rx)) std::memcpy(&cur, &rx, 4);
+    const float fx = static_cast<float>(x), fy = static_cast<float>(-y);
+    if (holdTicks >= 300) {
+        done = true;
+        logTicks = 0;
+        std::fprintf(stderr, "[nsmbw][diag] P1 moved to file (%.0f, %.0f) after %ld ticks at tick %u (x now %.1f)\n",
+                     x, y, holdTicks, g_nsmbwCurrentViTick, cur);
+        return;
+    }
+    ++holdTicks;
+    uint32_t wx, wy, zero = 0;
+    std::memcpy(&wx, &fx, 4);
+    std::memcpy(&wy, &fy, 4);
+    Memory::Write32(p + 0xAC, wx);
+    Memory::Write32(p + 0xB0, wy);
+    Memory::Write32(p + 0xEC, zero); // dActor_c mSpeed.y (+0xEC): no fall while held
+}
 } // namespace
 
 extern "C" void NsmbwDumpScnObjs();
@@ -592,6 +717,8 @@ extern "C" void nsmbw_tick_read_pump_801be010(CpuContext* ctx)
     NsmbwDebugP1Character();
     NsmbwDebugWarp();
     NsmbwDebugGoto();
+    NsmbwDebugP1Pos();
+    NsmbwLogCameraY();
     NsmbwDebugP1Lives();
     NsmbwDebugMapWorld();
     NsmbwZonePillarboxTick();

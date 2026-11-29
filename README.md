@@ -55,7 +55,9 @@ Press **F10**, or choose **Options** in the pause menu or the world-map menu. Th
 - **Graphics:** windowed, borderless or fullscreen; resolution from native (528p) up to 6K; aspect ratio (16:9, an experimental 21:9, or the game's own letterboxed 4:3); frame interpolation; HD textures
 - **Audio:** separate volumes for music, sound effects and menu sounds
 - **Controls:** pick which controller each player uses, and rebind any button, including to combinations such as L + R
-- **Advanced:** turn off the power-up freeze, FPS counter, and the Wii's CRT anti-flicker blur (copy filter, off by default)
+- **Advanced:** the game's language (any the disc has; the options menu follows it in English, French, German, Spanish or Italian), the power-up freeze, FPS counter, and the Wii's CRT anti-flicker blur (copy filter, off by default)
+
+To quit, press **+** twice on the title screen (the first press shows a prompt), or close the window.
 
 ### High resolution and widescreen
 Render at up to 6K (3456 rows, 6.5 times the Wii's native 528). Pick a preset by height: 528p (native), 720p, 1080p, 1440p, 4K, 5K, 6K, or Auto to match the window. The game logic still runs at 60 fps like the original. **Frame interpolation** adds in-between frames for 120, 180 or 240 fps on high-refresh monitors, or **Match display** to follow your monitor's exact refresh rate.
@@ -138,6 +140,7 @@ Later:
 ## Known issues
 - **Brief stutters the first time you see a new area.** The game ships with about 2,000 prepared shaders collected from playing through the worlds, but not every area is covered yet; anything missing is compiled on first visit, saved, and does not stutter again.
 - **21:9 is experimental.** It shows more of each level and of the world map, with the HUD at the screen edges and the world unstretched. Rooms narrower than the 21:9 view (most bonus rooms and some pipe rooms) are zoomed in so their walls reach the screen edges; the camera scrolls up and down in them, so a little of the ceiling is off screen until you climb. Aspect ratio changes apply after a restart. 16:10 is not supported (it uses 16:9 with thin bars); 4:3 is the game's own mode, with black bars above and below.
+- **World 2-2 in 21:9 shows a stray column in the background** at the start of the level. (Before 0.3.1 it crashed there.)
 - **5K and 6K are not available with frame interpolation on**, because they ran badly on the hardware tested.
 - **No Wii Remote support.** Use a keyboard or gamepad.
 - Only the PAL and USA discs, revision 1, are supported.

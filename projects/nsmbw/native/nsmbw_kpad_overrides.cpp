@@ -87,6 +87,7 @@ extern "C" int32_t NsmbwOptionsMenuTakeSound();            // runtime/src/produc
 extern "C" int64_t NsmbwOptionsMenuTakeSoundPauseWord();   // same file; -1 when none
 extern "C" uint32_t NsmbwMovieSkipFilterInput(uint32_t chan, uint32_t hold); // runtime/src/product/nsmbw_movie_skip.cpp
 extern "C" int32_t NsmbwMovieSkipTake();                   // same file; 0 none, 1 opening, 2 hint movie
+extern "C" uint32_t NsmbwTitleQuitFilterInput(uint32_t chan, uint32_t hold); // runtime/src/product/nsmbw_title_quit.cpp
 extern "C" void NsmbwWpadSetConnectedCount(uint32_t count); // nsmbw_wpad_overrides.cpp
 extern "C" const bool* SDL_GetKeyboardState(int* numkeys);
 // Set by nsmbw_tick_read_pump.cpp's self-test (NSMBW_AUTO_PRESS_SELFTEST): a synthetic A press
@@ -250,6 +251,7 @@ void SampleKeyboardForFrame() {
             g_nsmbwSelfTestPressBits = 0;
         }
         hold = NsmbwMovieSkipFilterInput(chan, hold); // - skips the opening / a hint movie
+        hold = NsmbwTitleQuitFilterInput(chan, hold);  // + twice on the title quits
 
         // A shake press edge (not hold) starts one burst, so a tap is one spin like one flick of
         // the remote; the game's cooldowns decide how soon the next one can fire.

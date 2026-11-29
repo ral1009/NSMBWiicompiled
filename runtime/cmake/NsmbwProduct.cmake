@@ -53,6 +53,14 @@ if(MKW_BUILD_NSMBW)
         add_library(nsmbw_native OBJECT ${NSMBW_NATIVE_SOURCES})
         mkw_configure_object_target(nsmbw_native)
         mkw_apply_common_compile_options(nsmbw_native)
+        # Many of these files are structural copies of translated functions (nsmbw_wide_camera.cpp's
+        # per-frame camera, the zone zoom, ...), whose float casts are the PPC's single-precision
+        # rounding points, exactly like the translated shards. -ffast-math (from the common options)
+        # let the compiler drop them: the camera's lower y limit in World 2-2's sky zone stayed the
+        # double -1055.999983 instead of fadds's -1056.0, the truncating store made it -1055.999878,
+        # and the actor spawner's integer tile maths then missed the zone's exit triggers by one row
+        # (GitHub issue 13, 2026-11-29). Same options as the shards; listed last, so they win.
+        target_compile_options(nsmbw_native PRIVATE ${MKW_TRANSLATED_PPC_FP_OPTIONS})
     endif()
 
     # One combined initializer for main.dol + all 4 RELs (Translator.Cli generate-nsmbw-data-init
@@ -112,6 +120,8 @@ if(MKW_BUILD_NSMBW)
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_menu_draw.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_options_menu.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_movie_skip.cpp"
+        "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_title_quit.cpp"
+        "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_menu_text.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher_setup.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher_linux.cpp"
@@ -220,7 +230,9 @@ if(MKW_BUILD_NSMBW)
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_menu_art.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_menu_draw.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_options_menu.cpp"
-        "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_movie_skip.cpp")
+        "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_movie_skip.cpp"
+        "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_title_quit.cpp"
+        "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_menu_text.cpp")
     set_target_properties(NSMBWGame PROPERTIES PREFIX "" OUTPUT_NAME "${NSMBW_GAME_DLL_NAME}")
     mkw_configure_object_target(NSMBWGame)
     target_include_directories(NSMBWGame PRIVATE "${MKW_RUNTIME_SOURCE_DIR}/src/product")

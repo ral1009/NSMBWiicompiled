@@ -35,6 +35,7 @@
 
 #include "nsmbw_va.h"  // NSMBW_VA / NSMBW_FUNC: guest addresses are PAL rev 1, mapped per version
 #include "nsmbw_controls.h"
+#include "nsmbw_menu_text.h"
 
 #include "memory.h"
 #include "runtime_config.h"
@@ -1232,7 +1233,7 @@ std::string PlayerControllerName(uint32_t chan) {
 std::vector<ControllerChoice> ControllerChoices(uint32_t chan) {
     std::lock_guard lock(g_mutex);
     LoadLocked();
-    std::vector<ControllerChoice> out{{"auto", "Automatic"}, {"keyboard", "Keyboard"}};
+    std::vector<ControllerChoice> out{{"auto", nsmbw_menu_text::T("Automatic")}, {"keyboard", nsmbw_menu_text::T("Keyboard")}};
     std::vector<std::string> seen;
     for (SDL_Gamepad* p : OrderedPads()) {
         const std::string guid = PadGuid(p);
@@ -1245,10 +1246,10 @@ std::vector<ControllerChoice> ControllerChoices(uint32_t chan) {
     if (chan < kPlayers) {
         const std::string guid = ChoiceGuid(g_controller[chan]);
         if (!guid.empty() && std::find(seen.begin(), seen.end(), guid) == seen.end()) {
-            out.push_back({g_controller[chan], ChoiceName(g_controller[chan]) + " (not connected)"});
+            out.push_back({g_controller[chan], ChoiceName(g_controller[chan]) + nsmbw_menu_text::T(" (not connected)")});
         }
     }
-    out.push_back({"none", "None"});
+    out.push_back({"none", nsmbw_menu_text::T("None")});
     return out;
 }
 

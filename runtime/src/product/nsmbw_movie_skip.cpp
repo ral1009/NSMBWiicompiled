@@ -26,6 +26,7 @@
 #include "nsmbw_controls.h"
 #include "nsmbw_menu_art.h"
 #include "nsmbw_menu_draw.h"
+#include "nsmbw_menu_text.h"
 
 #include "memory.h"
 
@@ -142,17 +143,18 @@ void Draw() noexcept {
     // Bottom-right corner of the 608 x 342 unit 16:9 area, laid out from the right edge.
     constexpr float kSize = 17, kGlyph = 24, kY = -150;
     const draw::TextStyle style{.align = draw::Align::Right, .alpha = alpha, .outline = true};
-    const float wSkip = c.Measure("to skip", kSize), wPress = c.Measure("Press", kSize);
+    using nsmbw_menu_text::T;
+    const float wSkip = c.Measure(T("to skip"), kSize), wPress = c.Measure(T("Press"), kSize);
     const float right = 280;
     const float width = wPress + 6 + kGlyph + 6 + wSkip;
     c.Rect(right - width / 2, kY, width + 20, 30, draw::Rgb(0, 0, 0, uint8_t(110 * alpha)),
            draw::Rgb(0, 0, 0, uint8_t(110 * alpha)));
     float x = right;
-    x -= c.Text("to skip", x, kY, kSize, style) + 6;
+    x -= c.Text(T("to skip"), x, kY, kSize, style) + 6;
     if (glyph != ImTextureID{}) c.Image(glyph, x - kGlyph / 2, kY, kGlyph);
     else c.Text("-", x - kGlyph / 2, kY, kSize, {.alpha = alpha, .outline = true});
     x -= kGlyph + 6;
-    c.Text("Press", x, kY, kSize, style);
+    c.Text(T("Press"), x, kY, kSize, style);
 }
 
 } // namespace nsmbw_movie_skip

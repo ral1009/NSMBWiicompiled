@@ -2000,3 +2000,26 @@ smbw.rvz`, `NSMBW_SETUP_IMAGE` pointing at it): the old build deleted the image;
 **What's next**
 - Rest of 0.3.1: port the `crorc` fix from upstream WiiCompiled #420, the developer's test pass (language `auto`, USA screens, issue #10, the release package, a PAL regression run), release notes.
 - The Linux launcher has no equivalent check.
+
+## 2026-11-29 — Four reports: 2-2 sky exit (issue 13), 2-2 crash at 21:9, F10 language, quitting from the title
+
+**What I did**
+- **Issue 13, 2-2 sky area kills you on the way down.** Reproduced at 16:9 only at the right end of the sky zone. The zone's exits are sprite 179 (`AC_NEXTGOTO_BLOCK`) triggers at y 1360, just below the zone; only 3 of 9 were ever created. The actor spawner's scroll check needs the camera's bottom tile row to reach the triggers' top row, 85. The camera's y was −1055.999878, one float step off −1056, so the row came out 84. That value came from the per-frame camera's structural copy (`nsmbw_wide_camera.cpp`), whose single-precision rounding casts the compiler had dropped: `projects/nsmbw/native/` was built with `-ffast-math`. Fix: give `nsmbw_native` the translated shards' strict FP options. Now −1056.0, 8 triggers, and falls at 16:9 and 21:9 take the exit.
+- **2-2 at 21:9 crash.** `EGG::TextureBuffer`'s pool (2.6 MB, 128 objects, set at boot) is sized for the 16:9 canvas. At 21:9 screen-sized buffers didn't fit, the allocator leaked an object each time, and after 128 the next request called address 0. Fix: a structural copy of `TextureBuffer::initialize` scales the pool by the canvas width factor. 2-2 now runs at 21:9, but its background still shows a column 16:9 doesn't (open).
+- **F10 stays English.** Added a translation table (`nsmbw_menu_text.cpp`: German, French, Spanish, Italian, drafted by me) and wrapped every string our menus show. The menu now loads the running language's fonts, because each language's fonts carry only its own accents. A missing accent draws as the plain letter. `check_menu_text_glyphs.py` lists where that happens; I reworded five strings it flagged.
+- **Quit from the title (discussion 12).** + on the title shows "Press (+) to quit" for 4 s, like the cutscene skip; a second + exits through the window-close path (`nsmbw_title_quit.cpp`).
+- Test tools: `NSMBW_DEBUG_P1_POS` (move player 1 to a course position, holding it while the camera catches up) and `NSMBW_LOG_CAMERA_Y` (exact camera y and its inputs); `NSMBW_AUTO_QUIT_TEST` / `NSMBW_LOG_TITLE_QUIT`.
+
+**What broke**
+- Sending "right" as WPAD bit 0x2 in `NSMBW_TEST_INPUT` grabbed the vine: with the remote held sideways, 0x2 is screen-up and 0x4 is screen-right (0x1 down, 0x8 left).
+- A one-shot teleport of the player past the screen edge snaps back: the game clamps the player to the camera every frame. The tool now holds the position for 300 ticks; a read-back check failed because the tick hook can run twice in one game frame and saw its own write.
+- My first theory for issue 13 (the camera drifting up while my tool held Mario mid-air) was a side effect of the tool; the wrong value was there from the zone's first frame.
+
+**What I learned**
+- A "ulp" (unit in the last place) is the gap between neighbouring floats; near 1056 it is about 0.00012. Game code that truncates floats to whole numbers or tiles can turn a one-ulp error into a whole tile.
+- `-ffast-math` lets the compiler skip a `float` cast, and those casts are where the translation reproduces the PPC's single-precision rounding. Any structural copy has to build with the same FP options as the translated code.
+- Each NSMBW language folder has its own fonts with only that language's accents, and the Mario font has fewer than the message font.
+
+**What's next**
+- 2-2 background at 21:9 (docs/issues.md open items).
+- The developer: review the translations, try the bindings screen in another language, and play 2-2's sky exit by hand.

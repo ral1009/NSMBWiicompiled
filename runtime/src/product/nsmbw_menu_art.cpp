@@ -14,6 +14,7 @@
 // render_kit.py), which were checked by rendering the stock pause menu and comparing it with a
 // screenshot of the real one (2026-10-26).
 #include "nsmbw_menu_art.h"
+#include "nsmbw_menu_text.h"
 
 #include "runtime_config.h"
 
@@ -33,9 +34,29 @@
 namespace nsmbw_menu_art {
 namespace fs = std::filesystem;
 
+namespace {
+// The letter an accented Latin-1 / Latin Extended-A character is built on (é -> e), or 0.
+uint32_t BaseLetter(uint32_t cp) noexcept {
+    // U+00C0..U+00FF, one entry per code point; '\0' where there is no plain-letter form.
+    static constexpr char kLatin1[] = "AAAAAA\0CEEEEIIII\0NOOOOO\0OUUUUY\0\0aaaaaa\0ceeeeiiii\0nooooo\0ouuuuy\0y";
+    if (cp >= 0xC0 && cp <= 0xFF) return static_cast<unsigned char>(kLatin1[cp - 0xC0]);
+    if (cp == 0x152) return 'O'; // OE ligature: its first letter
+    if (cp == 0x153) return 'o';
+    return 0;
+}
+} // namespace
+
+// Each language's fonts on the disc carry only that language's accents (French has é, è and ç but not
+// ê; the Mario font has fewer still; seen with a CMAP dump, 2026-11-29), so a missing accented letter
+// falls back to its plain letter rather than the font's blank fallback glyph.
 const Font::Glyph* Font::Find(uint32_t codepoint) const noexcept {
-    const auto it = glyphs.find(codepoint);
-    return it != glyphs.end() ? &it->second : nullptr;
+    auto it = glyphs.find(codepoint);
+    if (it != glyphs.end()) return &it->second;
+    if (const uint32_t base = BaseLetter(codepoint); base != 0) {
+        it = glyphs.find(base);
+        if (it != glyphs.end()) return &it->second;
+    }
+    return nullptr;
 }
 
 namespace {
@@ -295,9 +316,16 @@ bool LoadArchiveImage(const fs::path& arc, const char* name, Art art) {
     return false;
 }
 
-// The fonts are byte-identical in every language folder; English first, else any. The region folder
-// is EU on the PAL disc (EngEU, ...) and US on the USA disc (EngUS, ...).
+// The running language's folder first: each language's fonts hold only its own accents (the menu's
+// text is translated, nsmbw_menu_text.cpp; until 2026-11-29 this comment said the fonts were
+// byte-identical and English was always used, which drew no accents at all). Then English, else any.
+// The region folder is EU on the PAL disc (EngEU, FraEU, ...) and US on the USA disc (EngUS, ...).
 fs::path FindFontDir(const fs::path& files) {
+    const char* prefix = nsmbw_menu_text::LanguageFolderPrefix(RuntimeConfigFile::RunningLanguage());
+    for (const char* region : {"EU", "US"}) {
+        const fs::path own = files / region / (std::string(prefix) + region) / "Font";
+        if (fs::exists(own)) return own;
+    }
     for (const char* region : {"EU", "US"}) {
         const fs::path english = files / region / (std::string("Eng") + region) / "Font";
         if (fs::exists(english)) return english;
