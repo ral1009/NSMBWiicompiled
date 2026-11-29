@@ -140,7 +140,6 @@ Later:
 ## Known issues
 - **Brief stutters the first time you see a new area.** The game ships with about 2,000 prepared shaders collected from playing through the worlds, but not every area is covered yet; anything missing is compiled on first visit, saved, and does not stutter again.
 - **21:9 is experimental.** It shows more of each level and of the world map, with the HUD at the screen edges and the world unstretched. Rooms narrower than the 21:9 view (most bonus rooms and some pipe rooms) are zoomed in so their walls reach the screen edges; the camera scrolls up and down in them, so a little of the ceiling is off screen until you climb. Aspect ratio changes apply after a restart. 16:10 is not supported (it uses 16:9 with thin bars); 4:3 is the game's own mode, with black bars above and below.
-- **World 2-2 in 21:9 shows a stray column in the background** at the start of the level. (Before 0.3.1 it crashed there.)
 - **5K and 6K are not available with frame interpolation on**, because they ran badly on the hardware tested.
 - **No Wii Remote support.** Use a keyboard or gamepad.
 - Only the PAL and USA discs, revision 1, are supported.

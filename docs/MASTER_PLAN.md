@@ -2021,5 +2021,8 @@ smbw.rvz`, `NSMBW_SETUP_IMAGE` pointing at it): the old build deleted the image;
 - Each NSMBW language folder has its own fonts with only that language's accents, and the Mario font has fewer than the message font.
 
 **What's next**
-- 2-2 background at 21:9 (docs/issues.md open items).
 - The developer: review the translations, try the bindings screen in another language, and play 2-2's sky exit by hand.
+
+**Later the same day: the 2-2 background at 21:9**
+- At 21:9 two rectangles stayed fixed on screen while the level scrolled: a blurred panel and a band. Something fixed in screen space pointed to a screen-capture effect. `NSMBW_LOG_TEXFMT` showed the chain (capture the frame, blur passes in the frame buffer's corner, copy back, restore the corner). `NSMBW_LOG_DRAW_TEXGEN_TEX=420x228` showed the passes' viewport: the game sets a canvas-wide viewport with its origin at the corner, and aurora's 21:9 squeeze, meant for the full-frame view, had squeezed it too (`(220,108)` -> `(168,108)`). Fix: squeeze only viewports that start at the frame's left edge. 2-2 now matches 16:9; 1-1 and the World 1 map unchanged. A copy-source squeeze I tried first made no visible difference, alone or with the fix, and was removed.
+- Learned: a "corner viewport" is a GameCube/Wii trick for rendering into a scratch area of the one frame buffer. The viewport keeps the full canvas size but moves its origin, and the scissor keeps the draws inside the scratch area.

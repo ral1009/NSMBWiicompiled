@@ -1136,7 +1136,7 @@ the affected translations and shard manifest. Both map to the same USA addresses
 - **Root cause:** `EGG::TextureBuffer`'s pool. `dSys_c::create` (0x800E49C0) gives `TextureBuffer::initialize` (0x802D3780) a fixed 2,752,512 bytes and 128 buffer objects. Screen effects ask for screen-sized buffers; at 21:9 the canvas is 1.3125× wider (the crash asked for 420 × 228). When no free chunk is big enough, the allocator (0x802D38B0) returns without linking the buffer anywhere: the effect draws from a buffer with no memory, and the object never returns to the free list. After 128 such frames the list is empty, and 0x802D39F0 calls the virtual function of a null object.
 - **Fix:** `projects/nsmbw/native/nsmbw_texture_buffer_pool.cpp`: a structural copy of 0x802D3780 that multiplies the pool size by the canvas width factor (`g_nsmbwAspectWidthFactor`, set when the window opens, before the game boots), rounded up to 32 bytes. 16:9 and 4:3 keep the original size.
 - **Verified (2026-11-29, portable copy, PAL, 21:9):** log `TextureBuffer pool 2752512 -> 3612672 bytes`; the title (2-2 demo) and 2-2 itself ran 15+ s with no crash.
-- **Not fixed:** at 21:9 the 2-2 background still differs from 16:9: a tall orange column and a blurred band behind the palms at the level start (`build_nsmbw/shots/i2_compare.png`). Listed under open items below.
+- **Not fixed by this:** at 21:9 the 2-2 background still differed from 16:9 (next entry).
 - **Scope:** NSMBW-specific (a fixed pool sized for the original canvas); the class (a game buffer sized for 16:9 that a wider canvas outgrows) is general to the ultrawide work.
 
 ## 2026-11-29 - F10 menu stays English after changing the game language
@@ -1148,11 +1148,19 @@ the affected translations and shard manifest. Both map to the same USA addresses
 - **Not verified:** Spanish on screen; the bindings screen and its rebind prompt in any language; the USA build. The translations are Claude's drafts, not checked by a native speaker.
 - **Scope:** NSMBW-specific.
 
+## 2026-11-29 - 2-2 at 21:9: a blurred panel and a band stay fixed on screen
+
+- **Symptom:** after the pool fix, 2-2 at 21:9 showed two rectangles that stayed put while the level scrolled: an upper panel of blurred sand-and-pyramid art (about screen x 97..315 of 640) and a blue band to its right below it. 16:9 showed neither (`build_nsmbw/shots/bg169_*` vs `bg219_*`).
+- **Root cause:** aurora's wide-viewport squeeze (`apply_xf_viewport`, `aurora-main/lib/gx/command_processor.cpp`) squeezed every viewport wider than 640 into the frame, including one that isn't the scene. 2-2's background blur (an EGG post effect) captures the frame, then runs its blur passes in the frame buffer's corner: it sets a canvas-wide viewport with its origin moved to the corner, `(220,108)` 840 wide at 21:9 (`(320,208)` 640 wide at 16:9), with the scissor on the 420x228 scratch area. The squeeze turned that into `(168,108)` 640 wide, so the passes drew shifted 52 px and shrunk; the copies back from `(220,108)` read the wrong pixels, and the effect's own save/restore of that corner then left them on screen. Found with `NSMBW_LOG_TEXFMT` (the copy chain) and `NSMBW_LOG_DRAW_TEXGEN_TEX=420x228` (the passes' `vp=(168,108 640x456) scissor=(220,108 420x420)`).
+- **Fix:** squeeze only a viewport whose left edge is at the frame's edge (|left| <= 8; the scene's is 0, or +-2 from the 340/342 offset). An offset viewport keeps its real coordinates, as at 16:9.
+- **Ruled out:** squeezing texture-copy sources wider than 640 the same way (the effect's first capture reads `(0,0 840x456)`). Tried first: no visible change alone, and no visible difference once the viewport fix was in (A/B by env switch, three matching positions), so it was removed.
+- **Verified (2026-11-29, portable copy, PAL, 21:9):** walking through 2-2's start, the background matches 16:9 at every screenshot (`bg219f_*` vs `bg169_*`); 1-1 and the World 1 map at 21:9 look as before (`reg219_*`). The title screen at 21:9 was not caught on screen in that run.
+- **Scope:** General to the ultrawide squeeze (aurora); the corner-viewport trick is NSMBW's (EGG post effects).
+
 ## Open / unconfirmed items
 
 Not fixed, or fixed by a guess. Listed so the scope split later does not miss them.
 
-- World 2-2 at 21:9 (2026-11-29): after the TextureBuffer pool fix the level runs, but its background is still wrong at the start: a tall orange column with a blurred band behind the palms, absent at 16:9 (`build_nsmbw/shots/i2_compare.png`, i2c = 16:9, i2d = 21:9). Not investigated. Likely a screen-capture effect (those use the TextureBuffers) placed or sized for the 16:9 canvas.
 
 - Compat exe (2026-11-14): never run on a pre-AVX2 CPU. The ~700 above-v2 instructions in the prebuilt Dawn/DXC DLLs are assumed to be CPU-dispatched, not proven (Intel SDE `-snb` would settle it). Speed on old hardware is unmeasured. Packaged since 2026-11-15 as compat DLLs for PAL and USA, chosen by the launcher.
 

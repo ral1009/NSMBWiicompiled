@@ -631,7 +631,14 @@ static void apply_xf_viewport() {
       std::fflush(stderr);
     }
   }
-  if (g_wideViewportLimit > 0.0f && lv.width > g_wideViewportLimit + 1.0f) {
+  // Only a viewport at the frame's left edge (the scene, full-screen 2D; left is 0, or +-2 from the
+  // 340-vs-342 offset) is the widened canvas to squeeze. NSMBW's post effects (World 2-2's background
+  // blur) also set a canvas-wide viewport with its origin moved to the frame's corner, (220,108)
+  // 840 wide at 21:9 ((320,208) 640 wide at 16:9), so their quads land in a scratch area that the
+  // scissor confines. Squeezing that one too moved it to (168,108) 640 wide: the scratch passes
+  // drew shifted and shrunk, the copies read the wrong pixels, and a blurred panel stayed on screen
+  // (2026-11-29). Left unsqueezed, it maps exactly as at 16:9.
+  if (g_wideViewportLimit > 0.0f && lv.width > g_wideViewportLimit + 1.0f && std::fabs(lv.left) <= 8.0f) {
     gfx::Viewport squeezed = lv;
     const float k = g_wideViewportLimit / lv.width;
     squeezed.left = lv.left * k;
