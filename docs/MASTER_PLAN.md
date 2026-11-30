@@ -2202,3 +2202,57 @@ smbw.rvz`, `NSMBW_SETUP_IMAGE` pointing at it): the old build deleted the image;
 - Test against a real release: publish a test prerelease, or point `NSMBW_UPDATE_URL` at a copy of the real API JSON with a newer tag.
 - The release notes of the first version with the updater must say it has to be downloaded by hand once; older versions have no updater.
 - Later: a package manifest so the updater can delete files a release dropped.
+## 2026-11-30 — Infinite lives and a death counter (F10 > Gameplay)
+
+**What I did**
+- Researched how official NSMBW speedruns are timed (speedrun.com's rules via its API, and the community guide). Full-game runs use real time: from the first input on the World 1 map to the 8-Castle switch, with loadless timing only for fast disc runs. Individual levels use the course timer's difference ("IGT"), shown on screen the whole run. Emulators are banned and PC ports aren't mentioned. So a frame-count timer here would be a practice tool, not something leaderboards accept.
+- Infinite lives: a structural copy of `daPyMng_c::decRest` (0x80060600) in `projects/nsmbw/native/nsmbw_infinite_lives.cpp`. With the option on it skips only the store to `mRest[type]` and returns the unchanged count; every other call and store is kept.
+- Death counter: the same copy calls `NsmbwDeathCounterRecord(plrNo)` on entry. `decRest`'s only caller is `dAcPy_c::initPlayerDownCommon` (0x8013D920), which every "player went down" state goes through and which skips the Item Toad, so one call is one life lost. `runtime/src/product/nsmbw_death_counter.cpp` counts per course (`m_startGameInfo` mWorld1/mLevel1) in normal play only (mGameMode 0, so no title demo, Super Guide or hint movie). It draws "Deaths N" bottom-left in the game's font.
+- A fifth F10 tab, Gameplay (added last, so `NSMBW_OPTIONS_MENU_TEST_TAB` indices of the others are unchanged): Power-up freeze (moved from System, which was full at six rows), Infinite lives, Death counter. Config: `[gameplay] infinite_lives`, `death_counter`, both off by default. Translations for de/fr/es/it; the glyph check reports only the existing "Écran titre" line.
+- `NSMBW_LOG_DEATHS=1` logs each death with the course, the count and the lives before it.
+
+**What broke**
+- The first counter reset on the world map. The first test run showed why that's wrong: in single player every death goes back to the map (`[deaths]` line, then `createRoot(profile=0x3)`), so the count never passed 1. It now resets only when a different course is entered.
+
+**Evidence** (portable copy `build_nsmbw/portable_lives`, test save with 99 lives, both options on)
+- `nsmbw_lives4.err.log` (`NSMBW_DEBUG_WARP=1-1`, scripted run right into the first Goomba): `died in course 1-1: course deaths 1 ... lives before 99`, then `course deaths 2 ... lives before 99`. Without the option the second would read 98.
+- `nsmbw_lives3.err.log`: a death in 1-1, then one in a map-enemy course (logged as 1-33, mLevel1 = 32), which counted from 1 again. Screenshot `shots/lives_e_0.png` shows "Deaths 1" in that course; `lives_a_0.png` shows "Deaths 0" in 1-1.
+- `shots/lives_menu_0.png`: the Gameplay tab with its three rows.
+- Not tested: a second player's deaths, the USA build (version tables regenerated, `build_nsmbw-E1` not rebuilt), the compat DLL, the release build.
+
+**What I learned**
+- *Structural copy*: an override made by pasting the translator's own C++ for a function and changing only marked lines, so every other effect of the original stays.
+- In NSMBW single player, losing a life always returns to the world map (unless lives are 0, which goes to the game-over screen), so a "per attempt" count and a "per course" count are different things.
+- `cCounter_c::m_exeFrame` advances every main-loop pass, pause included (`d_system.cpp`), so a level timer can't use it as is.
+
+**What's next**
+- Play test with two controllers (co-op deaths count together, and dying in a bubble shouldn't count twice).
+- Co-op collision toggle (futureplans item 18).
+
+## 2026-11-30 (later) — Player collision toggle, level timer, Restart course
+
+**What I did**
+- Found the decomp's own build output, `NSMBW-Decomp/bin/wiimj2d.elf`, which has a full symbol table: `llvm-nm NSMBW-Decomp/bin/wiimj2d.elf | grep <name>` gives the PAL address of any function the decomp has named, including ones not in `syms.txt`. That is how the addresses below were found.
+- **Player collision** (F10 > Gameplay, default on): a structural copy of `dAcPy_c::ccCallBack` (0x80141E10) in `projects/nsmbw/native/nsmbw_player_collision.cpp`. With the option off it returns at the game's own "can't collide with this player" check (`mpNoHitPlayer`, +936) whenever the other collider is a player's body, or a Yoshi someone is riding. An empty Yoshi still gets through, because landing on it is how you mount it.
+- **Level timer** (default off): `projects/nsmbw/native/nsmbw_practice.cpp` adds the change in `cCounter_c::m_exeFrame` (0x8042A64C) each VI pump while in a course in normal play and not paused (stop word bits 0x1 / 0x4). It starts at 0 when the STAGE scene begins (a course entry or a restart; a pipe to another area keeps it), and stops when a player enters the goal-pole state: a hand-written override of `daPlBase_c::initializeState_DemoGoal` (0x80051400), which records the time and then makes the original's one tail call through the vtable. `runtime/src/product/nsmbw_level_timer.cpp` draws m:ss.cc bottom-left, green once stopped. The death counter moves up a line when the timer is shown.
+- **Restart course** (an action row in the same tab): closes F10. Then, on the game thread once nothing is paused, it calls `dCyuukan_c::clear` (0x8008EDB0) on `dInfo_c::mCyuukan` (`dInfo_c::m_instance` + 0x8), then `dInfo_c::startGame` (0x800BB7D0) with `dInfo_c::m_startGameInfo` itself as the argument. That is how the world map enters a course, so the game runs its own course intro.
+- The Gameplay tab now has six rows: Power-up freeze, Infinite lives, Death counter, Player collision, Level timer, Restart course.
+- Test-only logs: `NSMBW_LOG_PRACTICE=1` (timer start, goal with frames, restart) and `NSMBW_LOG_PLAYER_X=1` (players 1 and 2's x every 10 ticks).
+
+**What broke**
+- `NSMBW_DEBUG_P1_POS` near the 1-1 goal didn't put Mario there on screen (the log said x 6560, but the shots show the start of the level), so the goal test used `NSMBW_DEBUG_GOTO=1:5` (a pipe exit at x 5456, found by reading `course1.bin`'s entrance block) and held right with jumps.
+- One compile error: `Close` used before its definition in `nsmbw_options_menu.cpp` (forward-declared).
+
+**Evidence** (portable copy `build_nsmbw/portable_lives`)
+- Timer: `nsmbw_timer3.err.log`: `timer start: course 1-1`, the goto, then `goal: 1226 frames (20.433 s)`. Shots `timer_c_0.png` and `timer_c_2.png` (3 s apart, the second on "Course Clear") both show 0:20.43 in green. `timer_b_5.png` and `timer_b_9.png` show it running (0:05.63, 0:09.76) under "Deaths".
+- Restart: `nsmbw_restart2.err.log`: `restart requested`, menu closing, `restart: startGame(course 1-1)`, profile 7 then 5, `timer start` again. `restart_after_0.png`: Mario at the start, timer 0:03.06, course clock 497.
+- Collision, two scripted players, player 2 walking right 40 frames then left 80 (`nsmbw_coll_false.err.log` / `nsmbw_coll_true.err.log`): off, player 1 stayed at 748.0 while player 2 went from 770 to 724, through player 1's position. On, player 2 pushed player 1 from 772 to 790.
+- Not tested: carrying another player and head bounces with collision off; a ridden Yoshi; a restart past a checkpoint (the clear is there, not seen working); castle/tower ends; the USA build (tables regenerated, not built).
+
+**What I learned**
+- *Vtable tail call*: a function whose whole body is "load a function pointer from the object's table and jump to it" can be overridden by hand: do the extra work, then make the same jump with `InvokeIndirectJump`.
+- The game's VI pump (0x801BE010) runs about twice per VI tick here (every x line was logged twice), so anything counted there must use a delta of a game counter rather than counting calls.
+
+**What's next**
+- Polish pass (developer's call): restart as a pause-menu button, timer end for boss courses, carrying with collision off, the input display.
+

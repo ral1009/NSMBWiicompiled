@@ -119,6 +119,13 @@ bool g_showFps = RuntimeConfigFile::ShowFps(true);
 // Read by the game thread every power change (nsmbw_power_up_freeze.cpp); written by the F10
 // menu, which also runs on the game thread (inside the VI retrace), so a plain bool is enough.
 bool g_powerUpFreeze = RuntimeConfigFile::PowerUpFreeze(true);
+// Read by the game thread at each death (nsmbw_infinite_lives.cpp) and by the overlay draw; written
+// by the F10 menu. A torn read is impossible for a bool, and a one-frame-late value is harmless.
+std::atomic<bool> g_infiniteLives = RuntimeConfigFile::InfiniteLives(false);
+std::atomic<bool> g_deathCounter = RuntimeConfigFile::DeathCounter(false);
+// Read by the game thread in every player-player collision (nsmbw_player_collision.cpp).
+std::atomic<bool> g_playerCollision = RuntimeConfigFile::PlayerCollision(true);
+std::atomic<bool> g_levelTimer = RuntimeConfigFile::LevelTimer(false);
 bool g_textureReplacements = RuntimeConfigFile::TextureReplacements(false);
 std::array<int32_t, PAD_MAX_CONTROLLERS> g_configuredControllerIndices = [] {
     std::array<int32_t, PAD_MAX_CONTROLLERS> indices{};
@@ -1094,6 +1101,30 @@ bool PowerUpFreeze() noexcept { return g_powerUpFreeze; }
 void SetPowerUpFreeze(bool enabled) noexcept {
     g_powerUpFreeze = enabled;
     RuntimeConfigFile::SetPowerUpFreeze(enabled);
+}
+
+bool InfiniteLives() noexcept { return g_infiniteLives; }
+void SetInfiniteLives(bool enabled) noexcept {
+    g_infiniteLives = enabled;
+    RuntimeConfigFile::SetInfiniteLives(enabled);
+}
+
+bool DeathCounter() noexcept { return g_deathCounter; }
+void SetDeathCounter(bool enabled) noexcept {
+    g_deathCounter = enabled;
+    RuntimeConfigFile::SetDeathCounter(enabled);
+}
+
+bool PlayerCollision() noexcept { return g_playerCollision; }
+void SetPlayerCollision(bool enabled) noexcept {
+    g_playerCollision = enabled;
+    RuntimeConfigFile::SetPlayerCollision(enabled);
+}
+
+bool LevelTimer() noexcept { return g_levelTimer; }
+void SetLevelTimer(bool enabled) noexcept {
+    g_levelTimer = enabled;
+    RuntimeConfigFile::SetLevelTimer(enabled);
 }
 
 bool ShowFps() noexcept { return g_showFps; }

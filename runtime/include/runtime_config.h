@@ -55,6 +55,16 @@ struct RuntimeUserConfig {
     // NSMBW: [gameplay] power_up_freeze - false skips the freeze while a player changes size
     // (projects/nsmbw/native/nsmbw_power_up_freeze.cpp).
     std::optional<bool> powerUpFreeze;
+    // NSMBW: [gameplay] infinite_lives - true stops a death from taking a life
+    // (projects/nsmbw/native/nsmbw_infinite_lives.cpp); death_counter - true shows the deaths on the
+    // current course (runtime/src/product/nsmbw_death_counter.cpp).
+    std::optional<bool> infiniteLives;
+    std::optional<bool> deathCounter;
+    // NSMBW: [gameplay] player_collision - false lets co-op players pass through each other
+    // (nsmbw_player_collision.cpp); level_timer - true shows a game-frame timer in a course
+    // (runtime/src/product/nsmbw_level_timer.cpp).
+    std::optional<bool> playerCollision;
+    std::optional<bool> levelTimer;
     // NSMBW: [game] language = "en" | "fr" | "de" | "es" | "it" | "auto" (the Windows display
     // language). Answers the game's SCGetLanguage (runtime/src/hle/sc.cpp); applies after a restart.
     std::optional<std::string> language;
@@ -453,6 +463,10 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.audioMuted = FindConfigValue<bool>(document, "audio", "muted");
     config.audioMixWorker = FindConfigValue<bool>(document, "audio", "mix_worker");
     config.powerUpFreeze = FindConfigValue<bool>(document, "gameplay", "power_up_freeze");
+    config.infiniteLives = FindConfigValue<bool>(document, "gameplay", "infinite_lives");
+    config.deathCounter = FindConfigValue<bool>(document, "gameplay", "death_counter");
+    config.playerCollision = FindConfigValue<bool>(document, "gameplay", "player_collision");
+    config.levelTimer = FindConfigValue<bool>(document, "gameplay", "level_timer");
     config.language = FindConfigValue<std::string>(document, "game", "language");
     config.titleBiome = FindConfigValue<std::string>(document, "game", "title_biome");
     config.attenuateMusicWhenMediaPlays =
@@ -960,6 +974,26 @@ inline bool SetPowerUpFreeze(bool value) {
     return WriteSetting("gameplay", "power_up_freeze", value ? "true" : "false");
 }
 
+inline bool SetInfiniteLives(bool value) {
+    Mutable().infiniteLives = value;
+    return WriteSetting("gameplay", "infinite_lives", value ? "true" : "false");
+}
+
+inline bool SetDeathCounter(bool value) {
+    Mutable().deathCounter = value;
+    return WriteSetting("gameplay", "death_counter", value ? "true" : "false");
+}
+
+inline bool SetPlayerCollision(bool value) {
+    Mutable().playerCollision = value;
+    return WriteSetting("gameplay", "player_collision", value ? "true" : "false");
+}
+
+inline bool SetLevelTimer(bool value) {
+    Mutable().levelTimer = value;
+    return WriteSetting("gameplay", "level_timer", value ? "true" : "false");
+}
+
 inline bool SetAttenuateMusicWhenMediaPlays(bool value) {
     Mutable().attenuateMusicWhenMediaPlays = value;
     return WriteSetting("audio", "attenuate_music_when_media_plays", value ? "true" : "false");
@@ -1030,6 +1064,22 @@ inline bool SetTitleBiome(const std::string& value) {
 
 inline bool PowerUpFreeze(bool fallback = true) {
     return Get().powerUpFreeze.value_or(fallback);
+}
+
+inline bool InfiniteLives(bool fallback = false) {
+    return Get().infiniteLives.value_or(fallback);
+}
+
+inline bool DeathCounter(bool fallback = false) {
+    return Get().deathCounter.value_or(fallback);
+}
+
+inline bool PlayerCollision(bool fallback = true) {
+    return Get().playerCollision.value_or(fallback);
+}
+
+inline bool LevelTimer(bool fallback = false) {
+    return Get().levelTimer.value_or(fallback);
 }
 
 inline bool AttenuateMusicWhenMediaPlays(bool fallback = false) {

@@ -15,6 +15,8 @@
 #include "nsmbw_movie_skip.h"
 #include "nsmbw_title_biome.h"
 #include "nsmbw_title_quit.h"
+#include "nsmbw_death_counter.h"
+#include "nsmbw_level_timer.h"
 
 #include "memory.h"
 #include "runtime_config.h"
@@ -51,7 +53,8 @@ using nsmbw_menu_text::Fmt;
 using nsmbw_menu_text::T;
 
 constexpr draw::Color kNumberTop = Rgb(255, 255, 0), kNumberBottom = Rgb(20, 220, 0); // T_worldNum_00
-constexpr std::array<const char*, 4> kTabs = {"Graphics", "Audio", "Controls", "System"};
+// Gameplay (2026-11-30) is last so the other tabs keep their indices (NSMBW_OPTIONS_MENU_TEST_TAB).
+constexpr std::array<const char*, 5> kTabs = {"Graphics", "Audio", "Controls", "System", "Gameplay"};
 constexpr std::array<float, 5> kRowY = {50, 20, -10, -40, -70};
 // A tab with six rows (System, since the title-screen biome, 2026-11-29) packs them 25 apart in the
 // same band: a selected button (21 drawn 1.13x, ~24 high) then just clears its neighbours.
@@ -98,6 +101,7 @@ struct State {
 } g;
 
 void LogMenu(const char* what, const char* why); // below
+void Close(const char* why);                     // below (Gameplay > Restart course closes the menu)
 
 std::vector<Row> BuildRows(int tab) {
     std::vector<Row> rows;
@@ -209,11 +213,6 @@ std::vector<Row> BuildRows(int tab) {
             biome.note = T("Shown the next time the title screen loads");
             rows.push_back(std::move(biome));
         }
-        // On = the game's own freeze while a player grows or shrinks; off = the level keeps moving,
-        // as the game itself does when its "player game stop" flag is clear (nsmbw_power_up_freeze.cpp).
-        rows.push_back({T("Power-up freeze"), Kind::Toggle, {}, settings::PowerUpFreeze() ? 1 : 0,
-                        [](int v) { settings::SetPowerUpFreeze(v != 0); }, {},
-                        T("Off: the level keeps moving while Mario changes size")});
         rows.push_back({T("Show FPS"), Kind::Toggle, {}, settings::ShowFps() ? 1 : 0, [](int v) { settings::SetShowFps(v != 0); }});
         rows.push_back({T("Copy filter"), Kind::Toggle, {}, settings::CopyFilterDisabled() ? 0 : 1,
                         [](int v) { settings::SetCopyFilterDisabled(v == 0); }});
@@ -240,6 +239,49 @@ std::vector<Row> BuildRows(int tab) {
         // ([video] skip_unready_pipelines, [audio] mix_worker), and stay in the Shift+F10 bar.
         // No "Mute music for other media": its Windows media-session monitor is not built for
         // NSMBW (nsmbw_runtime_shims.cpp), so the switch would do nothing.
+        break;
+    }
+    case 4: {
+        // Changes to how the game plays (2026-11-30; Power-up freeze moved here from System, which was
+        // full). Each applies from the next time it matters, so none needs a note about restarting.
+        // On = the game's own freeze while a player grows or shrinks; off = the level keeps moving,
+        // as the game itself does when its "player game stop" flag is clear (nsmbw_power_up_freeze.cpp).
+        rows.push_back({T("Power-up freeze"), Kind::Toggle, {}, settings::PowerUpFreeze() ? 1 : 0,
+                        [](int v) { settings::SetPowerUpFreeze(v != 0); }, {},
+                        T("Off: the level keeps moving while Mario changes size")});
+        // A death takes no life (nsmbw_infinite_lives.cpp, the decRest override).
+        rows.push_back({T("Infinite lives"), Kind::Toggle, {}, settings::InfiniteLives() ? 1 : 0,
+                        [](int v) { settings::SetInfiniteLives(v != 0); }, {},
+                        T("On: losing a life doesn't lower your lives")});
+        // "Deaths N" in a course, counted per course (nsmbw_death_counter.cpp).
+        rows.push_back({T("Death counter"), Kind::Toggle, {}, settings::DeathCounter() ? 1 : 0,
+                        [](int v) { settings::SetDeathCounter(v != 0); }, {},
+                        T("Counts deaths on the current course")});
+        // Off: co-op players pass through each other (nsmbw_player_collision.cpp, a copy of
+        // dAcPy_c::ccCallBack).
+        rows.push_back({T("Player collision"), Kind::Toggle, {}, settings::PlayerCollision() ? 1 : 0,
+                        [](int v) { settings::SetPlayerCollision(v != 0); }, {},
+                        T("Off: players pass through each other")});
+        // Game-frame timer in a course (nsmbw_level_timer.cpp; counted in nsmbw_practice.cpp).
+        rows.push_back({T("Level timer"), Kind::Toggle, {}, settings::LevelTimer() ? 1 : 0,
+                        [](int v) { settings::SetLevelTimer(v != 0); }, {},
+                        T("Stops at the goal pole")});
+        // Restart course: closes the menu, then the game thread re-enters the course from its start
+        // once nothing is paused (nsmbw_practice.cpp). Outside a course it does nothing, which the
+        // note says. Polish later: a pause-menu button; opened from the pause window, the restart
+        // waits until that window is closed too.
+        {
+            Row restart{T("Restart course"), Kind::Action, {T("Restart")}};
+            const bool inCourse = NsmbwInNormalCourse();
+            restart.set = [inCourse](int) {
+                if (!inCourse) return;
+                NsmbwRequestCourseRestart();
+                Close("restart course");
+            };
+            restart.note = inCourse ? T("Starts the course again from the beginning") : T("Only in a course");
+            restart.dim = !inCourse;
+            rows.push_back(std::move(restart));
+        }
         break;
     }
     }
@@ -1027,6 +1069,8 @@ void Draw() noexcept {
         nsmbw_movie_skip::Draw();
         nsmbw_title_quit::Draw();
         nsmbw_title_biome::Draw();
+        nsmbw_level_timer::Draw();
+        nsmbw_death_counter::Draw();
         return;
     }
     if (!art::Load()) { // logged once by Load; without the art there is nothing to draw with

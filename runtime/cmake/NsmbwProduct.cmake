@@ -121,6 +121,8 @@ if(MKW_BUILD_NSMBW)
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_options_menu.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_movie_skip.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_title_quit.cpp"
+        "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_death_counter.cpp"
+        "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_level_timer.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_title_biome.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_menu_text.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher.cpp"
@@ -236,6 +238,8 @@ if(MKW_BUILD_NSMBW)
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_options_menu.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_movie_skip.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_title_quit.cpp"
+        "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_death_counter.cpp"
+        "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_level_timer.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_title_biome.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_menu_text.cpp")
     set_target_properties(NSMBWGame PROPERTIES PREFIX "" OUTPUT_NAME "${NSMBW_GAME_DLL_NAME}")

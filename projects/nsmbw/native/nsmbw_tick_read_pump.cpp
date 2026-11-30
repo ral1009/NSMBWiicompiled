@@ -706,6 +706,7 @@ void NsmbwDebugP1Pos() {
 
 extern "C" void NsmbwDumpScnObjs();
 extern "C" void NsmbwP1CharacterTick();      // nsmbw_p1_character.cpp
+extern "C" void NsmbwPracticeTick();         // nsmbw_practice.cpp
 extern "C" void NsmbwZonePillarboxTick();    // nsmbw_zone_pillarbox.cpp
 extern "C" void NsmbwWmShrinkFreeLook();     // nsmbw_wm_camera_limits.cpp
 extern "C" void NsmbwWmZoomTick(bool onMap);  // nsmbw_wm_camera_limits.cpp
@@ -727,6 +728,7 @@ extern "C" void nsmbw_tick_read_pump_801be010(CpuContext* ctx)
     NsmbwWmZoomTick(g_nsmbwCurrentSceneProfile == 3u);
     NsmbwDebugP1Powerup();
     NsmbwP1CharacterTick();
+    NsmbwPracticeTick();
     NsmbwWatchWrite();
     NsmbwLogBgParam();
     NsmbwDumpScnObjs();

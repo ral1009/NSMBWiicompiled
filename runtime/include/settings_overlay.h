@@ -57,6 +57,19 @@ void SetResolutionIndex(int index) noexcept;
 // takes the game's own no-freeze path from the next power change (nsmbw_power_up_freeze.cpp).
 bool PowerUpFreeze() noexcept;
 void SetPowerUpFreeze(bool enabled) noexcept;
+// NSMBW: a death takes no life (nsmbw_infinite_lives.cpp; default off).
+bool InfiniteLives() noexcept;
+void SetInfiniteLives(bool enabled) noexcept;
+// NSMBW: "Deaths N" in a course (nsmbw_death_counter.cpp; default off).
+bool DeathCounter() noexcept;
+void SetDeathCounter(bool enabled) noexcept;
+// NSMBW: co-op players collide with each other (the game's behaviour; default on). Off: they pass
+// through (nsmbw_player_collision.cpp).
+bool PlayerCollision() noexcept;
+void SetPlayerCollision(bool enabled) noexcept;
+// NSMBW: a game-frame timer in a course (nsmbw_level_timer.cpp; default off).
+bool LevelTimer() noexcept;
+void SetLevelTimer(bool enabled) noexcept;
 bool ShowFps() noexcept;
 void SetShowFps(bool show) noexcept;
 // NSMBW aspect ratio presets (16:9, 21:9, 4:3 letterboxed). Saved as [video] aspect_ratio; applies
