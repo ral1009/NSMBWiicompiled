@@ -15,6 +15,7 @@
 // - The setup screen (nsmbw_launcher_setup.cpp): game files, HD texture pack, Riivolution slot. The
 //   disc ID it checks is what chooses the DLL, so it has to run before any DLL is loaded.
 #include "nsmbw_launcher_setup.h"
+#include "nsmbw_launcher_update.h"
 
 #include <windows.h>
 
@@ -46,6 +47,10 @@ bool FileExists(const std::wstring& path) {
 }  // namespace
 
 int main() {
+    // The GitHub release check runs on its own thread while the CPU check and setup happen, and is
+    // collected just before the game DLL loads (nsmbw_launcher_update.cpp; logs only, for now).
+    nsmbw_launcher::StartUpdateCheck();
+
     // The CPU check comes first, so nobody extracts a disc only to learn their processor is too old.
     // MKW_FORCE_UNSUPPORTED_CPU=1 (the existing test hook) makes this machine count as pre-AVX2.
     char missing[512] = {};
@@ -83,6 +88,12 @@ int main() {
     } else {
         Fail(L"The game file " + fast + L" is missing. Re-extract the whole zip.");
     }
+
+    // Last moment the result could still change what gets loaded. Waits at most 1.5 s, usually 0:
+    // the check has had the whole CPU check and setup to finish. After setup, so a first launch
+    // still gets its disc set up; before the DLL loads, because a loaded DLL can't be replaced.
+    const nsmbw_launcher::UpdateInfo update = nsmbw_launcher::FinishUpdateCheck(1500);
+    if (nsmbw_launcher::OfferUpdate(update) == nsmbw_launcher::UpdateChoice::Quit) return 0;
 
     // The DLL's own dependencies (aurora, SDL3, Dawn, libc++) sit in the same folder, which the
     // default search order already covers (the application directory).

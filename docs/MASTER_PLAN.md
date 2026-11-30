@@ -2072,3 +2072,56 @@ smbw.rvz`, `NSMBW_SETUP_IMAGE` pointing at it): the old build deleted the image;
 **What's next**
 - The compat DLLs were packaged but not run (they load only on a CPU without AVX2, or with `MKW_FORCE_UNSUPPORTED_CPU=1`).
 - The developer's own play pass (several PAL worlds, 21:9, + to quit and Quit game by hand), then release notes.
+
+## 2026-11-29 — Auto-update, steps (a) and (b): one version number, and a check that only logs
+
+**What I did**
+- Planned auto-update from GitHub releases (docs/futureplans.md section 7e): the launcher asks GitHub for the newest release, offers it, downloads the zip, swaps the program files and restarts. Program files only: saves and settings live outside the zip's files (`%LOCALAPPDATA%\WiiCompiled`, or `UserData\`, `nsmbw_data\`, `disc\`), so "replace only what is in the zip" leaves them alone.
+- (a) The version is now set once, `NSMBW_VERSION_DOT` in `runtime/cmake/NsmbwProduct.cmake`. It feeds the exe's version resource, a new `NSMBW_VERSION` define for the launcher, and `package_nsmbw.ps1`, which reads that line instead of keeping its own `$Version` default (`-Version` still overrides it). Before, a release bump had to change two files by hand (`447c527` did both).
+- (b) `runtime/src/product/nsmbw_launcher_update.cpp`: on a background thread from the first line of the launcher's `main`, a WinHTTP GET of `https://api.github.com/repos/ral1009/NSMBWiicompiled/releases/latest`. It reads `tag_name`, `body` (the release notes) and the `NSMBWCompiled-v*.zip` asset's URL, size and `sha256:` digest (a fingerprint of the file, so the later download can be checked). The launcher collects it just before `LoadLibrary` (waits at most 1.5 s) and logs one `[updater]` line. Nothing else uses the result yet.
+  - WinHTTP is Windows' own HTTP library (`winhttp.dll`), so the package gains no DLL. GitHub needs no login for a public repo (60 requests per hour per IP address) but requires a User-Agent; it sends the generic `NSMBWCompiled-updater`.
+  - Versions compare as numbers per field (`0.10.0 > 0.9.9`; a text compare gets that wrong).
+  - A small JSON reader is in the same file rather than a new library, for one small document. It rejects nesting deeper than 64 so a bad response can't overflow the stack.
+  - Any failure (offline, timeout, rate limit, bad JSON, prerelease) logs and the game starts as before.
+  - Skipped in self-test runs and with `NSMBW_NO_UPDATE_CHECK=1`. `NSMBW_UPDATE_URL=<url or local file>` replaces the GitHub address, even in a self-test run; a value not starting with `http` is read as a file (a fake release JSON).
+
+**What broke / what I didn't expect**
+- First build: `nsmbw_runtime_common` failed with the file's own `#error "NSMBW_VERSION must be defined"`. That library compiles every `src/product/*.cpp` except a list of launcher files (`NsmbwProduct.cmake`, the `REMOVE_ITEM` list), so a new launcher file has to be added to that list as well as to the launcher's sources. (A second error was `std::ifstream` taking a `std::wstring`: libc++ wants `.c_str()` or a `std::filesystem::path`.)
+
+**What I verified**
+- `projects/nsmbw/tools/test_launcher_update.cpp` (build line at its top): 24 of 24 pass. It covers version order, a newer / same / older release, a prerelease, broken, cut-off, array, GitHub's rate-limit error and 1000-deep JSON, a missing file, an unresolvable host (failed in 17 ms with WinHTTP error 12007), escapes and an emoji surrogate pair in the notes, and with `--online` the real API: latest 0.3.1, 286017583 bytes, the same sha256 curl showed.
+- Real launches of `build_nsmbw\NSMBWCompiled.exe` (self-test, 15 s each). With `NSMBW_UPDATE_URL` at a fake v0.4.0: `[updater] running 0.3.1, latest release 0.4.0: update available (zip 272.8 MB, sha256 faa54...)`. Without it: `[updater] running 0.3.1, check skipped`, and the game reached the title (`createRoot(profile=0x6)`).
+- The exe's version resource still reads 0.3.1. The package script's version lookup finds 0.3.1. A full package was not rebuilt.
+- Not tested: a real launch that checks GitHub (only the test program did), or a release build. Release builds have no console, so the `[updater]` line goes nowhere visible; the launcher writes only to stderr.
+
+**What's next**
+- (c) the prompt dialog with the notes, and a "skip this version" setting; (d) download and hash check; (e) install with rollback and restart. Plan in docs/futureplans.md 7e.
+
+## 2026-11-29 — Auto-update, step (c): the "new version available" prompt
+
+**What I did**
+- `runtime/src/product/nsmbw_launcher_update_prompt.cpp`: when the check finds a newer release, the launcher shows a Windows task dialog (`TaskDialogIndirect`; comctl32 v6, which the launcher's manifest already selects) after setup and before the game DLL loads. It shows the version, the download size, a link to the release page and the release notes. The notes are Markdown, so `#`, `**`, `__` and backticks are removed, "- " becomes a bullet, and they are cut at 1800 characters so the dialog never outgrows the screen. It has three buttons:
+  - **Download version X**: opens the release page in the browser and closes the launcher. This is a stand-in until the download and install steps exist, and stays the fallback for a folder the launcher can't write to.
+  - **Not now** (the default, so Enter starts the game as before).
+  - **Skip this version**: writes `update_skipped_version` to the user-data folder (`%LOCALAPPDATA%\WiiCompiled`, or `UserData\` when portable). The prompt then stays away until a release newer than that one.
+- The check now also reads the release's `html_url`. The dialog only ever links to `https://github.com/ral1009/NSMBWiicompiled/releases/...`; any other address in a response is replaced by our latest-release page.
+- The prompt lives in its own file so `nsmbw_launcher_update.cpp` still compiles alone for `test_launcher_update.cpp`, without the config headers the skip marker needs.
+- Self-test runs never show it. `NSMBW_UPDATE_PROMPT_TEST=<download|later|skip>` shows it anyway and presses that button after 3 s; in that mode the browser is never opened (it logs `would open <url>`).
+- `projects/nsmbw/tools/test_update_prompt.ps1`: the four cases below, end to end in a portable copy of `build_nsmbw` (so the real save, config and skip marker are untouched), against generated fake releases. It saves a screenshot of each prompt.
+
+**What broke / what I didn't expect**
+- The first end-to-end run reported `check failed: response is not a JSON object`. The fake release had been written with PowerShell 5.1's `Set-Content -Encoding utf8`, which puts a byte-order mark (the 3 bytes EF BB BF that mark a file as UTF-8) in front, and that is not valid JSON. GitHub never sends one, but the reader now skips it rather than depend on how a file was saved. There is a unit test for it.
+- My test script's `$P` (folder) and `$p` (process) were the same variable: PowerShell names ignore case. The script now uses `$Port`.
+
+**What I verified**
+- `test_launcher_update.cpp`: 27 of 27 (new: byte-order mark, missing `html_url`, a foreign `html_url` replaced).
+- `test_update_prompt.ps1`, run twice:
+  - Not now: logged `player chose: not now`, and the game reached the title (`createRoot(profile=0x6)`).
+  - Skip: `player chose: skip 0.4.0`, marker file contains `0.4.0`, and the game reached the title.
+  - Same 0.4.0 again: `0.4.0 was skipped by the player; not asking`, no dialog.
+  - A fake 0.5.0 with Download: the dialog came back despite the skipped 0.4.0. It logged `would open https://github.com/ral1009/NSMBWiicompiled/releases/tag/v0.5.0` and the launcher exited without loading the game.
+- Screenshot of the prompt: title "Version 0.4.0 is available", "You have version 0.3.1. The download is 273 MB.", the link, the cleaned notes, the three buttons, with "Not now" focused.
+- Not tested: clicking the buttons by hand, Escape and the close box (coded as "Not now"), high-DPI scaling of the dialog, a release build, and the real browser opening.
+
+**What's next**
+- (d) download with progress and the SHA-256 check; (e) install with rollback and restart. Players on 0.3.1 and older have no updater: the first release that has one must be downloaded by hand, and its release notes should say so.

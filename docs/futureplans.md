@@ -266,6 +266,40 @@ The developer put an AI-generated list of "things a PC port could fix" through t
 
 **Already built, no entry needed:** controller and keyboard input, shake and tilt remapping, button prompts, 21:9 (experimental), high render scales, 120/180/240/Match display interpolation, full saves on the world map, the `-` movie skip. The power-up freeze toggle is item 16 (section 7b). Riivolution and the level loader are item 6, Newer SMBW is item 13, online play stays parked (section 9).
 
+### 7e. Auto-update from GitHub releases (planned 2026-11-29; steps (a)-(c) built the same day)
+
+**Goal:** on start, if `ral1009/NSMBWiicompiled` has a newer release than the running build, the launcher asks "Version X is available - update now?" (with the release notes); yes downloads the zip, replaces the program files, keeps the player's data, and restarts.
+
+**What is already in place (checked 2026-11-29):**
+- The version exists in two places: `NSMBW_VERSION_DOT` in `runtime/cmake/NsmbwProduct.cmake` (exe version resource) and `$Version` in `package_nsmbw.ps1`. Release tags are `v<version>` (`v0.3.1`).
+- `https://api.github.com/repos/ral1009/NSMBWiicompiled/releases/latest` returns the tag, the notes (`body`) and one asset, `NSMBWCompiled-v0.3.1-447c527.zip` (286 MB). No login is needed for a public repo (limit: 60 requests/hour per IP, plenty for one check per start).
+- The launcher (`nsmbw_launcher.cpp`) runs before any game DLL is loaded, which is the only point where the DLLs can be replaced (a loaded DLL is locked by Windows).
+- The zip's top folder `NSMBWCompiled\` holds only program files (exe, DLLs, `dsp_coef.bin`, `wii_bootstrap\`, `licenses\`, seed caches, `DolphinTool.exe`, `PLAYING.txt`). Player data is elsewhere: `%LOCALAPPDATA%\WiiCompiled\` normally, `UserData\` with `portable.txt`, plus `nsmbw_data\` (cache, log) and any `disc\` folder next to the exe. An update must never touch those.
+
+**Design:**
+1. **One version source.** Pass `NSMBW_VERSION_DOT` to the launcher as a define (`NSMBW_VERSION="0.3.1"`) and have `package_nsmbw.ps1` read it from the CMake file instead of its own `$Version` default, so the version the launcher compares against cannot drift from the tag.
+2. **Check (background thread, launcher).** WinHTTP (built into Windows, no new DLL; `winhttp.lib`) GET of the `releases/latest` URL with a `User-Agent: NSMBWCompiled-updater` header (GitHub requires one; generic name, no user details). Parse `tag_name`, `body`, and the asset whose name matches `NSMBWCompiled-v*.zip` plus its `size` and `digest` (GitHub's API lists a `sha256:` digest per asset). Compare versions numerically (`0.10.0 > 0.9.0`, so not a string compare); skip prereleases and drafts (`/latest` already excludes them). Timeout ~3 s; any failure = no prompt, game starts as normal.
+3. **Prompt.** A small dialog in the launcher's existing window code (`nsmbw_launcher_setup.cpp`): version, notes, Update / Later / Skip this version. "Skip" and an "Check for updates" on/off are stored in a small `updater.ini` in the user-data folder (the same place `options_menu_shown` lives). Off by default for self-test runs (`NSMBW_AUTO_PRESS_SELFTEST`), and `NSMBW_NO_UPDATE_CHECK=1` disables it; `NSMBW_UPDATE_URL=<url>` points the check at a test JSON for testing.
+4. **Download** to `<exe dir>\update\` with a progress bar, then check size and SHA-256 (Windows `BCrypt`) against the API's digest. Mismatch = delete and stop.
+5. **Install** (the hard part: the running exe cannot overwrite itself, but Windows allows *renaming* a running exe).
+   - Extract the zip to `update\new\` (Windows' built-in `tar.exe` reads zips, or a small unzip library such as miniz - decide when building; miniz avoids depending on `tar.exe` existing).
+   - For each file in `new\NSMBWCompiled\`: rename the old file to `<name>.old`, move the new one in. Files not in the zip are left alone (that is what keeps user data safe). If any step fails, rename every `.old` back (rollback) and report it.
+   - Restart: `CreateProcessW` the new exe with `--updated`, exit. On start the launcher deletes leftover `*.old` files and the `update\` folder.
+6. **Write permission.** If the exe sits somewhere not writable (e.g. `Program Files`), say so and offer the release page instead of asking for admin rights.
+7. **Linux** (`nsmbw_launcher_linux.cpp`): check-and-notify only (open the release page), at least at first; Linux packaging is different.
+
+**Why the launcher and not the game DLL:** the DLL is loaded and locked while the game runs, and the launcher already owns the only native window that exists before the game (setup). It also keeps networking out of the game.
+
+**Risks / open questions:**
+- A half-finished install (power loss) leaves a mix of old and new files. The `.old` rename scheme plus a "install in progress" marker that the next start finishes or rolls back covers it; test it by killing the process mid-install in a copied folder.
+- Antivirus may flag an exe that downloads and replaces exes; WinHTTP + an unsigned exe is the usual trigger. Unknown until tried.
+- A future release that changes the zip layout (renamed or removed files) leaves stale files; add a `manifest.txt` to the package listing its files so the updater can remove ones that are gone.
+- The 286 MB download each time; a delta update is not worth it yet.
+
+**Status:** (a), (b) and (c) done 2026-11-29 (`nsmbw_launcher_update.cpp`, `nsmbw_launcher_update_prompt.cpp`; tests `test_launcher_update.cpp` and `test_update_prompt.ps1`; MASTER_PLAN log). The prompt's Download button opens the release page for now. Players on 0.3.1 and older have no updater, so the first release with one must be downloaded by hand; say so in its notes.
+
+**Order of work (each step testable alone):** (a) version define + package script reads it; (b) check + log only (`[updater] latest v0.3.1, running v0.3.1`), tested against a fake JSON via `NSMBW_UPDATE_URL`; (c) prompt dialog; (d) download + hash check; (e) install/rollback/restart, tested in a portable copy by "updating" an old v0.3.0 package to v0.3.1; (f) README and PLAYING.txt note.
+
 ## 8. Performance and known issues to investigate
 
 - **180 fps interpolation falls to about 40 fps on a fast PC** (RTX 5080, Ryzen 7 7800X3D). One user report, not reproduced. That is much worse than the Iris Xe laptop, so it is probably not simply "the PC is too slow". When their details arrive, run with `NSMBW_LOG_INTERP=1` and `AURORA_LOG_WORKER_TIMING=1` at the same settings and see where the time goes.

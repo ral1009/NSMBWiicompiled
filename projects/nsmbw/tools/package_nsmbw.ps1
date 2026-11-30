@@ -23,7 +23,8 @@
 # it out of an official Dolphin x64 release together with Dolphin's license), which the launcher's
 # setup screen (nsmbw_launcher_setup.cpp) uses to extract the player's disc image.
 param(
-    [string]$Version = "0.3.1",
+    # Default: NSMBW_VERSION_DOT in runtime/cmake/NsmbwProduct.cmake, the one place the version is set.
+    [string]$Version = "",
     [string]$OutDir = "",
     [switch]$Private,
     [string]$DiscDir = "",        # -Private: extracted disc (sys\ + files\); default NSMBW-Files
@@ -40,6 +41,12 @@ param(
 $ErrorActionPreference = 'Stop'
 $tools = Split-Path -Parent $MyInvocation.MyCommand.Path
 $root = Resolve-Path (Join-Path $tools "..\..\..")
+if (-not $Version) {
+    $cmakeFile = Join-Path $root 'runtime\cmake\NsmbwProduct.cmake'
+    $m = Select-String -Path $cmakeFile -Pattern 'set\(NSMBW_VERSION_DOT "([0-9.]+)"\)' | Select-Object -First 1
+    if (-not $m) { throw "No NSMBW_VERSION_DOT line in $cmakeFile" }
+    $Version = $m.Matches[0].Groups[1].Value
+}
 $B = Join-Path $root $(if ($Private) { "build_nsmbw" } else { "build_release" })
 $dolphin = Join-Path $root "dolphin_tool"
 if (-not $Private -and -not (Test-Path (Join-Path $dolphin 'DolphinTool.exe'))) {

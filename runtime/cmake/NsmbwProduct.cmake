@@ -125,6 +125,8 @@ if(MKW_BUILD_NSMBW)
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_menu_text.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher_setup.cpp"
+        "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher_update.cpp"
+        "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher_update_prompt.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher_linux.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/host_cpu_baseline.cpp")
     if(NOT WIN32)
@@ -291,13 +293,21 @@ if(MKW_BUILD_NSMBW)
     if(WIN32)
         set(NSMBW_LAUNCHER_SOURCES
             "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher.cpp"
-            "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher_setup.cpp")
+            "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher_setup.cpp"
+            "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher_update.cpp"
+            "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher_update_prompt.cpp")
     else()
         set(NSMBW_LAUNCHER_SOURCES "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher_linux.cpp")
     endif()
     add_executable(NSMBWCompiled ${NSMBW_LAUNCHER_SOURCES} "${MKW_CPU_BASELINE_SOURCE}")
     mkw_configure_object_target(NSMBWCompiled)
     target_compile_definitions(NSMBWCompiled PRIVATE MKW_RUNTIME_PRODUCT_NSMBW)
+    # The release version, set only here. It goes into the exe's version resource (further down),
+    # the launcher's update check compares it with the newest GitHub release tag v<version>
+    # (nsmbw_launcher_update.cpp), and package_nsmbw.ps1 reads this line to name the zip.
+    set(NSMBW_VERSION_DOT "0.3.1")
+    string(REPLACE "." "," NSMBW_VERSION_COMMA "${NSMBW_VERSION_DOT},0")
+    target_compile_definitions(NSMBWCompiled PRIVATE NSMBW_VERSION="${NSMBW_VERSION_DOT}")
     target_link_libraries(NSMBWCompiled PRIVATE mkw::toml11)
     if(WIN32)
         # Common-controls v6 manifest: themed buttons and group boxes in the setup window instead of
@@ -354,7 +364,7 @@ if(MKW_BUILD_NSMBW)
         target_link_options(NSMBWCompiled PRIVATE -mwindows)
     endif()
     if(WIN32)
-        target_link_libraries(NSMBWCompiled PRIVATE user32 shell32 ole32 uuid)
+        target_link_libraries(NSMBWCompiled PRIVATE user32 shell32 ole32 uuid winhttp comctl32)
     endif()
 
     # Same runtime-DLL copy PublicProducts.cmake's mkw_configure_product() does for
@@ -433,8 +443,6 @@ if(MKW_BUILD_NSMBW)
     set(NSMBW_ICON "${MKW_RUNTIME_SOURCE_DIR}/../projects/nsmbw/branding/nsmbw.ico")
     if(WIN32 AND EXISTS "${NSMBW_ICON}")
         enable_language(RC)
-        set(NSMBW_VERSION_COMMA "0,3,1,0")
-        set(NSMBW_VERSION_DOT "0.3.1")
         file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/nsmbw_resources.rc"
 "1 ICON \"${NSMBW_ICON}\"
 1 VERSIONINFO
