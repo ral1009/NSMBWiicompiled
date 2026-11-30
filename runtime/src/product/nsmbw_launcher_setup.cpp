@@ -204,8 +204,12 @@ fs::path PickPath(bool folder, const wchar_t* title) {
     return result;
 }
 
+}  // namespace
+
 // Runs a command line hidden, with a small "please wait" window, and returns its exit code (-1 if
 // it can't start). The setup window is disabled meanwhile so it can't start a second job.
+// Outside the anonymous namespace because the update install (nsmbw_launcher_update_install.cpp)
+// uses it too, to unpack the downloaded zip.
 int RunWithWaitWindow(std::wstring cmd, const wchar_t* text) {
     STARTUPINFOW si{sizeof(si)};
     PROCESS_INFORMATION pi{};
@@ -231,6 +235,8 @@ int RunWithWaitWindow(std::wstring cmd, const wchar_t* text) {
     CloseHandle(pi.hThread);
     return static_cast<int>(code);
 }
+
+namespace {
 
 // ---- The three actions (shared by the buttons and the script hooks) -----------------------------
 

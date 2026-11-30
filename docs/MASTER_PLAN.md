@@ -2160,3 +2160,45 @@ smbw.rvz`, `NSMBW_SETUP_IMAGE` pointing at it): the old build deleted the image;
 
 **What's next**
 - (e) install: extract the verified zip, swap files with `.old` copies for rollback, restart, and clean up `update\` on the next start.
+
+## 2026-11-29 — Auto-update, step (e): install, rollback, restart, and recovery after a crash
+
+**What I did**
+- `runtime/src/product/nsmbw_launcher_update_install.cpp`. After a verified download, "Update to version X" now installs and restarts:
+  1. Unpack the zip into `update\new\` with Windows' own `C:\Windows\System32\tar.exe` (by full path, so no other `tar.exe` on PATH is used). It reads zip files, and it refuses entries with `..` or absolute paths. It shows setup's existing "please wait" window (`RunWithWaitWindow`, now shared through `nsmbw_launcher_setup.h`). Our zips hold one folder, `NSMBWCompiled\`.
+  2. Write `update\installing.txt`: the version, then every file the zip brings. Paths under `UserData\` or `update\`, and `portable.txt`, are refused (player data).
+  3. Per file, rename the current one to `<name>.old`, then move the new one in. Windows won't overwrite or delete a running exe or a loaded DLL, but it does allow renaming one. The launcher itself has `libc++.dll` and `libunwind.dll` from the game folder loaded (`objdump -p` on the exe), so this is the only way those files can be swapped while it runs.
+  4. Rename the journal to `installed.txt` and start the new `NSMBWCompiled.exe` (`RestartGame`). The child inherits handles, so a test's redirected log continues. Then exit.
+- `FinishPendingUpdate` runs first thing in every launcher start. It deletes a finished install's `.old` files and then `update\`, retrying the old exe for up to 3 s because the old process may still be closing. Leftovers of a cancelled or failed download go too.
+- **If a file can't be swapped**, every file done so far is put back from its `.old`. Files new in that version are removed. `update\` is deleted, and the player sees the error and can open the release page or start the game.
+- **If the process dies mid-install** (power cut), `installing.txt` is still there at the next start, and that start completes the install. Each file's step only looks at which of new / current / `.old` exist, so it is safe to repeat from wherever it stopped.
+- **Loop guard:** `RestartGame` sets `NSMBW_UPDATED_TO=<version>`, and the restarted launcher never offers that version again. Without it, a release whose exe still reports an older `NSMBW_VERSION_DOT` than its tag would ask to update forever.
+- The prompt's first button is now "Update to version X: downloads it, installs it and restarts the game. Your saves and settings are kept."
+- Test hook `NSMBW_UPDATE_CRASH_TEST=<n>`: ends the process after n files, like a power cut.
+- `projects/nsmbw/tools/test_update_install.ps1`: three cases, each in a fresh portable copy, with a fake v0.5.0 package made from the current build. It adds a changed `PLAYING.txt`, a marker file, `licenses\NEW_LICENSE.txt`, `zz_lock.txt` (last in order), and `UserData\evil.txt` + `portable.txt` (must be refused).
+
+**What broke / what I didn't expect**
+- The first crash-case run finished the interrupted install correctly, but then logged `cannot delete ...\libc++.dll.old (Windows error 5)` for `libc++.dll.old`, `libunwind.dll.old` and `NSMBWCompiled.exe.old`. That start was still the *old* launcher: it had just renamed its own exe and loaded DLLs away. It would then have loaded the *new* game DLL on top of the old, already-loaded `libc++.dll`, which in a real update could be a mismatched pair. The fix: a start that completes an interrupted install now restarts into the new version, exactly like a normal install, and the new process does the cleanup. (Error 5 is "access denied"; error 32, seen in the rollback case, is "file in use by another process".)
+- The prompt test's random-bytes "zip" now reaches the install, which fails at unpacking (`tar exit code 1`). That failure first left the 40 MB download in `update\` until the next start; a failed install now deletes `update\` immediately.
+
+**What I verified**
+- `test_update_install.ps1`, after the fix:
+  - **install:** `installed 0.5.0 (29 files)`, `started the new version`, then from the new process `cleaned up after installing 0.5.0` and `just installed 0.5.0, but this build says it is 0.3.1; not offering it again`, and the title was reached.
+    - Files afterwards: `PLAYING.txt` = "new 0.5.0", marker and `licenses\NEW_LICENSE.txt` present, `UserData\evil.txt` absent, `portable.txt` unchanged (empty), no `.old` files, no `update\`.
+  - **rollback** (`zz_lock.txt` held open with no sharing): `install failed: cannot rename ...zz_lock.txt (Windows error 32)`, and the game started.
+    - Every file was back as before, including the exe and `libc++.dll`, which had both been swapped and restored: `PLAYING.txt` = "old 0.3.1", no marker, no `licenses\NEW`, no `.old`, no `update\`.
+  - **crash** after 5 files: the cut left five `.old` files and `update\`. The next start logged `finishing an interrupted install of 0.5.0`, `started the new version`, `cleaned up after installing 0.5.0`, reached the title, and ended in the same final state as the install case.
+- `test_update_prompt.ps1` (six cases) again: unchanged results except `download`, which now ends `install failed: unpacking the zip failed (tar exit code 1)`, starts the game, and leaves no `update\`.
+- `test_launcher_update.cpp`: 37 of 37 still.
+- Not tested:
+  - the whole path against the real GitHub release (a 273 MB download, the redirect, a real package);
+  - a release build (no console: the `[updater]` lines go nowhere visible);
+  - a folder the player can't write to;
+  - a real power cut, rather than the process being terminated;
+  - a release that *removes* a file (it would stay: there is no package manifest yet);
+  - a second running copy of the game during an install.
+
+**What's next**
+- Test against a real release: publish a test prerelease, or point `NSMBW_UPDATE_URL` at a copy of the real API JSON with a newer tag.
+- The release notes of the first version with the updater must say it has to be downloaded by hand once; older versions have no updater.
+- Later: a package manifest so the updater can delete files a release dropped.

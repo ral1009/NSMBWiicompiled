@@ -8,7 +8,9 @@
 #   later     Not now: the game starts
 #   skip      Skip: marker written, the game starts
 #   skipped   the skipped version again: no prompt
-#   download  a newer version, Download: progress dialog, verified zip in update\, launcher exits
+#   download  a newer version, Download: progress dialog, verified download; it is random bytes, not
+#             a zip, so the install refuses it, the game starts and update\ is gone at the next start
+#             (the install itself: test_update_install.ps1)
 #   cancel    Download, then Cancel at 3 s: no file left, the game starts
 #   fail      Download from a 404: logged, the game starts
 # Screenshots: <Work>\shot_<case>_<n>.png. Needs the PAL disc in NSMBW-Files\ and Python.
@@ -29,7 +31,7 @@ foreach ($f in 'NSMBWCompiled.exe','NSMBWCompiled-P1.dll','SDL3.dll','dxcompiler
 Copy-Item (Join-Path $B 'wii_bootstrap') $Port_ -Recurse
 Set-Content (Join-Path $Port_ 'portable.txt') '' -Encoding ascii
 
-# A 40 MB stand-in for the release zip (not a real zip: nothing extracts it yet), and its server.
+# A 40 MB stand-in for the release zip (random bytes, so unpacking it fails), and its server.
 $payload = Join-Path $Work 'payload.zip'
 $bytes = New-Object byte[] (40MB); (New-Object Random 7).NextBytes($bytes); [IO.File]::WriteAllBytes($payload, $bytes)
 $sha = (Get-FileHash $payload -Algorithm SHA256).Hash.ToLower()

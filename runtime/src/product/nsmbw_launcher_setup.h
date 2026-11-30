@@ -9,4 +9,8 @@ namespace nsmbw_launcher {
 // start). Returns the game version tag to load ("P1"), or an empty string when the player quit.
 std::wstring EnsureSetup(bool showWindow);
 
+// Runs a command line without a console window, showing a small "please wait" window with `text`
+// until it ends. Returns its exit code, or -1 if it could not start.
+int RunWithWaitWindow(std::wstring cmd, const wchar_t* text);
+
 }  // namespace nsmbw_launcher

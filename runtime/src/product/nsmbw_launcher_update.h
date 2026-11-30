@@ -44,6 +44,15 @@ struct DownloadProgress {
 bool DownloadUpdate(const UpdateInfo& info, const std::filesystem::path& dir, DownloadProgress& progress,
                     std::filesystem::path& zipPath, std::string& error);
 
+// Step (e), nsmbw_launcher_update_install.cpp. InstallUpdate unpacks a verified zip and swaps its
+// files in (old ones kept as <name>.old, all put back on failure). RestartGame starts the new
+// NSMBWCompiled.exe. FinishPendingUpdate runs first thing at every start: it completes an install
+// that was interrupted (and then restarts into the new version: returns true, the caller exits),
+// deletes the .old files of a finished one, and removes update\.
+bool InstallUpdate(const std::filesystem::path& zip, const std::string& version, std::string& error);
+bool RestartGame(const std::string& installedVersion);
+bool FinishPendingUpdate();
+
 // The update prompt (nsmbw_launcher_update_prompt.cpp). Kept out of nsmbw_launcher_update.cpp so
 // that file still builds alone for test_launcher_update.cpp, without the config headers.
 enum class UpdateChoice {

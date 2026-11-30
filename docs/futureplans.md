@@ -266,7 +266,7 @@ The developer put an AI-generated list of "things a PC port could fix" through t
 
 **Already built, no entry needed:** controller and keyboard input, shake and tilt remapping, button prompts, 21:9 (experimental), high render scales, 120/180/240/Match display interpolation, full saves on the world map, the `-` movie skip. The power-up freeze toggle is item 16 (section 7b). Riivolution and the level loader are item 6, Newer SMBW is item 13, online play stays parked (section 9).
 
-### 7e. Auto-update from GitHub releases (planned 2026-11-29; steps (a)-(d) built the same day)
+### 7e. Auto-update from GitHub releases (planned 2026-11-29; steps (a)-(e) built the same day)
 
 **Goal:** on start, if `ral1009/NSMBWiicompiled` has a newer release than the running build, the launcher asks "Version X is available - update now?" (with the release notes); yes downloads the zip, replaces the program files, keeps the player's data, and restarts.
 
@@ -296,7 +296,7 @@ The developer put an AI-generated list of "things a PC port could fix" through t
 - A future release that changes the zip layout (renamed or removed files) leaves stale files; add a `manifest.txt` to the package listing its files so the updater can remove ones that are gone.
 - The 286 MB download each time; a delta update is not worth it yet.
 
-**Status:** (a), (b) and (c) done 2026-11-29 (`nsmbw_launcher_update.cpp`, `nsmbw_launcher_update_prompt.cpp`; tests `test_launcher_update.cpp` and `test_update_prompt.ps1`; MASTER_PLAN log). (d) done the same day: Download fetches the zip into `update\` with a progress bar and checks its size and SHA-256 (`DownloadUpdate`; local server `update_test_server.py`); until (e) it then shows the zip in Explorer for extracting by hand. Players on 0.3.1 and older have no updater, so the first release with one must be downloaded by hand; say so in its notes.
+**Status:** (a), (b) and (c) done 2026-11-29 (`nsmbw_launcher_update.cpp`, `nsmbw_launcher_update_prompt.cpp`; tests `test_launcher_update.cpp` and `test_update_prompt.ps1`; MASTER_PLAN log). (d) done the same day: Download fetches the zip into `update\` with a progress bar and checks its size and SHA-256 (`DownloadUpdate`; local server `update_test_server.py`); (e) done the same day: install with `.old` copies, rollback, restart, and completion of an interrupted install at the next start (`nsmbw_launcher_update_install.cpp`, `test_update_install.ps1`). **Still open:** a test against a real GitHub release and a release build; the package manifest for files a release removes (below); a read-only folder. Players on 0.3.1 and older have no updater, so the first release with one must be downloaded by hand; say so in its notes.
 
 **Order of work (each step testable alone):** (a) version define + package script reads it; (b) check + log only (`[updater] latest v0.3.1, running v0.3.1`), tested against a fake JSON via `NSMBW_UPDATE_URL`; (c) prompt dialog; (d) download + hash check; (e) install/rollback/restart, tested in a portable copy by "updating" an old v0.3.0 package to v0.3.1; (f) README and PLAYING.txt note.
 

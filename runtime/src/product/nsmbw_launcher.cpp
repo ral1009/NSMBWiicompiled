@@ -47,6 +47,11 @@ bool FileExists(const std::wstring& path) {
 }  // namespace
 
 int main() {
+    // Finishes or cleans up after an update install (nsmbw_launcher_update_install.cpp): deletes the
+    // previous version's .old files, or completes an install that was cut off. Before anything else
+    // reads files from this folder.
+    if (nsmbw_launcher::FinishPendingUpdate()) return 0;  // restarted into the version it finished
+
     // The GitHub release check runs on its own thread while the CPU check and setup happen, and is
     // collected just before the game DLL loads (nsmbw_launcher_update.cpp; logs only, for now).
     nsmbw_launcher::StartUpdateCheck();

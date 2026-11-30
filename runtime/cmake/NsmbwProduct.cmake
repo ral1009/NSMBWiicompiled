@@ -127,6 +127,7 @@ if(MKW_BUILD_NSMBW)
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher_setup.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher_update.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher_update_prompt.cpp"
+        "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher_update_install.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher_linux.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/host_cpu_baseline.cpp")
     if(NOT WIN32)
@@ -295,7 +296,8 @@ if(MKW_BUILD_NSMBW)
             "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher.cpp"
             "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher_setup.cpp"
             "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher_update.cpp"
-            "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher_update_prompt.cpp")
+            "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher_update_prompt.cpp"
+            "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher_update_install.cpp")
     else()
         set(NSMBW_LAUNCHER_SOURCES "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher_linux.cpp")
     endif()

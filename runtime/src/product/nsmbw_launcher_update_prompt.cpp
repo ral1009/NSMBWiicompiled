@@ -7,10 +7,10 @@
 // explanation each, and the release notes in a section that can be folded away.
 //
 // "Download" (step (d)) downloads the zip into update\ next to the exe with a progress dialog,
-// checking its size and SHA-256 (DownloadUpdate in nsmbw_launcher_update.cpp). Until the install
-// step exists, a verified zip is then shown in Explorer for the player to extract by hand, and the
-// launcher closes, because the files can only be replaced while the game is not running. If the
-// download fails (no write access, disk full, network), the player can open the release page instead.
+// checking its size and SHA-256 (DownloadUpdate in nsmbw_launcher_update.cpp), then installs it and
+// restarts (step (e), nsmbw_launcher_update_install.cpp). If either fails (no write access, disk
+// full, network, a locked file), the game files are unchanged and the player can open the release
+// page instead.
 //
 // "Skip this version" writes the version to <user data>/update_skipped_version; the prompt then
 // stays quiet until a release newer than that one appears.
@@ -237,6 +237,19 @@ bool RunDownloadDialog(const UpdateInfo& info, std::filesystem::path& zipPath, s
 UpdateChoice OfferUpdate(const UpdateInfo& info) {
     if (!info.checked || !info.newer) return UpdateChoice::StartGame;
 
+    // Just restarted after installing (RestartGame): never offer that same version again. It would
+    // loop forever if a release's exe reported an older version than its tag.
+    if (const char* updatedTo = Env("NSMBW_UPDATED_TO")) {
+        const std::string v = updatedTo;
+        SetEnvironmentVariableA("NSMBW_UPDATED_TO", nullptr);
+        if (CompareVersions(info.latestVersion, v) <= 0) {
+            if (CompareVersions(NSMBW_VERSION, v) < 0)
+                std::fprintf(stderr, "[updater] just installed %s, but this build says it is %s; not offering it again\n",
+                             v.c_str(), NSMBW_VERSION);
+            return UpdateChoice::StartGame;
+        }
+    }
+
     const std::string skipped = ReadSkippedVersion();
     if (!skipped.empty() && CompareVersions(info.latestVersion, skipped) <= 0) {
         std::fprintf(stderr, "[updater] %s was skipped by the player; not asking\n", info.latestVersion.c_str());
@@ -265,8 +278,8 @@ UpdateChoice OfferUpdate(const UpdateInfo& info) {
     const std::wstring content = L"You have version " + running + L"." + size +
                                  L"\n\n<a href=\"" + url + L"\">Open the release page</a>";
     const std::wstring download =
-        L"Download version " + latest + L"\nOpens the release page in your browser and closes this window. "
-        L"Extract the new zip over this folder; your saves and settings are kept.";
+        L"Update to version " + latest + L"\nDownloads it, installs it and restarts the game. "
+        L"Your saves and settings are kept.";
     const std::wstring notNow = L"Not now\nStart the game. You will be asked again next time.";
     const std::wstring skip = L"Skip this version\nStart the game, and don't ask again until a version newer than " +
                               latest + L" comes out.";
@@ -310,25 +323,27 @@ UpdateChoice OfferUpdate(const UpdateInfo& info) {
             std::fprintf(stderr, "[updater] player chose: download %s\n", info.latestVersion.c_str());
             fs::path zip;
             std::string error;
-            if (RunDownloadDialog(info, zip, error)) {
+            bool downloaded = RunDownloadDialog(info, zip, error);
+            if (downloaded) {
                 std::fwprintf(stderr, L"[updater] downloaded and verified %ls\n", zip.c_str());
-                // Interim until the install step (e): show the zip and let the player extract it.
-                if (state.testRun) return UpdateChoice::Quit;
-                const std::wstring text = L"Version " + latest + L" was downloaded and checked:\n" + zip.wstring() +
-                    L"\n\nInstalling it from here is not built yet. Extract the zip over this folder "
-                    L"(replace the files); your saves and settings are kept.";
-                MessageBoxW(nullptr, text.c_str(), L"NSMBWCompiled", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
-                const std::wstring args = L"/select,\"" + zip.wstring() + L"\"";
-                ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
-                return UpdateChoice::Quit;
-            }
-            if (error == "cancelled") {
+                if (InstallUpdate(zip, info.latestVersion, error)) {
+                    if (RestartGame(info.latestVersion)) return UpdateChoice::Quit;
+                    if (!state.testRun)
+                        MessageBoxW(nullptr, (L"Version " + latest + L" is installed. Start the game again to play it.").c_str(),
+                                    L"NSMBWCompiled", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+                    return UpdateChoice::Quit;
+                }
+                std::fprintf(stderr, "[updater] install failed: %s\n", error.c_str());
+            } else if (error == "cancelled") {
                 std::fprintf(stderr, "[updater] download cancelled; starting the game\n");
                 return UpdateChoice::StartGame;
+            } else {
+                std::fprintf(stderr, "[updater] download failed: %s\n", error.c_str());
             }
-            std::fprintf(stderr, "[updater] download failed: %s\n", error.c_str());
+            // Either step failed. The game files are unchanged (an install puts the old ones back).
             if (state.testRun) return UpdateChoice::StartGame;
-            const std::wstring text = L"The update could not be downloaded:\n" + Widen(error) +
+            const std::wstring text = std::wstring(downloaded ? L"The update could not be installed" : L"The update could not be downloaded") +
+                L":\n" + Widen(error) + L"\n\nYour game files are unchanged."
                 L"\n\nYes: open the release page to download it yourself.\nNo: start the game.";
             if (MessageBoxW(nullptr, text.c_str(), L"NSMBWCompiled", MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND) == IDYES) {
                 OpenInBrowser(url, false);
