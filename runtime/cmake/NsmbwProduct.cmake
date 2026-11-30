@@ -364,7 +364,7 @@ if(MKW_BUILD_NSMBW)
         target_link_options(NSMBWCompiled PRIVATE -mwindows)
     endif()
     if(WIN32)
-        target_link_libraries(NSMBWCompiled PRIVATE user32 shell32 ole32 uuid winhttp comctl32)
+        target_link_libraries(NSMBWCompiled PRIVATE user32 shell32 ole32 uuid winhttp comctl32 bcrypt)
     endif()
 
     # Same runtime-DLL copy PublicProducts.cmake's mkw_configure_product() does for

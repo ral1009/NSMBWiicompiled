@@ -6,9 +6,11 @@
 // manifest already selects for the setup window): big command-link buttons with a line of
 // explanation each, and the release notes in a section that can be folded away.
 //
-// Until the download and install steps exist, "Download" opens the release page in the browser and
-// closes the launcher, because the player has to replace the files while the game is not running.
-// That stays the fallback later for a folder the launcher cannot write to.
+// "Download" (step (d)) downloads the zip into update\ next to the exe with a progress dialog,
+// checking its size and SHA-256 (DownloadUpdate in nsmbw_launcher_update.cpp). Until the install
+// step exists, a verified zip is then shown in Explorer for the player to extract by hand, and the
+// launcher closes, because the files can only be replaced while the game is not running. If the
+// download fails (no write access, disk full, network), the player can open the release page instead.
 //
 // "Skip this version" writes the version to <user data>/update_skipped_version; the prompt then
 // stays quiet until a release newer than that one appears.
@@ -25,6 +27,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 
 namespace nsmbw_launcher {
 namespace {
@@ -139,6 +142,96 @@ HRESULT CALLBACK DialogCallback(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     return S_OK;
 }
 
+// ---- Download with a progress dialog (step (d)) -------------------------------------------------
+
+struct DownloadDialogState {
+    const UpdateInfo* info = nullptr;
+    DownloadProgress* progress = nullptr;
+    std::atomic<bool> finished{false};  // set by the download thread when it returns, either way
+    bool closingOurselves = false;      // the dialog is closed by us because the download ended
+    int cancelAfterMs = 0;              // NSMBW_UPDATE_CANCEL_TEST: press Cancel this long after opening
+    DWORD shownAt = 0;
+    std::wstring text;                  // the dialog keeps a pointer to the text it shows
+};
+
+std::wstring ProgressText(uint64_t received, uint64_t total) {
+    wchar_t buf[96];
+    swprintf(buf, 96, L"%.0f of %.0f MB", static_cast<double>(received) / (1024.0 * 1024.0),
+             static_cast<double>(total) / (1024.0 * 1024.0));
+    return buf;
+}
+
+HRESULT CALLBACK DownloadCallback(HWND hwnd, UINT msg, WPARAM wParam, LPARAM, LONG_PTR ref) {
+    auto* state = reinterpret_cast<DownloadDialogState*>(ref);
+    switch (msg) {
+        case TDN_CREATED:
+            state->shownAt = GetTickCount();
+            SendMessageW(hwnd, TDM_SET_PROGRESS_BAR_RANGE, 0, MAKELPARAM(0, 1000));
+            SetForegroundWindow(hwnd);
+            break;
+        case TDN_TIMER: {  // about every 200 ms
+            const uint64_t received = state->progress->received.load();
+            const uint64_t total = state->info->zipSize;
+            SendMessageW(hwnd, TDM_SET_PROGRESS_BAR_POS, static_cast<WPARAM>(total ? received * 1000 / total : 0), 0);
+            state->text = ProgressText(received, total);
+            // UPDATE (not SET) keeps the dialog's layout: the text changes every tick.
+            SendMessageW(hwnd, TDM_UPDATE_ELEMENT_TEXT, TDE_CONTENT, reinterpret_cast<LPARAM>(state->text.c_str()));
+            if (state->finished.load()) {
+                state->closingOurselves = true;
+                SendMessageW(hwnd, TDM_CLICK_BUTTON, IDCANCEL, 0);
+            } else if (state->cancelAfterMs > 0 && GetTickCount() - state->shownAt >= static_cast<DWORD>(state->cancelAfterMs)) {
+                state->cancelAfterMs = 0;
+                SendMessageW(hwnd, TDM_CLICK_BUTTON, IDCANCEL, 0);
+            }
+            break;
+        }
+        case TDN_BUTTON_CLICKED:
+            // Cancel, Escape or the close box, unless it was us closing a finished download.
+            if (wParam == IDCANCEL && !state->closingOurselves) state->progress->cancel.store(true);
+            break;
+        default:
+            break;
+    }
+    return S_OK;
+}
+
+// Returns true with `zipPath` set when a verified zip is in update\; false with `error` otherwise.
+bool RunDownloadDialog(const UpdateInfo& info, std::filesystem::path& zipPath, std::string& error) {
+    const auto exeDir = RuntimeConfigFile::ExecutableDirectory();
+    if (!exeDir) { error = "cannot find the game folder"; return false; }
+    const fs::path dir = *exeDir / "update";
+
+    DownloadProgress progress;
+    DownloadDialogState state;
+    state.info = &info;
+    state.progress = &progress;
+    if (const char* t = Env("NSMBW_UPDATE_CANCEL_TEST")) state.cancelAfterMs = std::atoi(t);
+
+    bool ok = false;
+    std::thread worker([&] {
+        ok = DownloadUpdate(info, dir, progress, zipPath, error);
+        state.finished.store(true);
+    });
+
+    const std::wstring title = L"Downloading version " + Widen(info.latestVersion);
+    state.text = ProgressText(0, info.zipSize);
+    TASKDIALOGCONFIG config{};
+    config.cbSize = sizeof(config);
+    config.dwFlags = TDF_SHOW_PROGRESS_BAR | TDF_CALLBACK_TIMER | TDF_ALLOW_DIALOG_CANCELLATION;
+    config.dwCommonButtons = TDCBF_CANCEL_BUTTON;
+    config.pszWindowTitle = L"NSMBWCompiled";
+    config.pszMainInstruction = title.c_str();
+    config.pszContent = state.text.c_str();
+    config.pfCallback = DownloadCallback;
+    config.lpCallbackData = reinterpret_cast<LONG_PTR>(&state);
+    if (FAILED(TaskDialogIndirect(&config, nullptr, nullptr, nullptr))) progress.cancel.store(true);
+
+    // Wait for the download thread in every case: it owns the part file. After a cancel it stops at
+    // its next piece, at worst after the 30 s receive timeout of a stalled connection.
+    worker.join();
+    return ok;
+}
+
 }  // namespace
 
 UpdateChoice OfferUpdate(const UpdateInfo& info) {
@@ -213,10 +306,36 @@ UpdateChoice OfferUpdate(const UpdateInfo& info) {
     }
 
     switch (pressed) {
-        case kDownload:
+        case kDownload: {
             std::fprintf(stderr, "[updater] player chose: download %s\n", info.latestVersion.c_str());
-            OpenInBrowser(url, state.testRun);
-            return UpdateChoice::Quit;
+            fs::path zip;
+            std::string error;
+            if (RunDownloadDialog(info, zip, error)) {
+                std::fwprintf(stderr, L"[updater] downloaded and verified %ls\n", zip.c_str());
+                // Interim until the install step (e): show the zip and let the player extract it.
+                if (state.testRun) return UpdateChoice::Quit;
+                const std::wstring text = L"Version " + latest + L" was downloaded and checked:\n" + zip.wstring() +
+                    L"\n\nInstalling it from here is not built yet. Extract the zip over this folder "
+                    L"(replace the files); your saves and settings are kept.";
+                MessageBoxW(nullptr, text.c_str(), L"NSMBWCompiled", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+                const std::wstring args = L"/select,\"" + zip.wstring() + L"\"";
+                ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
+                return UpdateChoice::Quit;
+            }
+            if (error == "cancelled") {
+                std::fprintf(stderr, "[updater] download cancelled; starting the game\n");
+                return UpdateChoice::StartGame;
+            }
+            std::fprintf(stderr, "[updater] download failed: %s\n", error.c_str());
+            if (state.testRun) return UpdateChoice::StartGame;
+            const std::wstring text = L"The update could not be downloaded:\n" + Widen(error) +
+                L"\n\nYes: open the release page to download it yourself.\nNo: start the game.";
+            if (MessageBoxW(nullptr, text.c_str(), L"NSMBWCompiled", MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND) == IDYES) {
+                OpenInBrowser(url, false);
+                return UpdateChoice::Quit;
+            }
+            return UpdateChoice::StartGame;
+        }
         case kSkip:
             std::fprintf(stderr, "[updater] player chose: skip %s\n", info.latestVersion.c_str());
             WriteSkippedVersion(info.latestVersion);

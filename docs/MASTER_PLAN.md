@@ -2125,3 +2125,38 @@ smbw.rvz`, `NSMBW_SETUP_IMAGE` pointing at it): the old build deleted the image;
 
 **What's next**
 - (d) download with progress and the SHA-256 check; (e) install with rollback and restart. Players on 0.3.1 and older have no updater: the first release that has one must be downloaded by hand, and its release notes should say so.
+
+## 2026-11-29 — Auto-update, step (d): download with progress and a SHA-256 check
+
+**What I did**
+- `DownloadUpdate` (`nsmbw_launcher_update.cpp`) downloads the release zip into `update\` next to the exe as `<name>.part`. It computes the SHA-256 while the data arrives, through Windows' own `bcrypt` library, so the 273 MB file is never read twice. It renames the file to `<name>` only when the byte count and the hash both match what the release lists. Any other outcome deletes the part file.
+- It refuses:
+  - a download address outside `https://github.com/ral1009/NSMBWiicompiled/releases/download/` (a local test server is allowed only while `NSMBW_UPDATE_URL` is set);
+  - an asset name containing `/`, `\`, `:` or `..`, since the name becomes a file name;
+  - a release without a size or SHA-256;
+  - a disk with less than 3x the zip size free (zip + extracted copy + old files kept for rollback in step (e));
+  - more bytes than listed.
+- The release-check fetch became a streaming GET (`HttpGetStream`) shared by both: the check keeps its 5 s read timeout and the download uses 30 s. WinHTTP follows GitHub's 302 redirect from `github.com/.../releases/download/` to the file host by itself.
+- In the prompt, "Download" now opens a progress dialog (task dialog with a progress bar, "14 of 40 MB", Cancel). The download runs on its own thread, and the dialog polls it every ~200 ms.
+  - After a verified download (until step (e) exists): a message names the zip and says to extract it over the folder, Explorer opens with it selected, and the launcher exits.
+  - Cancel: the game starts.
+  - Failure: the error is shown, with Yes to open the release page or No to start the game.
+- Test switches: `NSMBW_UPDATE_CANCEL_TEST=<ms>` presses Cancel that long after the progress dialog opens. In test runs (`NSMBW_UPDATE_PROMPT_TEST`) no message box, browser or Explorer opens.
+- `projects/nsmbw/tools/update_test_server.py`: a local server (127.0.0.1 only) that serves a file normally, slowly (~4 MB/s), cut off halfway, with 1 MB extra, or answers 404.
+
+**What I verified**
+- `test_launcher_update.cpp --server ...` against that server with a 40 MB random file: 10 new cases pass. Unit total: 37 of 37.
+  - Good download: zip in place, no `.part` left.
+  - Rejected, with nothing left behind: a wrong SHA-256, a cut-off connection ("20971520 of 41943040 bytes"), extra bytes, a 404.
+  - Upper-case hash accepted.
+  - Cancel stopped in 448 ms with nothing left.
+  - Refused: a foreign address, `..\evil.zip`, a release with no SHA-256.
+- `test_update_prompt.ps1` (portable copy, server started by the script), all six cases:
+  - Not now, Skip and the skipped version behave as in step (c).
+  - **download:** progress dialog screenshot at 7 s showed "Downloading version 0.5.0 / 14 of 40 MB" with the bar about a third full; the log says `downloaded and verified ...\update\NSMBWCompiled-v0.5.0-abc1234.zip`, the file is 41943040 bytes, and the launcher exited.
+  - **cancel** at 3 s: `download cancelled; starting the game`, title reached, no file left.
+  - **fail** (404): `download failed: HTTP 404`, title reached.
+- Not tested: a download from the real GitHub (redirect, 273 MB), a slow or dropping real connection, a read-only game folder, the disk-space refusal, the message boxes and Explorer in a non-test run. Cancel and failure leave an empty `update\` folder.
+
+**What's next**
+- (e) install: extract the verified zip, swap files with `.old` copies for rollback, restart, and clean up `update\` on the next start.

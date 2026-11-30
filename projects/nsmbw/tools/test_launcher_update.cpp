@@ -1,10 +1,12 @@
 // Tests the launcher's update check (runtime/src/product/nsmbw_launcher_update.cpp) without
 // starting the game: version comparison, the JSON reader, and the release-JSON handling, using
 // fake release files written to a temp folder. Pass --online to also query the real GitHub API.
+// With --server it also tests the download (DownloadUpdate) against update_test_server.py:
 //
 //   clang++ -std=c++20 -O1 -DNSMBW_VERSION=\"0.3.1\" -I runtime/src/product
-//       projects/nsmbw/tools/test_launcher_update.cpp -lwinhttp -o build/test_launcher_update.exe
-//   build/test_launcher_update.exe [--online]
+//       projects/nsmbw/tools/test_launcher_update.cpp -lwinhttp -lbcrypt -o build/test_launcher_update.exe
+//   build/test_launcher_update.exe [--online] [--server http://127.0.0.1:<port> <served file> <its sha256>]
+//   (start the server first: python -I projects/nsmbw/tools/update_test_server.py <port> <served file>)
 //
 // Includes the .cpp itself so the file-local functions (RunCheck, JsonParser) are reachable.
 // Exit code 0 = every case passed.
@@ -44,6 +46,101 @@ std::string Release(const std::string& tag, bool prerelease, const std::string& 
            "     \"browser_download_url\": \"https://github.com/ral1009/NSMBWiicompiled/releases/download/" + tag +
            "/x.zip\", \"uploader\": {\"id\": 1, \"site_admin\": false}, \"download_count\": 0, \"label\": null}\n"
            "  ]\n}\n";
+}
+
+// Download cases against update_test_server.py, which serves `servedFile` (known `sha256`).
+void TestDownloads(const std::string& server, const std::string& servedFile, const std::string& sha256) {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "nsmbw_update_download_test";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+
+    UpdateInfo base;
+    base.latestVersion = "0.4.0";
+    base.zipName = "NSMBWCompiled-v0.4.0-abc1234.zip";
+    base.zipSize = fs::file_size(servedFile);
+    base.zipSha256 = sha256;
+
+    auto run = [&](UpdateInfo info, const std::string& mode, std::string& error, int cancelAfterMs = 0) {
+        info.zipUrl = server + "/" + mode + "/" + info.zipName;
+        DownloadProgress progress;
+        std::thread canceller;
+        if (cancelAfterMs > 0) canceller = std::thread([&] { Sleep(cancelAfterMs); progress.cancel.store(true); });
+        fs::path zip;
+        const bool ok = DownloadUpdate(info, dir, progress, zip, error);
+        if (canceller.joinable()) canceller.join();
+        return ok;
+    };
+    auto leftovers = [&] {
+        size_t n = 0;
+        for (const auto& e : fs::directory_iterator(dir, ec)) { (void)e; ++n; }
+        return n;
+    };
+
+    // A local server is not one of our release addresses; DownloadUpdate allows it only in a test
+    // (NSMBW_UPDATE_URL set). First check that it refuses without that.
+    _putenv_s("NSMBW_UPDATE_URL", "");
+    {
+        std::string error;
+        Expect(!run(base, "ok", error), "foreign download address refused (" + error + ")");
+    }
+    _putenv_s("NSMBW_UPDATE_URL", "test");
+    {
+        std::string error;
+        const bool ok = run(base, "ok", error);
+        const fs::path zip = dir / base.zipName;
+        Expect(ok && fs::exists(zip) && fs::file_size(zip) == base.zipSize && leftovers() == 1,
+               "good download: verified zip in place, no .part left" + (ok ? std::string() : " (" + error + ")"));
+        fs::remove(zip, ec);
+    }
+    {
+        UpdateInfo info = base;
+        info.zipSha256 = std::string(64, '0');
+        std::string error;
+        Expect(!run(info, "ok", error) && error.find("SHA-256 mismatch") == 0 && leftovers() == 0,
+               "wrong SHA-256 rejected, nothing left (" + error.substr(0, 40) + "...)");
+    }
+    {
+        UpdateInfo info = base;
+        for (char& c : info.zipSha256) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        std::string error;
+        Expect(run(info, "ok", error), "upper-case SHA-256 in the release accepted");
+        fs::remove(dir / base.zipName, ec);
+    }
+    {
+        std::string error;
+        Expect(!run(base, "short", error) && leftovers() == 0, "connection cut halfway rejected (" + error + ")");
+    }
+    {
+        std::string error;
+        Expect(!run(base, "extra", error) && leftovers() == 0, "more bytes than the release lists rejected (" + error + ")");
+    }
+    {
+        std::string error;
+        Expect(!run(base, "missing", error) && error == "HTTP 404" && leftovers() == 0, "404 rejected (" + error + ")");
+    }
+    {
+        std::string error;
+        const auto start = std::chrono::steady_clock::now();
+        const bool ok = run(base, "slow", error, 400);
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+        Expect(!ok && error == "cancelled" && leftovers() == 0 && ms < 2000,
+               "cancel stops in " + std::to_string(ms) + " ms, nothing left (" + error + ")");
+    }
+    {
+        UpdateInfo info = base;
+        info.zipName = "..\\evil.zip";
+        std::string error;
+        Expect(!run(info, "ok", error), "file name with a folder in it refused (" + error + ")");
+    }
+    {
+        UpdateInfo info = base;
+        info.zipSha256.clear();
+        std::string error;
+        Expect(!run(info, "ok", error), "release without a SHA-256 refused (" + error + ")");
+    }
+    _putenv_s("NSMBW_UPDATE_URL", "");
+    fs::remove_all(dir, ec);
 }
 
 }  // namespace
@@ -120,10 +217,16 @@ int main(int argc, char** argv) {
         Expect(!info.checked && ms < 6000, "unresolvable host fails in " + std::to_string(ms) + " ms (" + info.error + ")");
     }
 
-    if (argc > 1 && std::string(argv[1]) == "--online") {
-        const auto info = RunCheck(kLatestReleaseUrl);
-        Expect(info.checked, "GitHub: latest " + info.latestVersion + ", zip " + std::to_string(info.zipSize) +
-                                 " bytes, sha256 " + info.zipSha256 + (info.checked ? "" : " error: " + info.error));
+    for (int a = 1; a < argc; ++a) {
+        const std::string arg = argv[a];
+        if (arg == "--online") {
+            const auto info = RunCheck(kLatestReleaseUrl);
+            Expect(info.checked, "GitHub: latest " + info.latestVersion + ", zip " + std::to_string(info.zipSize) +
+                                     " bytes, sha256 " + info.zipSha256 + (info.checked ? "" : " error: " + info.error));
+        } else if (arg == "--server" && a + 3 < argc) {
+            TestDownloads(argv[a + 1], argv[a + 2], argv[a + 3]);
+            a += 3;
+        }
     }
 
     std::printf("%s (%d failed)\n", g_failures ? "FAILED" : "all passed", g_failures);

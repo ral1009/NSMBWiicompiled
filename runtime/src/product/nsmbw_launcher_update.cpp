@@ -16,12 +16,14 @@
 #include "nsmbw_launcher_update.h"
 
 #include <windows.h>
+#include <bcrypt.h>
 #include <winhttp.h>
 
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <iterator>
 #include <memory>
@@ -243,7 +245,11 @@ struct InternetHandle {
     InternetHandle& operator=(const InternetHandle&) = delete;
 };
 
-bool HttpGet(const std::string& url, std::string& body, std::string& error) {
+// One GET, handing the body to `onData` piece by piece as it arrives (a 273 MB zip must not be held
+// in memory). `onData` returns false to stop early (cancel). `receiveTimeoutMs` is how long one read
+// may wait for data: short for the release check, long for the download.
+bool HttpGetStream(const std::string& url, int receiveTimeoutMs,
+                   const std::function<bool(const char*, size_t)>& onData, std::string& error) {
     const std::wstring wurl = Widen(url);
     URL_COMPONENTS parts{};
     parts.dwStructSize = sizeof(parts);
@@ -259,8 +265,8 @@ bool HttpGet(const std::string& url, std::string& body, std::string& error) {
     InternetHandle session(WinHttpOpen(L"NSMBWCompiled-updater", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
     if (!session.h) { error = "WinHttpOpen failed (" + std::to_string(GetLastError()) + ")"; return false; }
-    // resolve, connect, send, receive (ms). Short: a slow network must not hold up the game.
-    WinHttpSetTimeouts(session.h, 3000, 3000, 3000, 5000);
+    // resolve, connect, send, receive (ms). Short connects: a slow network must not hold up the game.
+    WinHttpSetTimeouts(session.h, 3000, 3000, 3000, receiveTimeoutMs);
 
     InternetHandle connection(WinHttpConnect(session.h, host, parts.nPort, 0));
     if (!connection.h) { error = "connect failed (" + std::to_string(GetLastError()) + ")"; return false; }
@@ -269,6 +275,8 @@ bool HttpGet(const std::string& url, std::string& body, std::string& error) {
                                               WINHTTP_DEFAULT_ACCEPT_TYPES, flags));
     if (!request.h) { error = "request failed (" + std::to_string(GetLastError()) + ")"; return false; }
 
+    // WinHTTP follows redirects by itself, which the download needs: github.com/.../releases/download/
+    // answers 302 to a githubusercontent.com address that serves the file.
     const wchar_t* headers = L"Accept: application/vnd.github+json\r\n";
     if (!WinHttpSendRequest(request.h, headers, static_cast<DWORD>(-1L), WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
         !WinHttpReceiveResponse(request.h, nullptr)) {
@@ -287,18 +295,28 @@ bool HttpGet(const std::string& url, std::string& body, std::string& error) {
         return false;
     }
 
+    std::vector<char> buffer(256 * 1024);
     for (;;) {
-        DWORD available = 0;
-        if (!WinHttpQueryDataAvailable(request.h, &available)) { error = "read failed"; return false; }
-        if (available == 0) break;  // end of the response
-        if (body.size() + available > kMaxResponseBytes) { error = "response too large"; return false; }
-        const size_t old = body.size();
-        body.resize(old + available);
         DWORD read = 0;
-        if (!WinHttpReadData(request.h, body.data() + old, available, &read)) { error = "read failed"; return false; }
-        body.resize(old + read);
+        if (!WinHttpReadData(request.h, buffer.data(), static_cast<DWORD>(buffer.size()), &read)) {
+            error = "connection lost (WinHTTP error " + std::to_string(GetLastError()) + ")";
+            return false;
+        }
+        if (read == 0) break;  // end of the response
+        if (!onData(buffer.data(), read)) { error = "stopped"; return false; }
     }
     return true;
+}
+
+bool HttpGet(const std::string& url, std::string& body, std::string& error) {
+    bool tooLarge = false;
+    const bool ok = HttpGetStream(url, 5000, [&](const char* data, size_t n) {
+        if (body.size() + n > kMaxResponseBytes) { tooLarge = true; return false; }
+        body.append(data, n);
+        return true;
+    }, error);
+    if (tooLarge) error = "response too large";
+    return ok;
 }
 
 bool ReadLocalFile(const std::string& path, std::string& body, std::string& error) {
@@ -346,6 +364,7 @@ UpdateInfo RunCheck(const std::string& source) {
             const std::string name = asset.Str("name");
             if (name.rfind("NSMBWCompiled-v", 0) != 0 || name.size() < 4 || name.compare(name.size() - 4, 4, ".zip") != 0)
                 continue;
+            info.zipName = name;
             info.zipUrl = asset.Str("browser_download_url");
             if (const Json* size = asset.Get("size"); size && size->type == Json::Type::Number)
                 info.zipSize = static_cast<uint64_t>(size->number);
@@ -357,6 +376,48 @@ UpdateInfo RunCheck(const std::string& source) {
     info.checked = true;
     info.newer = CompareVersions(info.latestVersion, NSMBW_VERSION) > 0;
     return info;
+}
+
+// ---- The download (step (d)) --------------------------------------------------------------------
+
+constexpr const char* kOurDownloads = "https://github.com/ral1009/NSMBWiicompiled/releases/download/";
+
+// SHA-256 through Windows' own crypto library (bcrypt.dll), fed piece by piece as the zip arrives,
+// so the file never has to be read a second time.
+class Sha256 {
+public:
+    Sha256() {
+        if (BCryptOpenAlgorithmProvider(&alg_, BCRYPT_SHA256_ALGORITHM, nullptr, 0) == 0)
+            ok_ = BCryptCreateHash(alg_, &hash_, nullptr, 0, nullptr, 0, 0) == 0;
+    }
+    ~Sha256() {
+        if (hash_) BCryptDestroyHash(hash_);
+        if (alg_) BCryptCloseAlgorithmProvider(alg_, 0);
+    }
+    Sha256(const Sha256&) = delete;
+    Sha256& operator=(const Sha256&) = delete;
+    bool Ok() const { return ok_; }
+    void Add(const char* data, size_t n) {
+        ok_ = ok_ && BCryptHashData(hash_, reinterpret_cast<PUCHAR>(const_cast<char*>(data)), static_cast<ULONG>(n), 0) == 0;
+    }
+    std::string HexDigest() {
+        unsigned char digest[32] = {};
+        if (!ok_ || BCryptFinishHash(hash_, digest, sizeof(digest), 0) != 0) return {};
+        static const char* hex = "0123456789abcdef";
+        std::string out;
+        for (unsigned char b : digest) { out += hex[b >> 4]; out += hex[b & 15]; }
+        return out;
+    }
+
+private:
+    BCRYPT_ALG_HANDLE alg_ = nullptr;
+    BCRYPT_HASH_HANDLE hash_ = nullptr;
+    bool ok_ = false;
+};
+
+std::string Lower(std::string s) {
+    for (char& c : s) if (c >= 'A' && c <= 'F') c = static_cast<char>(c - 'A' + 'a');
+    return s;
 }
 
 // Shared with the background thread. If the launcher stops waiting, the thread keeps its own
@@ -418,6 +479,87 @@ UpdateInfo FinishUpdateCheck(unsigned timeoutMs) {
         }
     }
     return info;
+}
+
+bool DownloadUpdate(const UpdateInfo& info, const std::filesystem::path& dir, DownloadProgress& progress,
+                    std::filesystem::path& zipPath, std::string& error) {
+    namespace fs = std::filesystem;
+    // Only ever download our own release assets. A test (NSMBW_UPDATE_URL set) may use a local server.
+    if (info.zipUrl.rfind(kOurDownloads, 0) != 0 && !Env("NSMBW_UPDATE_URL")) {
+        error = "download address is not this project's releases: " + info.zipUrl;
+        return false;
+    }
+    // The name becomes a file name in `dir`: no folders, drive letters or "..".
+    if (info.zipName.empty() || info.zipName.find_first_of("/\\:") != std::string::npos ||
+        info.zipName.find("..") != std::string::npos) {
+        error = "unusable file name: " + info.zipName;
+        return false;
+    }
+    // Both are required. Every asset uploaded since mid-2025 has a digest, so a release without one
+    // is not something this updater should install.
+    if (info.zipSize == 0 || info.zipSha256.size() != 64) {
+        error = "the release does not list the zip's size and SHA-256";
+        return false;
+    }
+
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    if (ec) { error = "cannot create " + dir.string() + ": " + ec.message(); return false; }
+    // Room for the zip, its extracted copy, and the old files kept for rollback during install.
+    ULARGE_INTEGER freeBytes{};
+    if (GetDiskFreeSpaceExW(dir.c_str(), &freeBytes, nullptr, nullptr) && freeBytes.QuadPart < info.zipSize * 3) {
+        error = "not enough free disk space (need " + std::to_string(info.zipSize * 3 / (1024 * 1024)) + " MB, have " +
+                std::to_string(freeBytes.QuadPart / (1024 * 1024)) + " MB)";
+        return false;
+    }
+
+    const fs::path finalPath = dir / Widen(info.zipName);
+    fs::path partPath = finalPath;
+    partPath += L".part";
+    Sha256 sha;
+    if (!sha.Ok()) { error = "SHA-256 is not available"; return false; }
+
+    bool writeFailed = false;
+    bool tooLong = false;
+    {
+        std::ofstream out(partPath.c_str(), std::ios::binary | std::ios::trunc);
+        if (!out) { error = "cannot write " + partPath.string() + " (is the folder read-only?)"; return false; }
+        const bool ok = HttpGetStream(info.zipUrl, 30000, [&](const char* data, size_t n) {
+            if (progress.cancel.load()) return false;
+            const uint64_t total = progress.received.load() + n;
+            if (total > info.zipSize) { tooLong = true; return false; }
+            out.write(data, static_cast<std::streamsize>(n));
+            if (!out) { writeFailed = true; return false; }
+            sha.Add(data, n);
+            progress.received.store(total);
+            return true;
+        }, error);
+        out.close();
+        if (progress.cancel.load()) error = "cancelled";
+        else if (writeFailed || out.fail()) error = "writing the download failed (disk full?)";
+        else if (tooLong) error = "the server sent more than the release's " + std::to_string(info.zipSize) + " bytes";
+        else if (ok && progress.received.load() != info.zipSize)
+            error = "download ended early (" + std::to_string(progress.received.load()) + " of " +
+                    std::to_string(info.zipSize) + " bytes)";
+        else if (ok) error.clear();
+    }
+    if (error.empty()) {
+        const std::string got = sha.HexDigest();
+        if (got != Lower(info.zipSha256)) error = "SHA-256 mismatch: got " + got + ", release lists " + Lower(info.zipSha256);
+    }
+    if (!error.empty()) {
+        fs::remove(partPath, ec);
+        return false;
+    }
+    fs::remove(finalPath, ec);
+    fs::rename(partPath, finalPath, ec);
+    if (ec) {
+        error = "cannot rename the download: " + ec.message();
+        fs::remove(partPath, ec);
+        return false;
+    }
+    zipPath = finalPath;
+    return true;
 }
 
 }  // namespace nsmbw_launcher
