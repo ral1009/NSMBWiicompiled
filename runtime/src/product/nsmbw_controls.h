@@ -57,6 +57,14 @@ std::vector<ControllerChoice> ControllerChoices(uint32_t chan);
 int ControllerChoiceIndex(uint32_t chan); // into ControllerChoices(chan)
 void SetControllerChoice(uint32_t chan, const std::string& id);
 
+// Motion tilt (rolling a controller with an accelerometer tilts the remote; see GyroTiltLocked in
+// nsmbw_controls.cpp): the roll in degrees that tilts fully, 0 = off. The options menu sets every
+// player at once; nsmbw_controls.ini keeps a value per player ("gyro_tilt").
+int GyroTiltRange(uint32_t player);
+void SetGyroTiltRange(int degrees); // all players; 0 = off, else clamped to 10..90
+// Whether the pad driving `player` has an accelerometer (false for keyboard / Xbox pads / none).
+bool HasMotionSensor(uint32_t player);
+
 // The options menu's bindings screen. Bindings are per player (0..3); only player 1 reads the
 // keyboard, but every player has key slots in the file.
 constexpr size_t kBindSlots = 2; // two controls per action; either one triggers it

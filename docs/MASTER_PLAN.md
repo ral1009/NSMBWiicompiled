@@ -2203,6 +2203,29 @@ smbw.rvz`, `NSMBW_SETUP_IMAGE` pointing at it): the old build deleted the image;
 - The release notes of the first version with the updater must say it has to be downloaded by hand once; older versions have no updater.
 - Later: a package manifest so the updater can delete files a release dropped.
 
+## 2026-11-30 — Motion tilt from controller accelerometers (prototype, untested on hardware)
+
+**What I did**
+- Investigated gyro support (futureplans item 10). Tilt and shake already reach the game through one path each: `NsmbwControlsReadTilt` gives −1..+1, which the KPAD override turns into `acc.z` / `acc_vertical`, and the shake button sets `kHostShake`, which starts a burst of fake `acc.y` values. So motion support only needs to produce that same −1..+1 value. Nothing on the guest side changes.
+- SDL 3.4.4 (aurora's) reports motion sensors for the Switch Pro controller, Joy-Cons, DualShock 4, DualSense and Steam controllers. Xbox pads have none. aurora already wraps the SDL calls (`PADHasSensor` etc. in `pad.cpp`), but nothing used them.
+- Added motion tilt to `runtime/src/product/nsmbw_controls.cpp` (`GyroTiltLocked`). It reads the **accelerometer**, not the gyro. At rest an accelerometer measures gravity, so it gives an absolute angle, the same thing a real Wii Remote's tilt is. A gyro measures turning speed, and adding that up drifts over time. Roll = `asin(-accel.x / |accel|)` in SDL's axes (+X right, +Y up, +Z toward the player). Dividing by the total keeps the result the same however far the pad is tipped toward you. Then a 3° dead zone, linear up to the chosen range, and exponential smoothing (0.35 per frame). Whichever of motion and the stick/keys tilts further wins.
+- Off by default. Per player in `nsmbw_controls.ini`: `gyro_tilt = off | <degrees for full tilt, 10..90>`. `NSMBW_GYRO_TILT=<degrees>` turns it on for every player in a test run; `NSMBW_LOG_GYRO=1` logs sensor setup and every 15th sample (raw accel, roll, tilt). The accelerometer is switched on only while a course reads tilt with the option on, and off again when the option is off.
+- `NSMBW_HIDAPI_WII=1` (in `nsmbw_product.cpp`, before `aurora_initialize`) enables SDL's HIDAPI Wii driver, so a Bluetooth-paired Wii Remote can be opened as a gamepad with its accelerometer. SDL leaves that driver off by default because it fails with a DolphinBar, so this is test-only.
+- Options menu (F10 > Controls, sixth row, the same packing the System tab uses): **Motion tilt** Off / Low / Medium / High = full tilt at 60° / 45° / 30° of roll, for every player at once (`SetGyroTiltRange`). Its note says whether player 1's controller has an accelerometer.
+
+**What broke**
+- Nothing seen. A self-test run (`NSMBW_GYRO_TILT=45`, `NSMBW_LOG_GYRO=1`) reached the title, map and a level with no `missing_target`. No controller was connected, so no `[gyro]` line was logged: **the sensor path has not run yet.**
+
+**What I learned**
+- The game wants absolute tilt. The remote-tilt door opens at ≥ 0x2000 (45°), and lifts follow the angle, so an accelerometer (absolute) fits better than an integrated gyro (relative).
+- Unknowns that need hardware: the sign (a guess from SDL's documented axes, like the first tilt sign on 2026-09-28, which was wrong); whether SDL already rotates a single sideways Joy-Con's axes to match how it is held; how SDL's Wii driver orients a Wii Remote's accelerometer.
+
+**What's next**
+- Developer test with the Switch Pro controller, Joy-Cons and a Wii Remote on a tilt platform (1-5 / 1-20). Use `NSMBW_LOG_GYRO=1` to check the sign and that the axis is right for each.
+- Later run with the developer's Switch Pro controller (`nsmbw_gyro2.err.log`, Motion tilt High): `accelerometer on (200 Hz), full tilt at 30 deg`; held still it read 9.4-9.9 m/s^2 mostly on +Y (gravity "up", as SDL documents), roll 2-4 deg, tilt about 0; one handling of the pad logged `shake |a|=55.8 m/s^2`. Whether the game spun, and the tilt direction on a platform, were not checked. The F10 row was checked in a screenshot (Controls, sixth row, note "Roll the controller to tilt platforms").
+- (Same day, after the developer asked why shaking did nothing: motion shake had not been built.) With Motion tilt on, an accelerometer total more than 1 g away from gravity holds `kHostShake` for 4 frames (then a 20-frame cooldown), so the KPAD override's usual burst and the game's own detector make the spin. While the total is more than 0.3 g off, tilt keeps its last value, because shaking makes the gravity direction meaningless. Untested on hardware; `NSMBW_LOG_GYRO=1` logs each `shake`.
+- Then: a separate shake on/off (spot a jolt and set `kHostShake`), and for a real Wii Remote perhaps passing its raw accelerometer straight through, so shake is real too.
+
 ## 2026-11-30 — Riivolution file mods: tested, save redirect fixed, plan for the rest
 
 **What I did**

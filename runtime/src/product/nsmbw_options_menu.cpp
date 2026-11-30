@@ -193,6 +193,25 @@ std::vector<Row> BuildRows(int tab) {
         prompts.value = nsmbw_button_glyphs::ChoiceIndex();
         prompts.set = [](int v) { nsmbw_button_glyphs::SetChoice(v); };
         rows.push_back(std::move(prompts));
+        // Motion tilt (nsmbw_controls.cpp GyroTiltLocked): roll a controller that has an
+        // accelerometer to tilt the remote. Sensitivity is the roll that tilts fully: High 30
+        // degrees, Medium 45, Low 60. Sets every player; the sixth row (RowY packs six).
+        {
+            static constexpr int kRanges[] = {0, 60, 45, 30};
+            Row motion{T("Motion tilt"), Kind::Picker, {T("Off"), T("Low"), T("Medium"), T("High")}};
+            const int range = nsmbw_controls::GyroTiltRange(0);
+            motion.value = 0;
+            if (range > 0) { // nearest choice to a hand-edited value
+                motion.value = 1;
+                for (int i = 2; i < 4; ++i) {
+                    if (std::abs(kRanges[i] - range) < std::abs(kRanges[motion.value] - range)) motion.value = i;
+                }
+            }
+            motion.set = [](int v) { nsmbw_controls::SetGyroTiltRange(kRanges[std::clamp(v, 0, 3)]); };
+            motion.note = nsmbw_controls::HasMotionSensor(0) ? T("Roll the controller to tilt platforms")
+                                                             : T("Player 1's controller has no motion sensor");
+            rows.push_back(std::move(motion));
+        }
         break;
     }
     default: {

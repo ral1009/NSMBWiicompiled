@@ -52,6 +52,7 @@
 #include <SDL3/SDL_scancode.h>
 
 #include <algorithm>
+#include <cmath>
 #include <array>
 #include <cstdlib>
 #include <filesystem>
@@ -279,6 +280,12 @@ std::array<std::array<std::vector<Binding>, kAllContexts.size()>, kPlayers> g_bi
 // Each player's controller choice from the options menu: "auto", "keyboard", "none" or
 // "pad:<SDL GUID>:<name>" (the name is kept so a disconnected pad can still be shown).
 std::array<std::string, kPlayers> g_controller{"auto", "auto", "auto", "auto"};
+// Each player's motion tilt: the controller roll, in degrees, that tilts the remote fully; 0 = off
+// (the default). Saved as "gyro_tilt = off | <degrees>". See GyroTiltLocked.
+std::array<int, kPlayers> g_gyroRange{};
+constexpr int kGyroRangeMin = 10, kGyroRangeMax = 90;
+// True for a few frames after GyroTiltLocked saw a shake (defined with it, below).
+bool MotionShakeLocked(uint32_t chan);
 bool g_loaded = false;
 
 // A pending "press a button" from a menu.
@@ -341,6 +348,7 @@ void Save() {
     for (uint32_t p = 0; p < kPlayers; ++p) {
         const std::string prefix = p == 0 ? "" : "p" + std::to_string(p + 1) + ".";
         f << prefix << "controller = " << g_controller[p] << '\n';
+        f << prefix << "gyro_tilt = " << (g_gyroRange[p] > 0 ? std::to_string(g_gyroRange[p]) : "off") << '\n';
         for (Context c : kAllContexts) {
             const auto& defs = ActionsFor(c);
             for (size_t i = 0; i < defs.size(); ++i) {
@@ -381,6 +389,11 @@ void LoadLocked() {
             if (value == "auto" || value == "keyboard" || value == "none" || value.rfind("pad:", 0) == 0) {
                 g_controller[player] = value;
             }
+            continue;
+        }
+        if (key == "gyro_tilt") {
+            const int degrees = std::atoi(value.c_str()); // "off" (or anything not a number) -> 0
+            g_gyroRange[player] = degrees > 0 ? std::clamp(degrees, kGyroRangeMin, kGyroRangeMax) : 0;
             continue;
         }
         saved[player] = true;
@@ -1275,6 +1288,28 @@ void SetControllerChoice(uint32_t chan, const std::string& id) {
     Save();
 }
 
+int GyroTiltRange(uint32_t player) {
+    std::lock_guard lock(g_mutex);
+    LoadLocked();
+    return player < kPlayers ? g_gyroRange[player] : 0;
+}
+
+void SetGyroTiltRange(int degrees) {
+    std::lock_guard lock(g_mutex);
+    LoadLocked();
+    const int value = degrees > 0 ? std::clamp(degrees, kGyroRangeMin, kGyroRangeMax) : 0;
+    g_gyroRange.fill(value);
+    Save();
+}
+
+bool HasMotionSensor(uint32_t player) {
+    std::lock_guard lock(g_mutex);
+    LoadLocked();
+    if (player >= kPlayers) return false;
+    SDL_Gamepad* pad = ResolveLocked()[player].pad;
+    return pad != nullptr && SDL_GamepadHasSensor(pad, SDL_SENSOR_ACCEL);
+}
+
 } // namespace nsmbw_controls
 
 // Players with a controller: 1 (keyboard) or the number of connected gamepads, at most 4.
@@ -1358,6 +1393,8 @@ extern "C" uint32_t NsmbwControlsReadWpad(uint32_t chan) {
         if (down) out |= defs[i].wpad;
     }
     out |= TestInputBits(chan);
+    // Shaking a controller with motion tilt on spins like the shake button (GyroTiltLocked).
+    if (c == Context::Gameplay && MotionShakeLocked(chan)) out |= kHostShake;
     if (chan == 0) DumpHintList();
     const uint32_t actions = out;
     const bool hintList = c == Context::Menu && HintListOpen();
@@ -1376,6 +1413,123 @@ extern "C" uint32_t NsmbwControlsReadWpad(uint32_t chan) {
     }
     return out;
 }
+
+namespace nsmbw_controls {
+namespace {
+
+// ---- Motion tilt -------------------------------------------------------------------------------
+// A controller with an accelerometer (Switch Pro, Joy-Con, DualShock 4, DualSense, Steam; not
+// Xbox) can tilt the remote by being rolled like a steering wheel. The accelerometer is used, not
+// the gyro: at rest it measures gravity, which gives the absolute angle the game wants (a real
+// remote's tilt is gravity too, KPAD acc_vertical), where the gyro measures turning speed and
+// adding that up drifts. SDL's axes for a pad held in front of you: +X right, +Y up, +Z toward the
+// player, in m/s^2, and at rest the sensor reads +g "up". Rolled right (right side down) by theta,
+// the pad's +X axis points down-right, so the reading along X is -g*sin(theta): roll =
+// asin(-x / |a|). Dividing by |a| makes it independent of how far the pad is tipped toward you.
+// The sign is from SDL's documented axes and is NOT yet confirmed on a tilt platform.
+// Movement (a jolt) also shows in the reading; the smoothing below and the KPAD override's
+// 0.25-per-tick easing keep a bump from flicking a platform.
+struct GyroState {
+    SDL_Gamepad* pad = nullptr; // the pad this state belongs to; reset when the player's pad changes
+    bool enabled = false;       // SDL_SetGamepadSensorEnabled(ACCEL) succeeded on it
+    bool noSensor = false;      // it has no accelerometer; stop asking
+    float smoothed = 0.0f;      // -1 .. +1
+    uint32_t logFrame = 0;
+    int shakeHold = 0;     // frames left reporting a shake (kHostShake held)
+    int shakeCooldown = 0; // frames before another shake can start
+};
+std::array<GyroState, kPlayers> g_gyro;
+
+// Shake: a controller at rest reads 1 g (9.81 m/s^2) in total; shaking adds its own acceleration.
+// A total more than kShakeAccel away from 1 g holds kHostShake for kShakeHoldFrames, which the KPAD
+// override turns into its usual acc.y burst, so the game's own detector decides the spin as for the
+// shake button. Pressing buttons moves a pad by ~0.3 g, a deliberate shake by 2-3 g. The cooldown
+// keeps one long shake from becoming a chain of spins (the game adds its own cooldown too). The same
+// deviation also pauses tilt: while the pad is shaken, the direction of "gravity" is meaningless.
+constexpr float kGravity = 9.80665f;
+constexpr float kShakeAccel = 1.0f * kGravity;
+constexpr float kTiltHoldAccel = 0.3f * kGravity;
+constexpr int kShakeHoldFrames = 4, kShakeCooldownFrames = 20;
+
+bool MotionShakeLocked(uint32_t chan) { return chan < kPlayers && g_gyro[chan].shakeHold > 0; }
+
+int GyroRangeLocked(uint32_t chan) {
+    // NSMBW_GYRO_TILT=<degrees> turns it on for every player without touching the saved file (tests).
+    static const int env = [] {
+        const char* v = std::getenv("NSMBW_GYRO_TILT");
+        const int d = v ? std::atoi(v) : 0;
+        return d > 0 ? std::clamp(d, kGyroRangeMin, kGyroRangeMax) : 0;
+    }();
+    return env > 0 ? env : g_gyroRange[chan];
+}
+
+float GyroTiltLocked(uint32_t chan, SDL_Gamepad* pad) {
+    static const bool log = std::getenv("NSMBW_LOG_GYRO") != nullptr;
+    if (chan >= kPlayers) return 0.0f;
+    GyroState& s = g_gyro[chan];
+    if (s.pad != pad) {
+        // Not disabling the old pad's sensor: it may have been disconnected and closed.
+        s = GyroState{};
+        s.pad = pad;
+    }
+    const int range = GyroRangeLocked(chan);
+    if (pad == nullptr || s.noSensor) return 0.0f;
+    if (range <= 0) {
+        if (s.enabled) SDL_SetGamepadSensorEnabled(pad, SDL_SENSOR_ACCEL, false); // saves battery
+        s.enabled = false;
+        s.smoothed = 0.0f;
+        return 0.0f;
+    }
+    if (!s.enabled) {
+        if (!SDL_GamepadHasSensor(pad, SDL_SENSOR_ACCEL)) {
+            s.noSensor = true;
+            if (log) std::fprintf(stderr, "[nsmbw][gyro] P%u %s: no accelerometer\n", chan + 1, SDL_GetGamepadName(pad));
+            return 0.0f;
+        }
+        s.enabled = SDL_SetGamepadSensorEnabled(pad, SDL_SENSOR_ACCEL, true);
+        if (log) {
+            std::fprintf(stderr, "[nsmbw][gyro] P%u %s: accelerometer %s (%.0f Hz), full tilt at %d deg\n", chan + 1,
+                         SDL_GetGamepadName(pad), s.enabled ? "on" : "failed to turn on",
+                         SDL_GetGamepadSensorDataRate(pad, SDL_SENSOR_ACCEL), range);
+        }
+        if (!s.enabled) {
+            s.noSensor = true;
+            return 0.0f;
+        }
+    }
+    float a[3] = {};
+    if (!SDL_GetGamepadSensorData(pad, SDL_SENSOR_ACCEL, a, 3)) return s.smoothed;
+    const float mag = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+    if (mag < 1.0f) return s.smoothed; // no sample yet (all zero), or free fall
+    const float jolt = std::fabs(mag - kGravity);
+    if (s.shakeHold > 0) --s.shakeHold;
+    if (s.shakeCooldown > 0) --s.shakeCooldown;
+    if (jolt > kShakeAccel && s.shakeCooldown == 0) {
+        s.shakeHold = kShakeHoldFrames;
+        s.shakeCooldown = kShakeCooldownFrames;
+        if (log) std::fprintf(stderr, "[nsmbw][gyro] P%u shake |a|=%.1f m/s^2\n", chan + 1, mag);
+    }
+    if (jolt > kTiltHoldAccel) return s.smoothed; // moving: keep the last tilt
+    const float roll = std::asin(std::clamp(-a[0] / mag, -1.0f, 1.0f)) * 57.29578f; // degrees, + = right side down
+    // A 3-degree dead zone so a pad held "level" by hand reads level, then linear up to `range`.
+    constexpr float kDeadDeg = 3.0f;
+    float target = 0.0f;
+    if (std::fabs(roll) > kDeadDeg) {
+        target = (std::fabs(roll) - kDeadDeg) / (float(range) - kDeadDeg);
+        target = std::min(target, 1.0f) * (roll < 0.0f ? -1.0f : 1.0f);
+    }
+    // Exponential smoothing: about 90 % of a change within 6 frames (0.1 s), enough to drop hand
+    // tremor and the jolt of a button press without feeling late.
+    s.smoothed += (target - s.smoothed) * 0.35f;
+    if (log && (s.logFrame++ % 15) == 0) {
+        std::fprintf(stderr, "[nsmbw][gyro] P%u accel=(%+.2f %+.2f %+.2f) |a|=%.2f roll=%+.1f deg tilt=%+.2f\n",
+                     chan + 1, a[0], a[1], a[2], mag, roll, s.smoothed);
+    }
+    return s.smoothed;
+}
+
+} // namespace
+} // namespace nsmbw_controls
 
 // How far the remote is tilted, -1 (fully left) .. +1 (fully right), from the course context's
 // tilt_left / tilt_right bindings; 0 outside courses (nothing on the map or in menus reads tilt).
@@ -1428,5 +1582,9 @@ extern "C" float NsmbwControlsReadTilt(uint32_t chan) {
         if (std::strcmp(defs[i].id, "tilt_left") == 0) left = amount(binds[i]);
         if (std::strcmp(defs[i].id, "tilt_right") == 0) right = amount(binds[i]);
     }
-    return right - left;
+    // Motion tilt (off unless gyro_tilt is set) and the bound controls together: whichever tilts
+    // further wins, so a stick or key still works while the pad lies flat.
+    const float bound = right - left;
+    const float motion = GyroTiltLocked(chan, device.pad);
+    return std::fabs(motion) > std::fabs(bound) ? motion : bound;
 }
