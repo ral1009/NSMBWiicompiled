@@ -127,6 +127,7 @@ if(MKW_BUILD_NSMBW)
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_menu_text.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher_setup.cpp"
+        "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher_mods.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher_update.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher_update_prompt.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher_update_install.cpp"
@@ -299,6 +300,8 @@ if(MKW_BUILD_NSMBW)
         set(NSMBW_LAUNCHER_SOURCES
             "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher.cpp"
             "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher_setup.cpp"
+            "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher_mods.cpp"
+            "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_mod_config.cpp"
             "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher_update.cpp"
             "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher_update_prompt.cpp"
             "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_launcher_update_install.cpp")
@@ -314,7 +317,7 @@ if(MKW_BUILD_NSMBW)
     set(NSMBW_VERSION_DOT "0.3.1")
     string(REPLACE "." "," NSMBW_VERSION_COMMA "${NSMBW_VERSION_DOT},0")
     target_compile_definitions(NSMBWCompiled PRIVATE NSMBW_VERSION="${NSMBW_VERSION_DOT}")
-    target_link_libraries(NSMBWCompiled PRIVATE mkw::toml11)
+    target_link_libraries(NSMBWCompiled PRIVATE mkw::toml11 mkw::pugixml)  # pugixml: the mod menu reads Riivolution XML
     if(WIN32)
         # Common-controls v6 manifest: themed buttons and group boxes in the setup window instead of
         # the Windows 95 look. Only that dependency: no DPI or supportedOS entries, which would change

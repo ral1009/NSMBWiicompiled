@@ -20,6 +20,8 @@
 
 #include "memory.h"
 #include "runtime_config.h"
+#include "hle/storage/riivolution.h"  // the Mods row
+#include "nsmbw_mod_config.h"          // the Mods screen
 #include "settings_overlay.h"
 
 #include <SDL3/SDL_events.h>
@@ -102,6 +104,8 @@ struct State {
 
 void LogMenu(const char* what, const char* why); // below
 void Close(const char* why);                     // below (Gameplay > Restart course closes the menu)
+void OpenMods(bool fromOptions);                 // below (System > Mods)
+std::string ModsRunningNote();                   // below
 
 std::vector<Row> BuildRows(int tab) {
     std::vector<Row> rows;
@@ -212,6 +216,17 @@ std::vector<Row> BuildRows(int tab) {
             biome.set = [](int v) { nsmbw_title_biome::SetChoiceIndex(v); };
             biome.note = T("Shown the next time the title screen loads");
             rows.push_back(std::move(biome));
+        }
+        // Riivolution mods (2026-11-30): opens the Mods screen (also its own key, F9 by default).
+        // The note says what this run is using, which is what was enabled when the game started.
+        {
+            Row row{T("Mods"), Kind::Action, {T("Open")}};
+            row.set = [](int) {
+                g.afterPress = [] { OpenMods(true); };
+                g.afterPressAt = draw::Now() + 8;
+            };
+            row.note = ModsRunningNote();
+            rows.push_back(std::move(row));
         }
         rows.push_back({T("Show FPS"), Kind::Toggle, {}, settings::ShowFps() ? 1 : 0, [](int v) { settings::SetShowFps(v != 0); }});
         rows.push_back({T("Copy filter"), Kind::Toggle, {}, settings::CopyFilterDisabled() ? 0 : 1,
@@ -388,7 +403,7 @@ void LogMenu(const char* what, const char* why) {
 
 // ---- Screens and state --------------------------------------------------------------------------
 
-enum class Screen { Options, Bindings };
+enum class Screen { Options, Bindings, Mods };
 Screen g_screen = Screen::Options;
 
 // The bindings screen ("Player N buttons"), opened by a player's Rebind button.
@@ -458,6 +473,113 @@ void OpenBindings(uint32_t player) {
     g_bind = BindState{};
     g_bind.player = player;
     ShowScreen(Screen::Bindings);
+}
+
+// ---- The Mods screen (2026-11-30) -----------------------------------------------------------------
+// The installed Riivolution mods, one tab each: Enabled, Load order and the mod's own options. It
+// edits what the launcher's Mods window edits (nsmbw_mod_config.cpp: Config.toml's overlay_roots
+// and each mod's riivolution/config/<game>.xml). The game reads both once at DVDInit, so changes
+// apply after a restart, which the note says. Installing and removing mods needs a folder picker
+// and stays in the launcher. Opened by its own key (the "mods" binding, F9) or System > Mods.
+namespace mods = nsmbw_mod_config;
+constexpr int kModRowsShown = 6;
+// Two columns (developer's layout, 2026-11-30): the installed mods as a vertical list on the left,
+// the hovered mod's settings on the right. Up / down on the list change which mod the right side
+// shows; Select (or right) moves the cursor into its settings, Back returns it to the list.
+struct ModsState {
+    std::vector<mods::Mod> list;
+    int tab = 0;          // the hovered mod
+    int listScroll = 0;   // first mod shown in the list
+    bool onRight = false; // cursor on the settings rather than the list
+    int row = 0;
+    int scroll = 0;       // first settings row shown
+    bool fromOptions = false; // Back returns to the System tab instead of closing
+} g_mods;
+
+void OpenMods(bool fromOptions) {
+    g_mods = ModsState{};
+    g_mods.list = mods::LoadMods();
+    g_mods.fromOptions = fromOptions;
+    ShowScreen(Screen::Mods);
+}
+
+std::string ModsRunningNote() {
+    if (RuntimeRiivolution::SkippedCodeParts() > 0) return T("Parts that change game code are left out");
+    const auto names = RuntimeRiivolution::ActiveModNames();
+    if (names.empty()) return T("No mods running");
+    std::string joined;
+    for (const auto& n : names) joined += (joined.empty() ? "" : ", ") + n;
+    return Fmt(T("Running: %s"), joined.c_str());
+}
+
+// Long mod and option names would run out of their buttons.
+std::string Shorten(const std::string& s, size_t max) {
+    if (s.size() <= max) return s;
+    size_t cut = max - 2;
+    while (cut > 0 && (uint8_t(s[cut]) & 0xC0) == 0x80) --cut; // not inside a UTF-8 character
+    return s.substr(0, cut) + "..";
+}
+
+std::vector<Row> BuildModRows() {
+    std::vector<Row> rows;
+    if (g_mods.list.empty()) return rows;
+    const int m = std::clamp(g_mods.tab, 0, int(g_mods.list.size()) - 1);
+    const mods::Mod& mod = g_mods.list[size_t(m)];
+    const std::string restart = T("Applies after a restart");
+    Row enabled{T("Enabled"), Kind::Toggle, {}, mod.enabled ? 1 : 0, [m](int v) {
+        g_mods.list[size_t(m)].enabled = v != 0;
+        mods::SaveEnabled(g_mods.list);
+    }};
+    enabled.note = mod.forThisGame ? restart : T("Not for this disc");
+    rows.push_back(std::move(enabled));
+    if (g_mods.list.size() > 1) {
+        // Where the mod sits in the list: a mod higher up wins where two change the same file.
+        Row order{T("Load order"), Kind::Picker};
+        for (size_t i = 0; i < g_mods.list.size(); ++i) order.options.push_back(Fmt(T("%d of %d"), int(i + 1), int(g_mods.list.size())));
+        order.value = m;
+        order.set = [m](int v) {
+            mods::Mod moved = std::move(g_mods.list[size_t(m)]);
+            g_mods.list.erase(g_mods.list.begin() + m);
+            g_mods.list.insert(g_mods.list.begin() + v, std::move(moved));
+            g_mods.tab = v;
+            mods::SaveEnabled(g_mods.list);
+        };
+        order.note = T("Higher wins where two mods change the same file");
+        rows.push_back(std::move(order));
+    }
+    for (size_t i = 0; i < mod.options.size(); ++i) {
+        const mods::ModOption& o = mod.options[i];
+        Row r{Shorten(o.name, 13), Kind::Picker};
+        r.options.push_back(T("Off"));
+        for (const auto& c : o.choices) r.options.push_back(Shorten(c, 18));
+        r.value = int(o.choice);
+        r.set = [m, i](int v) {
+            mods::Mod& target = g_mods.list[size_t(m)];
+            target.options[i].choice = uint32_t(v);
+            mods::SaveChoices(target);
+        };
+        r.note = restart;
+        rows.push_back(std::move(r));
+    }
+    return rows;
+}
+
+// Up / down on the list: hover the next mod; the right side follows it.
+void ModsMoveMod(int dy) {
+    const int n = int(g_mods.list.size());
+    if (n < 2) return;
+    g_mods.tab = ((g_mods.tab + dy) % n + n) % n;
+    g_mods.row = g_mods.scroll = 0;
+    Play(kSndCursor);
+}
+
+void ModsMoveRow(int dy) {
+    const int n = int(BuildModRows().size());
+    if (n == 0) return;
+    g_mods.row = ((g_mods.row + dy) % n + n) % n;
+    if (g_mods.row < g_mods.scroll) g_mods.scroll = g_mods.row;
+    if (g_mods.row >= g_mods.scroll + kModRowsShown) g_mods.scroll = g_mods.row - kModRowsShown + 1;
+    if (n > 1) Play(kSndCursor);
 }
 
 // ---- Commands -------------------------------------------------------------------------------------
@@ -617,11 +739,77 @@ bool BindingsCommand(Cmd cmd, const char* why) {
     return false;
 }
 
+// Left / right / Select on a Mods row: the same rules as Change() for pickers and toggles.
+void ModsChange(int dx, bool select) {
+    std::vector<Row> rows = BuildModRows();
+    if (rows.empty()) {
+        if (select) Play(kSndInvalid);
+        return;
+    }
+    Row& r = rows[size_t(std::clamp(g_mods.row, 0, int(rows.size()) - 1))];
+    if (!r.set) return;
+    if (r.kind == Kind::Toggle) {
+        r.set(r.value != 0 ? 0 : 1);
+    } else if (r.kind == Kind::Picker && !r.options.empty()) {
+        const int n = int(r.options.size());
+        r.set(((r.value + dx) % n + n) % n);
+    } else {
+        return;
+    }
+    Play(select ? kSndDecide : kSndCursor);
+    g.pressPending = select;
+}
+
+// From the list into the hovered mod's settings.
+void ModsEnterSettings(bool select) {
+    if (g_mods.list.empty() || BuildModRows().empty()) {
+        Play(kSndInvalid);
+        return;
+    }
+    g_mods.onRight = true;
+    g_mods.row = g_mods.scroll = 0;
+    Play(select ? kSndDecide : kSndCursor);
+    g.pressPending = select;
+}
+
+bool ModsCommand(Cmd cmd, const char* why) {
+    switch (cmd) {
+    case Cmd::Up: g_mods.onRight ? ModsMoveRow(-1) : ModsMoveMod(-1); break;
+    case Cmd::Down: g_mods.onRight ? ModsMoveRow(1) : ModsMoveMod(1); break;
+    case Cmd::Left: if (g_mods.onRight) ModsChange(-1, false); break;
+    case Cmd::Right: g_mods.onRight ? ModsChange(1, false) : ModsEnterSettings(false); break;
+    case Cmd::Select: g_mods.onRight ? ModsChange(1, true) : ModsEnterSettings(true); break;
+    case Cmd::TabPrev: case Cmd::TabNext: // LB / RB, Q / E: the next mod, wherever the cursor is
+        ModsMoveMod(cmd == Cmd::TabNext ? 1 : -1);
+        break;
+    case Cmd::Back:
+        if (g_mods.onRight) {
+            g_mods.onRight = false;
+            Play(kSndBack);
+            break;
+        }
+        if (g_mods.fromOptions) {
+            ShowScreen(Screen::Options);
+            Play(kSndBack);
+            break;
+        }
+        [[fallthrough]];
+    case Cmd::Exit: Close(why); Play(kSndBack); return true;
+    default: break;
+    }
+    return false;
+}
+
 bool Dispatch(Cmd cmd, const char* why) {
     static constexpr const char* kNames[] = {"up", "down", "left", "right", "select", "back",
                                              "tab-", "tab+", "clear", "reset", "exit"};
     LogMenu(kNames[int(cmd)], why);
-    return g_screen == Screen::Options ? OptionsCommand(cmd, why) : BindingsCommand(cmd, why);
+    switch (g_screen) {
+    case Screen::Options: return OptionsCommand(cmd, why);
+    case Screen::Bindings: return BindingsCommand(cmd, why);
+    case Screen::Mods: return ModsCommand(cmd, why);
+    }
+    return false;
 }
 
 // Select and Back follow the menu bindings (Options > Controls), the ones the Select / Back
@@ -738,6 +926,22 @@ void HandleEvents(const AuroraEvent* events) noexcept {
             SetOpen(!g.open);
             continue;
         }
+        // The Mods menu's own binding (F9 by default): opens straight onto the Mods screen, and
+        // closes the menu when that screen is showing.
+        if (action == "mods" && !g.closing && !g.afterPress) {
+            if (!g.open) {
+                Play(kSndPause);
+                Open("mods key", false);
+                OpenMods(false);
+            } else if (g_screen == Screen::Mods) {
+                Close("mods key");
+                Play(kSndBack);
+            } else {
+                OpenMods(false);
+                Play(kSndDecide);
+            }
+            continue;
+        }
         if ((action == "tab_prev" || action == "tab_next") && g.open && !g.closing && !g.afterPress) {
             Dispatch(action == "tab_prev" ? Cmd::TabPrev : Cmd::TabNext, "tab binding");
             continue;
@@ -787,8 +991,9 @@ void DrawPrompts(const draw::Canvas& c, float y, std::initializer_list<Prompt> p
     }
 }
 
-void DrawRow(const draw::Canvas& c, const Row& r, float y, bool focused) {
-    c.Label(r.label, -262, y, 22, Align::Left, false, focused ? draw::kWhite : Rgb(225, 235, 225));
+// labelX / labelSize: the Mods screen draws its rows in a right-hand column (2026-11-30).
+void DrawRow(const draw::Canvas& c, const Row& r, float y, bool focused, float labelX = -262, float labelSize = 22) {
+    c.Label(r.label, labelX, y, labelSize, Align::Left, false, focused ? draw::kWhite : Rgb(225, 235, 225));
     switch (r.kind) {
     case Kind::Picker: {
         const std::string& text = r.options.empty() ? std::string() : r.options[size_t(std::clamp(r.value, 0, int(r.options.size()) - 1))];
@@ -872,6 +1077,74 @@ void DrawOptions(const draw::Canvas& c) {
     // a restart being needed.
     if (!rows.empty() && !rows[size_t(focus)].note.empty()) {
         c.Text(rows[size_t(focus)].note, -262, kPromptY, 16, {.white = Rgb(255, 255, 80), .align = Align::Left, .outline = true});
+    }
+    DrawPrompts(c, kPromptY, {MenuPrompt(T("Select"), "confirm"), MenuPrompt(T("Back"), "back")});
+}
+
+void DrawMods(const draw::Canvas& c) {
+    c.Mario(T("Mods"), 0, 132, 40);
+    const int n = int(g_mods.list.size());
+    if (n == 0) {
+        c.Rect(0, 70, 540, 1.5f, Rgb(255, 255, 255, 70), Rgb(255, 255, 255, 70));
+        c.Label(T("No mods installed"), 0, 20, 22, Align::Center, false);
+        c.Text(T("Add mods in setup: hold Shift when starting"), 0, -15, 17, {.align = Align::Center, .outline = true});
+        c.Rect(0, -98, 540, 1.5f, Rgb(255, 255, 255, 70), Rgb(255, 255, 255, 70));
+        DrawPrompts(c, kPromptY, {MenuPrompt(T("Back"), "back")});
+        return;
+    }
+    g_mods.tab = std::clamp(g_mods.tab, 0, n - 1);
+    const mods::Mod& hovered = g_mods.list[size_t(g_mods.tab)];
+    const draw::TextStyle header{.white = Rgb(200, 215, 230), .outline = true};
+
+    // Column headers: how far down the list is, and the hovered mod's full name over its settings.
+    constexpr float kListX = -185, kListW = 170, kDividerX = -88, kRowLabelX = -76;
+    if (n > kModRowsShown) {
+        c.Text(Fmt(T("%d-%d of %d"), g_mods.listScroll + 1, std::min(n, g_mods.listScroll + kModRowsShown), n),
+               kListX, 88, 15, header);
+    }
+    c.Label(Shorten(hovered.name, 30), kRowLabelX, 88, 20, Align::Left, false, draw::kWhite);
+    c.Rect(0, 70, 540, 1.5f, Rgb(255, 255, 255, 70), Rgb(255, 255, 255, 70));
+    c.Rect(kDividerX, -14, 1.5f, 150, Rgb(255, 255, 255, 70), Rgb(255, 255, 255, 70));
+
+    // Left: the mods, scrolled so the hovered one shows. A mod that is off is drawn dimmed.
+    if (g_mods.tab < g_mods.listScroll) g_mods.listScroll = g_mods.tab;
+    if (g_mods.tab >= g_mods.listScroll + kModRowsShown) g_mods.listScroll = g_mods.tab - kModRowsShown + 1;
+    g_mods.listScroll = std::clamp(g_mods.listScroll, 0, std::max(0, n - kModRowsShown));
+    const int listShown = std::min(n - g_mods.listScroll, kModRowsShown);
+    for (int k = 0; k < listShown; ++k) {
+        const int i = g_mods.listScroll + k;
+        const mods::Mod& mod = g_mods.list[size_t(i)];
+        const float y = RowY(size_t(k), size_t(kModRowsShown));
+        const bool hover = i == g_mods.tab, cursor = hover && !g_mods.onRight;
+        if (cursor && g.pressPending) c.Press(kListX, y, kListW);
+        const ImVec2 size = c.Button(Shorten(mod.name, 19), kListX, y, kListW, 21, hover, 16, !mod.enabled, true);
+        if (cursor) c.Cursor(kListX, y, size.x + 4, size.y + 4, 0.55f);
+    }
+
+    // Right: the hovered mod's settings; the cursor is here only after Select.
+    const std::vector<Row> rows = BuildModRows();
+    const int rn = int(rows.size());
+    g_mods.row = rn == 0 ? 0 : std::clamp(g_mods.row, 0, rn - 1);
+    g_mods.scroll = std::clamp(g_mods.scroll, 0, std::max(0, rn - kModRowsShown));
+    const int visible = std::min(rn - g_mods.scroll, kModRowsShown);
+    for (int k = 0; k < visible; ++k) {
+        const int i = g_mods.scroll + k;
+        DrawRow(c, rows[size_t(i)], RowY(size_t(k), size_t(kModRowsShown)), g_mods.onRight && i == g_mods.row,
+                kRowLabelX, 18);
+    }
+    if (rn > kModRowsShown) {
+        draw::TextStyle right = header;
+        right.align = Align::Right;
+        c.Text(Fmt(T("%d-%d of %d"), g_mods.scroll + 1, std::min(rn, g_mods.scroll + kModRowsShown), rn), 262, -88, 15, right);
+    }
+
+    c.Rect(0, -98, 540, 1.5f, Rgb(255, 255, 255, 70), Rgb(255, 255, 255, 70));
+    std::string note;
+    if (g_mods.onRight && rn > 0) note = rows[size_t(g_mods.row)].note;
+    else if (!hovered.forThisGame) note = T("Not for this disc");
+    else note = T("Select a mod to change its settings");
+    if (!note.empty()) {
+        c.Text(note, -262, kPromptY, 16, {.white = Rgb(255, 255, 80), .align = Align::Left, .outline = true});
     }
     DrawPrompts(c, kPromptY, {MenuPrompt(T("Select"), "confirm"), MenuPrompt(T("Back"), "back")});
 }
@@ -1034,6 +1307,16 @@ void RunScriptedOpenClose() {
         }
         // NSMBW_OPTIONS_MENU_TEST_ROW=<n> puts the cursor on that row of the tab (tests the focused look).
         if (const char* row = std::getenv("NSMBW_OPTIONS_MENU_TEST_ROW")) g.focus[size_t(g.tab)] = std::atoi(row);
+        // NSMBW_OPTIONS_MENU_TEST_SCREEN=mods opens the Mods screen as its own key does (the _TAB value
+        // then picks the mod, _ROW the row).
+        if (const char* s = std::getenv("NSMBW_OPTIONS_MENU_TEST_SCREEN"); s != nullptr && std::string(s) == "mods") {
+            OpenMods(false);
+            if (const char* tab = std::getenv("NSMBW_OPTIONS_MENU_TEST_TAB")) g_mods.tab = std::atoi(tab);
+            if (const char* row = std::getenv("NSMBW_OPTIONS_MENU_TEST_ROW")) {
+                g_mods.row = std::atoi(row);
+                g_mods.onRight = true;
+            }
+        }
         step = 1;
     } else if (step == 1 && t < closeAt) {
         // NSMBW_OPTIONS_MENU_TEST_SELECT=<t>[,<t>...]: press Select at those times (same units as
@@ -1052,7 +1335,36 @@ void RunScriptedOpenClose() {
         static size_t next = 0;
         if (next < selects.size() && t >= selects[next]) {
             ++next;
-            Change(0, true);
+            if (g_screen == Screen::Mods) Dispatch(Cmd::Select, "test");
+            else Change(0, true);
+        }
+        // NSMBW_OPTIONS_MENU_TEST_KEYS=<t>:<cmd>[,...] sends menu commands at those times (cmd: up,
+        // down, left, right, select, back, tab-, tab+), for scripting the Mods screen.
+        static std::vector<std::pair<int, Cmd>> keys = [] {
+            std::vector<std::pair<int, Cmd>> v;
+            if (const char* e = std::getenv("NSMBW_OPTIONS_MENU_TEST_KEYS")) {
+                static const std::pair<const char*, Cmd> kCmds[] = {
+                    {"up", Cmd::Up}, {"down", Cmd::Down}, {"left", Cmd::Left}, {"right", Cmd::Right},
+                    {"select", Cmd::Select}, {"back", Cmd::Back}, {"tab-", Cmd::TabPrev}, {"tab+", Cmd::TabNext}};
+                std::string s = e;
+                for (size_t pos = 0; pos < s.size();) {
+                    const size_t comma = std::min(s.find(',', pos), s.size());
+                    const std::string item = s.substr(pos, comma - pos);
+                    const size_t colon = item.find(':');
+                    if (colon != std::string::npos) {
+                        for (const auto& [name, cmd] : kCmds) {
+                            if (item.substr(colon + 1) == name) v.push_back({std::atoi(item.c_str()), cmd});
+                        }
+                    }
+                    pos = comma + 1;
+                }
+            }
+            return v;
+        }();
+        static size_t nextKey = 0;
+        while (nextKey < keys.size() && t >= keys[nextKey].first) {
+            Dispatch(keys[nextKey].second, "test");
+            ++nextKey;
         }
     } else if (step == 1 && t >= closeAt) {
         Close("test");
@@ -1102,6 +1414,7 @@ void Draw() noexcept {
     else c.FillDisplay(Rgb(0, 0, 0, 128));
     c.PauseWindow(0, -2, 588, 334);
     if (g_screen == Screen::Bindings) DrawBindings(c);
+    else if (g_screen == Screen::Mods) DrawMods(c);
     else DrawOptions(c);
     g.pressPending = false;
 }

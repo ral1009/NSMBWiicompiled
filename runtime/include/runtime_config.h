@@ -1237,6 +1237,18 @@ inline const std::vector<std::string>& OverlayRoots() {
     return Get().overlayRoots;
 }
 
+// The launcher's mod menu (nsmbw_launcher_mods.cpp): [paths] overlay_roots as a TOML array, first
+// entry highest priority (riivolution.cpp applies them in reverse).
+inline bool SetOverlayRoots(std::vector<std::string> roots) {
+    std::string value = "[";
+    for (size_t i = 0; i < roots.size(); ++i) {
+        value += (i ? ", " : "") + FormatString(roots[i]);
+    }
+    value += "]";
+    Mutable().overlayRoots = std::move(roots);
+    return WriteSetting("paths", "overlay_roots", value);
+}
+
 inline void LogLoadedConfig() {
     static const bool logged = [] {
         const auto& config = Get();

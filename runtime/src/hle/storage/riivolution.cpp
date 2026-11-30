@@ -8,6 +8,7 @@
 #include "hle/storage/riivolution.h"
 
 #include "hle/riivolution_contract.h"
+#include "dvd_generated_files.h"
 #include "hle/runtime_parse_helpers.h"
 #include "memory.h"
 #include "nand_path.h"
@@ -17,6 +18,7 @@
 #include "runtime_product.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <fstream>
 #include <iostream>
@@ -35,6 +37,10 @@ struct RiivoState {
 
 std::once_flag g_riivoOnce;
 RiivoState g_riivoState;
+
+// Parts of the enabled mods left out because they change game code (see SkippedCodeParts).
+std::atomic<size_t> g_skippedCodeParts{0};
+void NoteSkippedCodePartImpl() { g_skippedCodeParts.fetch_add(1, std::memory_order_relaxed); }
 
 std::optional<std::string> RiivoReadFile(const fs::path& path) {
     std::ifstream stream(path, std::ios::binary);
@@ -217,6 +223,19 @@ void RiivoCollectMappings(const RiivolutionContract::Patch& patch, const std::st
             ++set.skippedExternals;
             continue;
         }
+        // A disc path without a leading '/' names a file anywhere on the disc (Dolphin
+        // FindFilenameNodeInFST), except "main.dol", the executable: replacement code never runs.
+        const bool byName = file.disc[0] != '/';
+        if (byName) {
+            std::string lower = file.disc;
+            RuntimeHle::LowerInPlace(lower);
+            if (lower == "main.dol") {
+                RT_LOG(RT_TAG_RIIVOLUTION) << "skipping a patch to main.dol: replacement game code is not supported"
+                                           << std::endl;
+                NoteSkippedCodePartImpl();
+                continue;
+            }
+        }
         const auto resolved =
             RiivolutionContract::MakeAbsoluteFromRelative(sdRootGeneric, patchRoot, file.external);
         if (!resolved) {
@@ -228,8 +247,52 @@ void RiivoCollectMappings(const RiivolutionContract::Patch& patch, const std::st
             ++set.skippedExternals;
             continue;
         }
-        set.mappings.push_back(
-            {RuntimeRiivolution::Mapping::Kind::File, file.disc, hostFile, true, file.create});
+        RuntimeRiivolution::Mapping mapping{byName ? RuntimeRiivolution::Mapping::Kind::FileByName
+                                                   : RuntimeRiivolution::Mapping::Kind::File,
+                                            file.disc, hostFile, true, file.create};
+        // Riivolution ignores the offset's low two bits (Dolphin: "seem to be ignored by actual
+        // Riivolution").
+        mapping.offset = file.offset & ~3u;
+        mapping.fileOffset = file.fileoffset;
+        mapping.length = file.length;
+        mapping.resize = file.resize;
+        set.mappings.push_back(std::move(mapping));
+    }
+
+    for (const auto& memory : patch.memoryPatches) {
+        RuntimeRiivolution::MemoryWrite write;
+        write.address = memory.offset | 0x80000000u;
+        write.search = memory.search;
+        write.align = memory.align;
+        write.ocarina = memory.ocarina;
+        const auto original = RiivolutionContract::Detail::ParseHexBytes(memory.original);
+        if (!original) {
+            RT_LOG(RT_TAG_RIIVOLUTION) << "WARNING: memory patch at 0x" << std::hex << write.address << std::dec
+                                       << " has an unreadable original=\"" << memory.original << "\"; skipped"
+                                       << std::endl;
+            continue;
+        }
+        write.original = *original;
+        if (!memory.valuefile.empty()) {
+            const auto resolved =
+                RiivolutionContract::MakeAbsoluteFromRelative(sdRootGeneric, patchRoot, memory.valuefile);
+            const auto contents = resolved ? RiivoReadFile(PathFromUtf8(*resolved)) : std::nullopt;
+            if (!contents) {
+                ++set.skippedExternals;
+                continue;
+            }
+            write.value.assign(contents->begin(), contents->end());
+        } else {
+            const auto value = RiivolutionContract::Detail::ParseHexBytes(memory.value);
+            if (!value) {
+                RT_LOG(RT_TAG_RIIVOLUTION) << "WARNING: memory patch at 0x" << std::hex << write.address << std::dec
+                                           << " has an unreadable value=\"" << memory.value << "\"; skipped"
+                                           << std::endl;
+                continue;
+            }
+            write.value = *value;
+        }
+        set.memoryWrites.push_back(std::move(write));
     }
 
     for (const auto& folder : patch.folderPatches) {
@@ -251,7 +314,7 @@ void RiivoCollectMappings(const RiivolutionContract::Patch& patch, const std::st
 }
 
 std::optional<RuntimeRiivolution::PatchSet> RiivoLoadPatchSet(const fs::path& overlayRoot,
-                                                              RiivoState& state) {
+                                                              RiivoState& state, std::string& displayName) {
     const auto xmlSet = RiivoFindXmls(overlayRoot);
     if (!xmlSet) {
         return std::nullopt;
@@ -291,6 +354,9 @@ std::optional<RuntimeRiivolution::PatchSet> RiivoLoadPatchSet(const fs::path& ov
             continue;
         }
 
+        if (displayName.empty() && !disc->sections.empty() && !disc->sections.front().name.empty()) {
+            displayName = disc->sections.front().name;
+        }
         if (config) {
             RiivolutionContract::ApplyConfigDefaults(*disc, *config);
         }
@@ -346,7 +412,10 @@ std::optional<RuntimeRiivolution::PatchSet> RiivoLoadPatchSet(const fs::path& ov
 void RiivoInitialize() {
     g_riivoState.overlays = RiivoDiscoverRoots();
     for (auto& overlay : g_riivoState.overlays) {
-        overlay.patches = RiivoLoadPatchSet(overlay.root, g_riivoState);
+        overlay.patches = RiivoLoadPatchSet(overlay.root, g_riivoState, overlay.displayName);
+        if (overlay.displayName.empty()) {
+            overlay.displayName = PathToUtf8(overlay.root.filename());
+        }
     }
 }
 
@@ -363,5 +432,176 @@ const std::optional<SaveRedirect>& GetSaveRedirect() {
     std::call_once(g_riivoOnce, RiivoInitialize);
     return g_riivoState.saveRedirect;
 }
+
+namespace {
+
+struct GuestRange {
+    uint32_t start = 0;
+    uint32_t end = 0;  // exclusive
+    bool Contains(uint32_t a) const { return a >= start && a < end; }
+};
+
+struct DolLayout {
+    std::vector<GuestRange> code;  // text sections
+    std::vector<GuestRange> data;  // data sections, BSS, low memory
+    uint32_t imageEnd = 0;         // end of the highest section, for search patches
+};
+
+uint32_t ReadBe32(const std::string& bytes, size_t at) {
+    return (uint32_t(uint8_t(bytes[at])) << 24) | (uint32_t(uint8_t(bytes[at + 1])) << 16) |
+           (uint32_t(uint8_t(bytes[at + 2])) << 8) | uint32_t(uint8_t(bytes[at + 3]));
+}
+
+// The DOL header: 7 text then 11 data sections (load address at 0x48, size at 0x90), then BSS.
+std::optional<DolLayout> ReadDolLayout() {
+    const fs::path dol = RuntimeDvd::HostPathFor("/sys/main.dol");
+    const auto bytes = dol.empty() ? std::nullopt : RiivoReadFile(dol);
+    if (!bytes || bytes->size() < 0x100) {
+        return std::nullopt;
+    }
+    DolLayout layout;
+    layout.data.push_back({0x80000000u, 0x80004000u});  // low memory (OS globals, below the DOL)
+    for (int i = 0; i < 18; ++i) {
+        const uint32_t address = ReadBe32(*bytes, 0x48 + size_t(i) * 4);
+        const uint32_t size = ReadBe32(*bytes, 0x90 + size_t(i) * 4);
+        if (address == 0 || size == 0) {
+            continue;
+        }
+        (i < 7 ? layout.code : layout.data).push_back({address, address + size});
+        layout.imageEnd = std::max(layout.imageEnd, address + size);
+    }
+    const uint32_t bss = ReadBe32(*bytes, 0xD8), bssSize = ReadBe32(*bytes, 0xDC);
+    if (bss != 0 && bssSize != 0) {
+        layout.data.push_back({bss, bss + bssSize});
+        layout.imageEnd = std::max(layout.imageEnd, bss + bssSize);
+    }
+    return layout;
+}
+
+enum class Target { Data, Code, Outside };
+
+Target Classify(const DolLayout& layout, uint32_t address, size_t length) {
+    bool allData = true;
+    for (size_t i = 0; i < length; ++i) {
+        const uint32_t a = address + uint32_t(i);
+        for (const GuestRange& r : layout.code) {
+            if (r.Contains(a)) return Target::Code;
+        }
+        bool inData = false;
+        for (const GuestRange& r : layout.data) {
+            inData = inData || r.Contains(a);
+        }
+        allData = allData && inData;
+    }
+    return allData ? Target::Data : Target::Outside;
+}
+
+bool MatchesAt(uint32_t address, const std::vector<uint8_t>& bytes) {
+    if (!Memory::Contains(address, uint32_t(bytes.size()))) return false;
+    for (size_t i = 0; i < bytes.size(); ++i) {
+        if (Memory::Read8(address + uint32_t(i)) != bytes[i]) return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+size_t ApplyMemoryPatches() {
+    std::call_once(g_riivoOnce, RiivoInitialize);
+    size_t total = 0, applied = 0, code = 0, outside = 0, mismatched = 0;
+    for (const auto& overlay : g_riivoState.overlays) {
+        if (overlay.patches) total += overlay.patches->memoryWrites.size();
+    }
+    if (total == 0) {
+        return 0;
+    }
+    const auto layout = ReadDolLayout();
+    if (!layout) {
+        RT_LOG(RT_TAG_RIIVOLUTION) << "WARNING: /sys/main.dol's header could not be read; " << total
+                                   << " memory patch(es) not applied" << std::endl;
+        return 0;
+    }
+    // Lowest priority first, so a higher mod's write to the same bytes wins (as for files).
+    for (auto overlay = g_riivoState.overlays.rbegin(); overlay != g_riivoState.overlays.rend(); ++overlay) {
+        if (!overlay->patches) continue;
+        for (const MemoryWrite& write : overlay->patches->memoryWrites) {
+            if (write.ocarina) {
+                ++code;
+                RT_LOG(RT_TAG_RIIVOLUTION) << overlay->displayName
+                                           << ": ocarina code hook not supported, skipped" << std::endl;
+                continue;
+            }
+            if (write.value.empty()) continue;
+            uint32_t address = write.address;
+            if (write.search) {
+                // Dolphin searches all of RAM; at this point (before the game runs) that is the DOL
+                // image and low memory, which is what is searched here: the RELs this runtime has
+                // already placed in RAM would not be there yet on a Wii.
+                if (write.original.empty() || write.align == 0) continue;
+                const uint32_t length = layout->imageEnd - 0x80000000u;
+                bool found = false;
+                for (uint32_t i = 0; i + write.original.size() <= length; i += write.align) {
+                    if (MatchesAt(0x80000000u + i, write.original)) {
+                        address = 0x80000000u + i;
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    ++mismatched;
+                    RT_LOG(RT_TAG_RIIVOLUTION) << overlay->displayName
+                                               << ": search memory patch found no match; skipped" << std::endl;
+                    continue;
+                }
+            } else {
+                if (write.address == 0x80000000u) continue;  // offset 0: Dolphin ignores it
+                if (!write.original.empty() && !MatchesAt(address, write.original)) {
+                    ++mismatched;
+                    RT_LOG(RT_TAG_RIIVOLUTION) << overlay->displayName << ": memory patch at 0x" << std::hex
+                                               << address << std::dec
+                                               << " skipped, the bytes there are not its original" << std::endl;
+                    continue;
+                }
+            }
+            switch (Classify(*layout, address, write.value.size())) {
+            case Target::Code:
+                ++code;
+                RT_LOG(RT_TAG_RIIVOLUTION) << overlay->displayName << ": memory patch at 0x" << std::hex << address
+                                           << std::dec << " changes game code; not supported, skipped" << std::endl;
+                continue;
+            case Target::Outside:
+                ++outside;
+                RT_LOG(RT_TAG_RIIVOLUTION) << overlay->displayName << ": memory patch at 0x" << std::hex << address
+                                           << std::dec << " is outside the game's data; skipped" << std::endl;
+                continue;
+            case Target::Data:
+                break;
+            }
+            for (size_t i = 0; i < write.value.size(); ++i) {
+                Memory::Write8(address + uint32_t(i), write.value[i]);
+            }
+            ++applied;
+            RT_LOG(RT_TAG_RIIVOLUTION) << overlay->displayName << ": memory patch at 0x" << std::hex << address
+                                       << std::dec << " applied (" << write.value.size() << " bytes)" << std::endl;
+        }
+    }
+    g_skippedCodeParts.fetch_add(code, std::memory_order_relaxed);
+    RT_LOG(RT_TAG_RIIVOLUTION) << "memory patches: " << applied << " applied, " << code << " to code (skipped), "
+                               << outside << " outside the game's data (skipped), " << mismatched
+                               << " not matching (skipped), of " << total << std::endl;
+    return applied;
+}
+
+std::vector<std::string> ActiveModNames() {
+    std::call_once(g_riivoOnce, RiivoInitialize);
+    std::vector<std::string> names;
+    for (const auto& overlay : g_riivoState.overlays) {
+        names.push_back(overlay.displayName);
+    }
+    return names;
+}
+
+size_t SkippedCodeParts() { return g_skippedCodeParts.load(std::memory_order_relaxed); }
+void NoteSkippedCodePart() { NoteSkippedCodePartImpl(); }
 
 } // namespace RuntimeRiivolution

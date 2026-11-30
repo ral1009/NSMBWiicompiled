@@ -249,6 +249,9 @@ const std::vector<ActionDef> kOptionsActions = {
     {"open", "Open / close options", kNoWpadBit, {"back+start", nullptr}, {"f10", nullptr}},
     {"tab_prev", "Previous tab", kNoWpadBit, {"left_shoulder", nullptr}, {"q", nullptr}},
     {"tab_next", "Next tab", kNoWpadBit, {"right_shoulder", nullptr}, {"e", nullptr}},
+    // The Mods menu (nsmbw_options_menu.cpp, 2026-11-30); no controller default, and it is also
+    // reached through Options > System > Mods.
+    {"mods", "Open / close mods", kNoWpadBit, {nullptr, nullptr}, {"f9", nullptr}},
 };
 
 constexpr std::array<Context, 4> kAllContexts = {Context::Gameplay, Context::Map, Context::Menu, Context::Options};

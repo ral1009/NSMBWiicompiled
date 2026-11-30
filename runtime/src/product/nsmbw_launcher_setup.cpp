@@ -1,6 +1,6 @@
-// The launcher's setup screen (2026-11-14): game files, HD texture pack, and a slot for Riivolution
-// mods. Moved here from the game's own first-launch dialogs (the old nsmbw_disc_setup.cpp, release
-// builds only) because the launcher has to know which disc it has before it can choose a game DLL:
+// The launcher's setup screen (2026-11-14): game files, HD texture pack, and Riivolution mods (the
+// Mods window, nsmbw_launcher_mods.cpp, since 2026-11-30). Moved here from the game's own
+// first-launch dialogs (the old nsmbw_disc_setup.cpp, release builds only) because the launcher has to know which disc it has before it can choose a game DLL:
 // the disc ID in sys\boot.bin picks NSMBWCompiled-<version>.dll.
 //
 // When it shows: the configured disc is missing or not a supported version, or Shift is held while
@@ -13,8 +13,10 @@
 //   NSMBW_SETUP_IMAGE=<disc image>   extract it with DolphinTool.exe (as the "Disc image..." button)
 //   NSMBW_SETUP_FOLDER=<folder>      use an extracted disc folder ("Extracted folder...")
 //   NSMBW_SETUP_TEXTURES=<folder>    install that HD pack ("Install pack...")
+//   NSMBW_SETUP_MOD=<folder>         install and enable that Riivolution mod ("Mods..." > "Add mod...")
 // With any of them set, no window is shown unless Shift / NSMBW_SETUP_SHOW asks for it.
 #include "nsmbw_launcher_setup.h"
+#include "nsmbw_launcher_mods.h"
 
 #include "runtime_config.h"
 
@@ -361,7 +363,8 @@ enum ControlId : int {
     kPackInstall,
     kPackStatus,
     kPackUse,
-    kModsAdd,
+    kModsOpen,
+    kModsStatus,
 };
 
 struct WindowState {
@@ -393,6 +396,7 @@ void Refresh(HWND hwnd) {
     SetDlgItemTextW(hwnd, kPackStatus, installed ? L"Installed." : L"Not installed. The game uses its original textures.");
     EnableWindow(GetDlgItem(hwnd, kPackUse), installed);
     CheckDlgButton(hwnd, kPackUse, installed && RuntimeConfigFile::TextureReplacements(false) ? BST_CHECKED : BST_UNCHECKED);
+    SetDlgItemTextW(hwnd, kModsStatus, ModsSummary().c_str());
 }
 
 void BuildControls(HWND hwnd) {
@@ -409,11 +413,8 @@ void BuildControls(HWND hwnd) {
     AddControl(hwnd, L"BUTTON", L"Use HD textures", WS_TABSTOP | BS_AUTOCHECKBOX, 190, 182, 200, 22, kPackUse);
 
     AddControl(hwnd, L"BUTTON", L"Riivolution mods", BS_GROUPBOX, 12, 228, 496, 76, -1);
-    HWND modsText = AddControl(hwnd, L"STATIC", L"Mods are not supported yet; this is where they will be added.",
-                               SS_LEFT, 24, 252, 300, 40, -1);
-    EnableWindow(modsText, FALSE);
-    HWND modsButton = AddControl(hwnd, L"BUTTON", L"Add mod...", WS_TABSTOP | BS_PUSHBUTTON, 346, 256, 150, 28, kModsAdd);
-    EnableWindow(modsButton, FALSE);
+    AddControl(hwnd, L"STATIC", L"", SS_LEFT | SS_NOPREFIX, 24, 248, 314, 50, kModsStatus);
+    AddControl(hwnd, L"BUTTON", L"Mods...", WS_TABSTOP | BS_PUSHBUTTON, 346, 256, 150, 28, kModsOpen);
 
     AddControl(hwnd, L"STATIC",
                L"Hold Shift while starting NSMBWCompiled to come back here. In the game, F10 opens the settings.",
@@ -445,6 +446,10 @@ LRESULT CALLBACK SetupWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             Refresh(hwnd);
             return 0;
         }
+        case kModsOpen:
+            RunModsWindow(hwnd, g_state.scale, g_state.font);
+            Refresh(hwnd);
+            return 0;
         case kPlay:
             if (!IsWindowEnabled(GetDlgItem(hwnd, kPlay))) return 0;  // Enter with no disc set
             if (TexturePackInstalled()) {
@@ -535,10 +540,12 @@ std::wstring EnsureSetup(bool showWindow) {
     // with COM as it did before the launcher existed.
     const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
 
-    const bool scripted = Env("NSMBW_SETUP_IMAGE") || Env("NSMBW_SETUP_FOLDER") || Env("NSMBW_SETUP_TEXTURES");
+    const bool scripted = Env("NSMBW_SETUP_IMAGE") || Env("NSMBW_SETUP_FOLDER") || Env("NSMBW_SETUP_TEXTURES") ||
+                          Env("NSMBW_SETUP_MOD");
     if (const char* image = Env("NSMBW_SETUP_IMAGE")) ExtractDiscImage(RuntimeConfigFile::PathFromUtf8(image));
     if (const char* folder = Env("NSMBW_SETUP_FOLDER")) UseExtractedFolder(RuntimeConfigFile::PathFromUtf8(folder));
     if (const char* pack = Env("NSMBW_SETUP_TEXTURES")) InstallTexturePack(RuntimeConfigFile::PathFromUtf8(pack));
+    if (const char* mod = Env("NSMBW_SETUP_MOD")) AddModScripted(RuntimeConfigFile::PathFromUtf8(mod));
 
     DiscStatus disc = CheckDisc(RuntimeConfigFile::ResolvedDvdRoot());
     // A disc extracted on an earlier launch whose Config.toml entry was lost: just re-point at it.

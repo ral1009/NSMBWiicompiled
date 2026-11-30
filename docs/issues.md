@@ -1164,6 +1164,27 @@ the affected translations and shard manifest. Both map to the same USA addresses
 - **Fix:** `nsmbw_title_biome::Draw` (called from the options menu's per-frame draw) keeps the underwater title black for 0.75 s from the scene's start, then fades in over 0.2 s. Verified with 80 ms captures: black, then a fade into the correct water.
 - **Scope:** NSMBW-specific (our title-screen biomes). The timing is fixed rather than tied to the water being ready; a much slower load could still show the end of it.
 
+## 2026-11-30 - A Riivolution pack's `<savegame>` redirect is ignored
+
+- **Symptom:** a test pack with `<savegame external="/swaptest/save" clone="true" />` logged `[riivolution] savegame redirect: ...` and the folder was created, but it stayed empty; the game kept reading and writing the normal NAND save.
+- **Root cause:** `ResolveRiivolutionSaveHostPath` (`runtime/src/hle/storage/nand_fs.cpp`) only redirects paths under the title's `data/` folder (`/title/00010004/<id>/data`, written for Mario Kart Wii's `rksys.dat`). NSMBW opens its save in the title folder itself: `NSMBW_LOG_NAND=1` shows `IOS_Open('/title/00010004/534d4e50/wiimj2d.sav')` and `banner.bin` beside it. Why the game's path has no `data/` although our `NANDInit` writes `.../data` as the home directory was not found.
+- **Fix:** files directly in the title folder are redirected too; its sub-folders (other than `data/`, handled as before) are not. Verified (portable copy, release-configured PAL DLL): with the pack on, `wiimj2d.sav` (16288 bytes) and `banner.bin` were cloned into the pack's `save` folder at boot. Writes during play go through the same function but were not exercised.
+- **Scope:** General class (the redirect assumed every title keeps its save under `data/`); the path itself is NSMBW's.
+
+## 2026-11-30 - Release builds' log file loses lines
+
+- **Symptom:** in `nsmbw_data/NSMBWCompiled.log` (release builds) the `[riivolution]` lines and the `[dvd] disc index` line were missing, and one line began mid-way (`.arc (10816 bytes)`). The console build printed them.
+- **Root cause:** `NsmbwGameMain` (`runtime/src/product/nsmbw_product.cpp`) opened the log twice, `freopen(path, "w", stdout)` and `freopen(path, "a", stderr)`. Two opens are two file handles with their own write positions, so each stdout flush wrote over whatever stderr had appended at that offset. The lost lines were all stderr (`RT_LOG`, `fprintf(stderr, ...)`).
+- **Fix:** stderr is pointed at stdout's file with `_dup2` (`dup2` elsewhere). A duplicated handle shares one file position, so each flush lands after the previous one. Lines from the two streams can still appear out of time order (each flushes its own 64 KB buffer), but nothing is overwritten. Verified (release DLL, Primm pack): the `[riivolution]` and `disc index` lines are present.
+- **Scope:** General to any build that sends both streams to one file; the code is NSMBW's.
+
+## 2026-11-30 - Our title-screen biomes restyle a mod's title course
+
+- **Symptom:** with Primm Level Pack (which replaces `/Stage/01-40.arc`, the title-screen course) and a non-default F10 > System > Title screen, the mod's title layout was drawn in our biome's look.
+- **Root cause:** `GenerateTitleBiomes` (`runtime/src/product/nsmbw_layout_patch.cpp`) builds the biome copies from whatever file is served for 01-40, which after the overlay is the mod's.
+- **Fix (developer's call: the mod wins):** `RuntimeDvd::IsReplacedByMod` (`dvd.cpp`) says whether a mod supplies a disc path; when it supplies 01-40 the biomes are not built, so the F10 row hides and the mod's title is untouched. Verified with `NSMBW_TITLE_BIOME=lava`: with Primm its own title shows (`shots/tb_mod_1_0.png`); without a mod the lava title shows (`tb_nomod_1_0.png`).
+- **Scope:** NSMBW-specific (our title biomes).
+
 ## Open / unconfirmed items
 
 Not fixed, or fixed by a guess. Listed so the scope split later does not miss them.
@@ -1188,6 +1209,7 @@ Not fixed, or fixed by a guess. Listed so the scope split later does not miss th
 - OSAlarm HLE unbound for NSMBW (`os_internal.h`).
 - `EXIProbe` always "not found"; `nsmbw_disk_id_check_sync.cpp` skips 0x801D2D60's own bookkeeping.
 - Strap screen never auto-advances without input (decomp's 1200-frame `mAutoAdvanceTimer` path). Hidden since 2026-09-27: the boot screens are skipped (`nsmbw_skip_boot_screens.cpp`), and `NSMBW_SHOW_BOOT_SCREENS=1` brings them back for investigating it.
+- NSMBW's save path has no `data/` (`/title/00010004/534d4e50/wiimj2d.sav`) although `NANDInit_HLE` writes `.../data` to the home-directory global at 0x80346D20; whether that address is NSMBW's real `NANDHomeDir` was not checked (2026-11-30). Moving the save would need a migration of every player's file.
 - aurora viewport offset 340 vs hardware 342.
 - Leftover `[debug]` print for target 0x60 in `Program.cs` discovery loop.
 - `*_diag.cpp` overrides whose areas are now stable (each removal needs the shard manifest regenerated).

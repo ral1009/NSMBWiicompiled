@@ -7,9 +7,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
 // Deviations from Dolphin, all deliberate:
-//  - <memory> patches are parsed but never applied here: guest code patching
-//    belongs to the translator's Code.pul/lowmem pipeline, not the runtime.
-//  - Riivolution "macros" are not supported
+//  - <memory> patches are parsed here and applied by the runtime only where they write data
+//    (hle/storage/riivolution.cpp, ApplyMemoryPatches, 2026-11-30): writes to translated code
+//    and ocarina code hooks cannot take effect and are skipped.
+//  - <macros> are expanded (Dolphin parses them but drops the copies; see ParseString).
 
 #pragma once
 
@@ -222,8 +223,7 @@ struct Savegame {
     bool clone = true;
 };
 
-// Parsed for completeness; the runtime never applies these (guest code and
-// lowmem patching is the translator pipeline's job).
+// Applied by RuntimeRiivolution::ApplyMemoryPatches where they write data (not code).
 struct MemoryPatch {
     uint32_t offset = 0;
     std::string value;
@@ -287,6 +287,34 @@ inline std::map<std::string, std::string> ReadParams(const XmlNode& node,
         params[paramNode.Attribute("name")] = paramNode.Attribute("value");
     }
     return params;
+}
+
+// Riivolution writes memory values as hex text ("60000000", optionally "0x..."). Returns nothing
+// for an odd digit count or a non-hex character, so a malformed patch is skipped rather than
+// written half-way.
+inline std::optional<std::vector<uint8_t>> ParseHexBytes(std::string_view text) {
+    if (text.size() >= 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) {
+        text.remove_prefix(2);
+    }
+    if (text.size() % 2 != 0) {
+        return std::nullopt;
+    }
+    const auto digit = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    std::vector<uint8_t> bytes;
+    bytes.reserve(text.size() / 2);
+    for (size_t i = 0; i < text.size(); i += 2) {
+        const int hi = digit(text[i]), lo = digit(text[i + 1]);
+        if (hi < 0 || lo < 0) {
+            return std::nullopt;
+        }
+        bytes.push_back(static_cast<uint8_t>(hi * 16 + lo));
+    }
+    return bytes;
 }
 
 } // namespace Detail
@@ -366,6 +394,36 @@ inline std::optional<Disc> ParseString(std::string_view xml) {
                     section.options.push_back(std::move(option));
                 }
                 disc.sections.push_back(std::move(section));
+            }
+            // <macros id="<option id>" name="<new name>"><param .../></macros>: a copy of that option
+            // under a new name, its patch references given the macro's params (they win over the
+            // option's own). Dolphin's parser builds this copy and then drops it (the clone is never
+            // added to the section, Dolphin master read 2026-11-30), so Dolphin effectively ignores
+            // macros; here the copy is added after the options of the section that holds the
+            // original, as Riivolution's format describes. The copy has no id of its own, so its
+            // remembered choice is keyed by section name + its name (ApplyConfigDefaults) and does not
+            // share the original's.
+            for (const XmlNode& macroNode : node.children) {
+                if (macroNode.name != "macros") {
+                    continue;
+                }
+                const std::string macroId = macroNode.Attribute("id");
+                for (Section& section : disc.sections) {
+                    const auto original = std::find_if(section.options.begin(), section.options.end(),
+                                                       [&](const Option& o) { return o.id == macroId; });
+                    if (original == section.options.end()) {
+                        continue;
+                    }
+                    Option clone = *original;
+                    clone.id.clear();
+                    clone.name = macroNode.Attribute("name");
+                    for (Choice& choice : clone.choices) {
+                        for (PatchReference& reference : choice.patchReferences) {
+                            reference.params = Detail::ReadParams(macroNode, reference.params);
+                        }
+                    }
+                    section.options.push_back(std::move(clone));
+                }
             }
             continue;
         }

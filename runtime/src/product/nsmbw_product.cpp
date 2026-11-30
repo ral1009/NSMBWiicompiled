@@ -14,6 +14,7 @@
 #include "abi_bridge.h"
 #include <aurora/env.hpp>
 #include "runtime_config.h"
+#include "hle/storage/riivolution.h"  // ApplyMemoryPatches
 #include "settings_overlay.h"
 #include "nsmbw_button_glyphs.h"
 #include "nsmbw_controls.h"
@@ -44,6 +45,11 @@
 #include <chrono>
 #include <csignal>
 #include <cstdio>
+#ifdef _WIN32
+#include <io.h> // _dup2, _fileno: one log handle for stdout and stderr in release builds
+#else
+#include <unistd.h> // dup2
+#endif
 #include <cerrno>
 #include <exception>
 #include <filesystem>
@@ -1045,8 +1051,20 @@ int NsmbwGameMain() {
         std::error_code ec;
         std::filesystem::create_directories(NsmbwDataDir(), ec);
         const std::string logPath = (NsmbwDataDir() / "NSMBWCompiled.log").string();
+        // One file handle for both streams. Opening the file twice ("w" for stdout, "a" for
+        // stderr) gave each its own write position, so a stdout flush overwrote what stderr had
+        // appended there: the [riivolution] and [dvd] lines vanished and a line began mid-way
+        // (".arc (10816 bytes)", 2026-11-30). A duplicated handle shares the file position, so
+        // each flush lands after the last one. freopen on stderr first gives it a valid stream
+        // (a GUI program starts without one); _dup2 then points its descriptor at stdout's file.
         std::freopen(logPath.c_str(), "w", stdout);
         std::freopen(logPath.c_str(), "a", stderr);
+        std::fflush(stdout);
+#ifdef _WIN32
+        _dup2(_fileno(stdout), _fileno(stderr));
+#else
+        dup2(fileno(stdout), fileno(stderr));
+#endif
     }
 #endif
     if (AURORA_ENV("NSMBW_UNBUFFERED_LOG") != nullptr) {
@@ -1116,6 +1134,9 @@ int NsmbwGameMain() {
     nsmbw_layout_patch::Register();
     DVDInit_8015EA1C();
     ProbeSchedulerDisableCount("after DVDInit");
+    // Riivolution <memory> patches that write data (2026-11-30): after the DOL's data is in RAM
+    // and before the guest runs, as Riivolution does on a Wii. Writes to code are skipped.
+    RuntimeRiivolution::ApplyMemoryPatches();
 
     // NSMBW's own boot sequence draws its Wii Remote strap warning as its first real content -
     // MKW's black "WiiCompiled" title card (meant to cover the brief gap before guest rendering

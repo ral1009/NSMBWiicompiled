@@ -14,6 +14,9 @@ void SetGeneratedFilesHook(GeneratedFilesHook hook) noexcept;
 // Inside the hook: the host file currently served for a disc path ("/Layout/a/a.arc"), or an
 // empty path when there is none.
 std::filesystem::path HostPathFor(const std::string& dvdPath);
+// Inside the hook: true when a Riivolution/overlay root supplies `dvdPath` (its host file is not
+// the extracted disc's own). Lets a generator leave a mod's file alone.
+bool IsReplacedByMod(const std::string& dvdPath);
 // Inside the hook: serve `hostPath` for `dvdPath` from now on. False when it can't be read.
 bool ServeFile(const std::string& dvdPath, const std::filesystem::path& hostPath);
 

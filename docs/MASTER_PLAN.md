@@ -2202,6 +2202,48 @@ smbw.rvz`, `NSMBW_SETUP_IMAGE` pointing at it): the old build deleted the image;
 - Test against a real release: publish a test prerelease, or point `NSMBW_UPDATE_URL` at a copy of the real API JSON with a newer tag.
 - The release notes of the first version with the updater must say it has to be downloaded by hand once; older versions have no updater.
 - Later: a package manifest so the updater can delete files a release dropped.
+
+## 2026-11-30 — Riivolution file mods: tested, save redirect fixed, plan for the rest
+
+**What I did**
+- Read the Riivolution path end to end. The shared runtime's loader (`hle/storage/riivolution.cpp`) was already built into the NSMBW DLL and called from NSMBW's own `DVDInit` override, so packs set in Config.toml's `[paths] overlay_roots` were already applied. Nobody had tried it.
+- Made a test pack (`build_nsmbw/riivo_sd/`, not in git): `riivolution/swaptest.xml` replaces `/Stage/01-01.arc` with the disc's 01-02 and redirects the save. Ran it in a portable copy (`build_nsmbw/portable_riivo/`) with `NSMBW_DEBUG_WARP=1-1`.
+- Result: `[riivolution] ... 1 active patch(es), 1 mapping(s)`, `[dvd] ... 1 overlay registration(s)`, and the course that loads is 1-2's opening (`shots/riivo1_0.png`). The control run without the pack shows 1-1 (`riivo0_0.png`). The replacement is 4 KB larger than the original, so that path ran too.
+
+**What broke**
+- The `<savegame>` redirect created its folder but nothing went into it. `NSMBW_LOG_NAND=1` showed why: NSMBW opens `/title/00010004/534d4e50/wiimj2d.sav`, in the title folder, while the redirect only matched paths under `.../data/` (Mario Kart Wii's layout). Fixed in `nand_fs.cpp` (issues.md 2026-11-30); the save and banner are now cloned into the pack's folder.
+- The game was running from `build_nsmbw` (started by the developer), so the fix was built and tested in `build_release` instead. `build_nsmbw` has not been rebuilt with it.
+
+**What I learned**
+- *Overlay root*: a folder laid out like an SD card; its `riivolution/*.xml` say which of its files replace which disc files. The runtime adds them to the disc's file table (the FST) once, at `DVDInit`, so mods must be chosen before the game starts.
+- Riivolution `<memory>` patches split in two. Writes to data can be applied by writing guest memory before the game runs. Writes to code cannot: the instructions were turned into C++ before the build, so changing their bytes does nothing. The translator already has the code-side answer for Kamek mods (built upstream for Retro Rewind): re-translate the patched functions into a separate build.
+- The full gap table and an order of work are in docs/futureplans.md section 6a.
+
+**What's next**
+- Rebuild `build_nsmbw` once the game there is closed.
+- Try a real community file-only pack (needs the developer to pick one and approve the download).
+- Then, for 0.4.0: the launcher's mod menu, refusing packs that replace `.rel`/`main.dol`, partial file patches, data memory patches.
+
+## 2026-11-30 (later) — Two community Riivolution packs run unchanged
+
+**What I did**
+- Downloaded two GameBanana packs with the developer's OK: "Riivolution: Wario & Waluigi" (skins) and "Primm Level Pack" (World 1 levels). Both are file-only. Ran each in the portable copy with `overlay_roots` pointing at its extracted folder (`build_nsmbw/mods_test/run_pack.ps1`).
+- Wario & Waluigi: with player 1 as Blue Toad, the level shows Waluigi's model and the HUD and course intro show his icon.
+- Primm: purple World 1 map, a new 1-1, the "Primm Edition" title logo and its title course.
+
+**What broke**
+- Nothing crashed. Neither pack's options are on by default; each needed a `riivolution/config/SMNP.xml` turning them on (Riivolution's own menu writes that file on a Wii).
+- Our title biomes restyle a mod's replaced title course when the F10 title setting is not the default.
+- The release build's log file lost the Riivolution lines (issues.md open items).
+
+**What I learned**
+- *Option choices file*: Riivolution keeps the player's choices outside the mod's XML, in `riivolution/config/<game>.xml`, keyed by option id (or section name + option name). The launcher's mod menu is in effect an editor for that file.
+- File-only packs need no new runtime work. Details in docs/futureplans.md 6a.
+
+**What's next**
+- The launcher mod menu (add a folder, show its options, write the choices file).
+- Skip our title biome when a mod replaces `/Stage/01-40.arc`.
+
 ## 2026-11-30 — Infinite lives and a death counter (F10 > Gameplay)
 
 **What I did**
@@ -2228,6 +2270,48 @@ smbw.rvz`, `NSMBW_SETUP_IMAGE` pointing at it): the old build deleted the image;
 **What's next**
 - Play test with two controllers (co-op deaths count together, and dying in a bubble shouldn't count twice).
 - Co-op collision toggle (futureplans item 18).
+
+## 2026-11-30 (evening) — Mod menu in the launcher; release log and title fixes
+
+**What I did**
+- **Release log:** found why the release log lost lines. stdout and stderr each opened the file separately, so each had its own write position and stdout's flushes overwrote what stderr had appended. stderr now shares stdout's handle (`_dup2`). The Riivolution lines are back in the release log.
+- **Title screen:** when a mod replaces the title course (`/Stage/01-40.arc`), our title biomes are not built, so the mod's own title shows. New helper `RuntimeDvd::IsReplacedByMod`.
+- **Mod menu:** a "Mods..." button in the setup window opens a Mods window (`runtime/src/product/nsmbw_launcher_mods.cpp`). It installs, enables, orders and removes mods, and sets each option's choice. Details in docs/futureplans.md 6a.
+- **Code mods:** the game now skips a mod's `.rel` / `.rel.LZ` / `.dol` files with a warning, and the menu warns about mods that change code.
+
+**What broke**
+- My first window test drove nothing: PowerShell passes `$null` to a `string` parameter as `""`, so `FindWindow(class, $null)` looked for an empty title. `[NullString]::Value` fixed it.
+- The first fake code mod used `.rel`; the disc's modules are `.rel.LZ` (compressed), so both checks needed that ending too.
+- Display fixes after the first screenshots: the mod path was cut at the first line, and folder names like `riivolution-nsmbw-wario-waluigi` read badly. Mods are now named after their XML's options section.
+
+**What I learned**
+- *Duplicated handle vs second open*: two `fopen`s of one file give two independent positions; a duplicated handle (`dup2`) shares one, so writes queue up instead of overwriting.
+- The disc's REL modules are LZ-compressed (`d_profileNP.rel.LZ`), so any check on game-code file names needs both endings.
+
+**What's next**
+- The developer: try the Mods window by hand (Add mod... with a downloaded pack).
+- Remaining Riivolution gaps (partial file patches, data memory patches, macros): futureplans 6a.
+
+## 2026-11-30 (night) — Riivolution: macros, partial file patches, data memory patches, F10 list
+
+**What I did**
+- Read Dolphin's `RiivolutionParser.cpp` / `RiivolutionPatcher.cpp` (master) for the exact rules, then implemented:
+  - **Macros** (`riivolution_contract.h`): `<macros id name>` adds a copy of option `id` under a new name with its own `<param>`s.
+  - **Partial file patches** (`dvd.cpp`, `ApplyFileMapping`): `offset` (low 2 bits ignored), `fileoffset`, `length` (0 = the rest), `resize` (file ends at the patch's end, can shrink) or not (only grows), zero-fill when the external file is short. Also `disc="name"` without a slash (the first disc file with that name).
+  - **Memory patches** (`riivolution.cpp`, `ApplyMemoryPatches`, called right after DVDInit): hex `value` or `valuefile`, `original` check, `search` patches. Each write is sorted by `/sys/main.dol`'s section table: data and low memory are written; code, ocarina hooks and anything outside the DOL are skipped and logged.
+  - **F10 > System > Mods**: the enabled mods by name, plus a note when parts were left out.
+- Tested with a generated pack covering all of it (`build_nsmbw/mods_test/make_feature_pack.py`); results in docs/futureplans.md 6a.
+
+**What broke**
+- Nothing in the game. A bash heredoc holding C++ with `\"` broke the shell's quoting; the edit scripts went into files instead.
+
+**What I learned**
+- Dolphin's parser builds the macro copy and then drops it (it is never added to the section). So Dolphin effectively ignores macros, and this port now does more than Dolphin there.
+- Why data patches can work at all: the translated code reads its constants from guest memory at run time (the tile drawer's 28.0 at 0x8042C1A4 is read with a load, which the 21:9 code already relies on). Changing an *instruction* has no effect, because the instructions were turned into C++ ahead of time.
+- *Search patch*: rather than a fixed address, it looks for a byte pattern and patches where it is found. Here the search covers low memory and the DOL only, since on a Wii nothing else is in RAM yet when Riivolution runs.
+
+**What's next**
+- Try a community pack that uses memory patches (most NSMBW ones that do are Kamek-based, so expect most of their patches to be skipped).
 
 ## 2026-11-30 (later) — Player collision toggle, level timer, Restart course
 
@@ -2256,3 +2340,34 @@ smbw.rvz`, `NSMBW_SETUP_IMAGE` pointing at it): the old build deleted the image;
 **What's next**
 - Polish pass (developer's call): restart as a pause-menu button, timer end for boss courses, carrying with collision off, the input display.
 
+## 2026-11-30 (late) — In-game Mods menu
+
+**What I did**
+- At the developer's request, built a Mods menu of its own in the style of F10. It is a third screen of the options window (`Screen::Mods`), opened with F9 (a new rebindable `mods` binding in the Options context) or with F10 > System > Mods > Open.
+- One tab per installed mod. Rows: Enabled, Load order, and the mod's own options. Changes are saved at once and apply after a restart.
+- Moved the mod list/read/save code out of the launcher into `runtime/src/product/nsmbw_mod_config.cpp`, so the launcher's window and the game's menu edit Config.toml and the choices files identically.
+- Added test hooks `NSMBW_OPTIONS_MENU_TEST_SCREEN=mods` and `NSMBW_OPTIONS_MENU_TEST_KEYS=<t>:<cmd>,...`.
+
+**What broke**
+- Test-side only. My first scripted run removed `overlay_roots`, because the test script treats an empty root as "no mods"; `run_pack.ps1 -Root KEEP` now leaves it alone. A second run selected the wrong row: with Primm on, the System tab has no Title screen row, so row 2 was Show FPS. Restored Show FPS in the test copy.
+- "Öffnen" needs an Ö that the German message font lacks (check_menu_text_glyphs.py); the German label is "Aufrufen".
+
+**What I learned**
+- The options window already had a second screen (the control bindings), so a third screen reuses its art, input, sounds and game pause without a new window.
+- Mods can't be switched live: the disc's file table is built once, before the game runs. That is why the menu says "Applies after a restart", like Language.
+
+**What's next**
+- Developer: try it with a controller and by hand (F9 at the title and in a level).
+
+## 2026-11-30 (late) — Mods menu: list on the left, settings on the right
+
+**What I did**
+- Reworked the in-game Mods screen to the developer's layout. The mods are now a vertical, scrolling list on the left. The hovered mod's settings (Enabled, Load order, its options) show on the right. Select or right moves the cursor into them, and Back returns it to the list.
+- `DrawRow` takes an optional label position and size, so the right column reuses the normal row drawing; the other screens are unchanged.
+- Checked with seven installed mods: the list scrolls, the right side follows the hovered mod, and the cursor moves into the settings and back.
+
+**What broke**
+- Nothing. List names were first cut at 16 characters ("Wario Waluigi .."); the button has room for 19, which fits "Wario Waluigi NSMB".
+
+**What's next**
+- Developer: try it with a controller and keyboard by hand.

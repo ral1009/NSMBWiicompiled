@@ -242,17 +242,31 @@ static bool ResolveRiivolutionSaveHostPath(const std::string& absoluteWiiPath,
         return false;
     }
 
-    const std::string dataDir = CurrentNandDataDir();
-    if (absoluteWiiPath != dataDir &&
-        (absoluteWiiPath.size() <= dataDir.size() ||
-         absoluteWiiPath.compare(0, dataDir.size(), dataDir) != 0 ||
-         absoluteWiiPath[dataDir.size()] != '/')) {
-        return false;
-    }
+    const auto underDir = [&](const std::string& dir) {
+        return absoluteWiiPath == dir ||
+               (absoluteWiiPath.size() > dir.size() &&
+                absoluteWiiPath.compare(0, dir.size(), dir) == 0 && absoluteWiiPath[dir.size()] == '/');
+    };
 
     std::string relative;
-    if (absoluteWiiPath.size() > dataDir.size()) {
-        relative = absoluteWiiPath.substr(dataDir.size() + 1);
+    const std::string dataDir = CurrentNandDataDir();
+    if (underDir(dataDir)) {
+        if (absoluteWiiPath.size() > dataDir.size()) {
+            relative = absoluteWiiPath.substr(dataDir.size() + 1);
+        }
+    } else {
+        // NSMBW opens its save as /title/00010004/<id>/wiimj2d.sav (and banner.bin) - in the
+        // title folder itself, not under data/ (NSMBW_LOG_NAND trace, 2026-11-30). Files directly
+        // in the title folder are therefore redirected too; its sub-folders (content/, data/
+        // handled above) are not.
+        const std::string titleDir = dataDir.substr(0, dataDir.size() - std::string("/data").size());
+        if (absoluteWiiPath.size() <= titleDir.size() + 1 || !underDir(titleDir)) {
+            return false;
+        }
+        relative = absoluteWiiPath.substr(titleDir.size() + 1);
+        if (relative.find('/') != std::string::npos) {
+            return false;
+        }
     }
 
     std::filesystem::path redirected = redirect.hostDirectory;

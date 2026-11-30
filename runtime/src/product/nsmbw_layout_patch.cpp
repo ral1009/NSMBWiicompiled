@@ -933,6 +933,13 @@ Bytes TitleInBiome(const Bytes& titleArc, const Bytes& sourceArc, int sourceArea
 
 void GenerateTitleBiomes() {
     namespace tb = nsmbw_title_biome;
+    // A mod's own title course wins (developer's call, 2026-11-30): the biomes are rebuilt from
+    // whatever 01-40 is served, so with Primm Level Pack a non-default F10 setting restyled the
+    // mod's title in our forest look. With no variants the F10 row hides and the title is untouched.
+    if (RuntimeDvd::IsReplacedByMod("/Stage/01-40.arc")) {
+        std::fprintf(stderr, "[nsmbw][title] /Stage/01-40.arc comes from a mod; title biomes off\n");
+        return;
+    }
     const fs::path titleHost = RuntimeDvd::HostPathFor("/Stage/01-40.arc");
     const auto title = titleHost.empty() ? std::nullopt : ReadFile(titleHost);
     if (!title) {

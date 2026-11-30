@@ -33,6 +33,8 @@ extern "C" void GxNotifyGuestRamDmaWrite(uint32_t addr, uint32_t size);
 #include <mutex>
 #include <sstream>
 #include <utility>
+#include <iterator>
+#include <optional>
 
 namespace fs = std::filesystem;
 
@@ -409,8 +411,32 @@ static std::string NormalizePath(const std::string& path) {
     return DvdFstContract::NormalizeLookupPath(path);
 }
 
+// True while DVDInit applies overlay (Riivolution) roots, so RegisterFileEntry can tell a mod's file
+// from the disc's own.
+static bool g_registeringOverlay = false;
+
 static void RegisterFileEntry(std::string dvdPath, const fs::path& hostPath, uint32_t size) {
     dvdPath = DvdFstContract::CanonicalizePath(dvdPath);
+
+    // A mod's replacement game code (a .rel or .rel.LZ module, or main.dol) is never used: the game's
+    // code was translated ahead of time, so new code in those files would never run, and a REL whose
+    // layout differs from the one translated would be linked against code that does not match it.
+    // Skipping the file keeps the rest of the mod working. Preventive (2026-11-30): no mod has been
+    // seen crashing this way; tested with a fake mod whose d_profileNP.rel.LZ was skipped.
+    if (g_registeringOverlay) {
+        std::string lower = dvdPath;
+        RuntimeHle::LowerInPlace(lower);
+        const auto endsWith = [&](const char* suffix) {
+            const size_t n = std::strlen(suffix);
+            return lower.size() >= n && lower.compare(lower.size() - n, n, suffix) == 0;
+        };
+        if (endsWith(".rel") || endsWith(".rel.lz") || endsWith(".dol")) {  // the disc's RELs are .rel.LZ
+            RT_LOG(RT_TAG_DVD) << "WARNING: ignoring mod file " << HostPathText(hostPath) << " for " << dvdPath
+                               << ": replacement game code is not supported" << std::endl;
+            RuntimeRiivolution::NoteSkippedCodePart();
+            return;
+        }
+    }
 
     DVDFileEntry fileEntry;
     fileEntry.hostPath = hostPath;
@@ -563,6 +589,86 @@ static void ApplyFolderByNameMapping(const RuntimeRiivolution::Mapping& mapping)
               << " disc file(s) by filename" << std::endl;
 }
 
+static std::optional<std::vector<uint8_t>> ReadHostBytes(const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        return std::nullopt;
+    }
+    return std::vector<uint8_t>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+// One Riivolution <file> patch onto `discPath` (2026-11-30). A whole-file replacement just serves
+// the external file. A partial one (offset / fileoffset / length / resize=false) is built here as
+// Dolphin's ApplyPatchToFile does it: the file so far (disc or an earlier mod's) with the external
+// bytes written at `offset`, zero-filled where the external file is shorter than `length`; with
+// resize the file ends where the patch ends (it can shrink), without it the file only grows. The
+// result goes to <user data>/generated/riivolution/, a new file per patch, since a later patch
+// reads the previous result.
+static void ApplyFileMapping(const RuntimeRiivolution::Mapping& mapping, const std::string& discPath) {
+    const bool exists = DvdEntryExists(discPath);
+    if (!exists && !mapping.create) {
+        return;
+    }
+    std::error_code ec;
+    if (!mapping.IsPartial()) {
+        const std::uintmax_t size = fs::file_size(mapping.hostPath, ec);
+        if (!ec) {
+            RegisterFileEntry(discPath, mapping.hostPath, static_cast<uint32_t>(size));
+        }
+        return;
+    }
+
+    std::vector<uint8_t> file;
+    if (exists) {
+        const auto it = g_pathToEntry.find(NormalizePath(DvdFstContract::CanonicalizePath(discPath)));
+        const auto current = it == g_pathToEntry.end() ? std::nullopt
+                                                       : ReadHostBytes(g_fileEntries[it->second].hostPath);
+        if (!current) {
+            RT_LOG(RT_TAG_DVD) << "WARNING: cannot read " << discPath << " to patch it; patch skipped" << std::endl;
+            return;
+        }
+        file = *current;
+    }
+    const auto external = ReadHostBytes(mapping.hostPath);
+    if (!external) {
+        return;
+    }
+    const uint64_t externalOffset = std::min<uint64_t>(mapping.fileOffset, external->size());
+    const uint64_t externalSize = external->size() - externalOffset;
+    const uint64_t patchStart = mapping.offset;
+    const uint64_t patchSize = mapping.length == 0 ? externalSize : mapping.length;
+    const uint64_t patchEnd = patchStart + patchSize;
+    const uint64_t target = mapping.resize ? patchEnd : std::max<uint64_t>(file.size(), patchEnd);
+    if (target > 0xFFFFFFFFull) {
+        return;
+    }
+    file.resize(static_cast<size_t>(target), 0);
+    const uint64_t copied = std::min(patchSize, externalSize);
+    for (uint64_t i = 0; i < patchSize && patchStart + i < target; ++i) {
+        file[static_cast<size_t>(patchStart + i)] =
+            i < copied ? (*external)[static_cast<size_t>(externalOffset + i)] : uint8_t(0);
+    }
+
+    static uint32_t counter = 0;
+    std::string name = discPath;
+    std::replace(name.begin(), name.end(), '/', '_');
+    const fs::path dir = RuntimeConfigFile::ApplicationDataDirectory() / "generated" / "riivolution";
+    fs::create_directories(dir, ec);
+    const fs::path out = dir / (std::to_string(counter++) + name);
+    {
+        std::ofstream stream(out, std::ios::binary | std::ios::trunc);
+        stream.write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
+        if (!stream) {
+            RT_LOG(RT_TAG_DVD) << "WARNING: cannot write " << HostPathText(out) << "; patch to " << discPath
+                               << " skipped" << std::endl;
+            return;
+        }
+    }
+    RT_LOG(RT_TAG_DVD) << "patched " << discPath << ": " << copied << " byte(s) at 0x" << std::hex << patchStart
+                       << std::dec << ", now " << file.size() << " bytes" << std::endl;
+    RegisterFileEntry(discPath, out, static_cast<uint32_t>(file.size()));
+}
+
 static void ScanOverlayRoot(const RuntimeRiivolution::Overlay& overlay) {
     if (!overlay.patches) {
         // Fallback for mod roots that mirror the disc filesystem directly (not a
@@ -576,14 +682,22 @@ static void ScanOverlayRoot(const RuntimeRiivolution::Overlay& overlay) {
 
     for (const auto& mapping : overlay.patches->mappings) {
         switch (mapping.kind) {
-        case RuntimeRiivolution::Mapping::Kind::File: {
-            if (!mapping.create && !DvdEntryExists(mapping.discPath)) {
-                break;
-            }
-            std::error_code ec;
-            const std::uintmax_t size = fs::file_size(mapping.hostPath, ec);
-            if (!ec) {
-                RegisterFileEntry(mapping.discPath, mapping.hostPath, static_cast<uint32_t>(size));
+        case RuntimeRiivolution::Mapping::Kind::File:
+            ApplyFileMapping(mapping, mapping.discPath);
+            break;
+        case RuntimeRiivolution::Mapping::Kind::FileByName: {
+            // Dolphin FindFilenameNodeInFST: the first disc file with that name, never created.
+            std::string wanted = mapping.discPath;
+            RuntimeHle::LowerInPlace(wanted);
+            for (const DVDFileEntry& entry : g_fileEntries) {
+                const size_t slash = entry.dvdPath.rfind('/');
+                std::string name = slash == std::string::npos ? entry.dvdPath : entry.dvdPath.substr(slash + 1);
+                RuntimeHle::LowerInPlace(name);
+                if (!entry.isDirectory && name == wanted) {
+                    const std::string discPath = entry.dvdPath;  // ApplyFileMapping may grow g_fileEntries
+                    ApplyFileMapping(mapping, discPath);
+                    break;
+                }
             }
             break;
         }
@@ -632,6 +746,17 @@ fs::path HostPathFor(const std::string& dvdPath) {
         return {};
     }
     return g_fileEntries[it->second].hostPath;
+}
+
+bool IsReplacedByMod(const std::string& dvdPath) {
+    const fs::path host = HostPathFor(dvdPath);
+    if (host.empty()) {
+        return false;
+    }
+    const std::string canonical = NormalizePath(DvdFstContract::CanonicalizePath(dvdPath));
+    const fs::path disc = GetDvdRoot() / "files" / fs::path(canonical.substr(1));
+    std::error_code ec;
+    return !fs::equivalent(host, disc, ec);
 }
 
 bool ServeFile(const std::string& dvdPath, const fs::path& hostPath) {
@@ -885,9 +1010,11 @@ extern "C" void DVDInit_8015EA1C()
     // reverse discovery order: the explicitly configured root outranks the mod
     // manifest.
     const size_t vanillaEntryCount = g_fileEntries.size();
+    g_registeringOverlay = true;
     for (auto overlay = overlays.rbegin(); overlay != overlays.rend(); ++overlay) {
         ScanOverlayRoot(*overlay);
     }
+    g_registeringOverlay = false;
     RT_LOG(RT_TAG_DVD) << "disc index: " << vanillaEntryCount << " disc file(s), "
               << (g_fileEntries.size() - vanillaEntryCount) << " overlay registration(s) from "
               << overlays.size() << " root(s)" << std::endl;
