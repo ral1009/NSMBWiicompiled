@@ -8,8 +8,12 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <future>
 #include <stdexcept>
+#include <string>
+#include <system_error>
 
 namespace fs = std::filesystem;
 
@@ -53,6 +57,68 @@ bool ShiftAtStartup() {
         SDL_Delay(8);
     }
     return false;
+}
+
+// A Config.toml that does not parse used to be silently ignored on every launch on Linux
+// (docs/issues.md, 2026-11-26): ParseConfig falls back to defaults, so every setting was
+// lost and F10 changes never stuck, with no message. The Windows launcher asks the player
+// before anything reads the file; do the same here, so a reset gives both the launcher and
+// the game library (each has its own cached copy) the fresh one. Returns false when the
+// player chose to quit and fix the file by hand.
+bool CheckConfigReadable(bool unattended) {
+    const auto error = RuntimeConfigFile::ConfigParseError();
+    if (!error) return true;
+    const fs::path path = RuntimeConfigFile::ResolveConfigPath();
+    fs::path backup = path;
+    backup += ".bad";
+    std::fprintf(stderr, "[launcher] Config.toml could not be read:\n%s\n", error->c_str());
+
+    // Test hook: drive the Yes/No choice without a window, the same way the Windows updater
+    // prompt is driven by NSMBW_UPDATE_PROMPT_TEST. Unattended and self-test runs never wait
+    // on a dialog; they log the error and fall back to defaults, leaving the file to be fixed.
+    int choice = -1;
+    if (const char* forced = std::getenv("NSMBW_CONFIG_ERROR_TEST")) {
+        const std::string value(forced);
+        if (value == "reset") choice = 1;
+        else if (value == "quit") choice = 0;
+    } else if (unattended || std::getenv("NSMBW_AUTO_PRESS_SELFTEST")) {
+        std::fprintf(stderr, "[launcher] unattended run: starting with default settings; "
+                             "fix or delete %s\n", path.c_str());
+        return true;
+    } else {
+        const std::string text =
+            "Your settings file could not be read, so none of its settings would be used:\n\n" + *error +
+            "\n\nA common cause is a backslash inside \"double quotes\": write C:\\\\Games, "
+            "or use 'single quotes'.\n\n"
+            "Reset: start with default settings. The broken file is kept as " + backup.filename().string() +
+            " next to it.\nQuit: fix " + path.string() + " yourself.";
+        const SDL_MessageBoxButtonData buttons[] = {
+            {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Quit"},
+            {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Reset"},
+        };
+        SDL_MessageBoxData data{};
+        data.flags = SDL_MESSAGEBOX_WARNING;
+        data.title = "NSMBWCompiled";
+        data.message = text.c_str();
+        data.numbuttons = 2;
+        data.buttons = buttons;
+        if (!SDL_ShowMessageBox(&data, &choice)) {
+            std::fprintf(stderr, "[launcher] Could not show the settings warning: %s\n", SDL_GetError());
+            return false;
+        }
+    }
+    if (choice != 1) return false;
+
+    std::error_code ec;
+    fs::rename(path, backup, ec);
+    if (ec) {
+        std::fprintf(stderr, "[launcher] Could not rename %s: %s\n", path.c_str(), ec.message().c_str());
+        return false;
+    }
+    std::fprintf(stderr, "[launcher] kept the unreadable Config.toml as %s; starting with defaults\n",
+                 backup.c_str());
+    RuntimeConfigFile::EnsureConfigFile();
+    return true;
 }
 
 LinuxGame SetupWindow(LinuxGame game, bool fastCpu, bool force, std::string message) {
@@ -172,6 +238,10 @@ LinuxGame SetupWindow(LinuxGame game, bool fastCpu, bool force, std::string mess
 } // namespace
 
 LinuxGame PrepareLinuxGame(const fs::path& input, bool showSetup, bool unattended, bool fastCpu) {
+    // Before anything reads Config.toml: RuntimeConfigFile::Get() caches the parsed result in a
+    // function-local static, so repairing the file after that point would leave this launcher
+    // (and the game library, which has its own copy) running on the old defaults all session.
+    if (!CheckConfigReadable(unattended)) return LinuxGame{};
     LinuxGame game;
     std::string message;
     if (!input.empty()) game = ImportLinuxDisc(input, fastCpu);
