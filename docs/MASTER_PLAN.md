@@ -2394,3 +2394,48 @@ smbw.rvz`, `NSMBW_SETUP_IMAGE` pointing at it): the old build deleted the image;
 
 **What's next**
 - Developer: try it with a controller and keyboard by hand.
+
+## 2026-12-01 — Linux port: scope, launcher config check, smoke harness
+
+**What I did**
+- Planned the remaining Linux work with the developer and fixed the scope: finish the existing native port (PR #7), AppImage only, a CI Linux runner with Vulkan, and "core only" parity (updater, mod-install UI, profiler parity and further Proton fixes deferred). No new plan doc; this entry and `docs/futureplans.md` section 5 are the record.
+- Ported `CheckConfigReadable` from the Windows launcher to `projects/nsmbw/linux/setup.cpp`: an SDL3 Yes/No box (Reset / Quit) for attended launches, a clear log for unattended ones, and the `Config.toml.bad` backup plus `EnsureConfigFile()` reset. Added `NSMBW_CONFIG_ERROR_TEST=reset|quit` and four cases in `test_linux_launcher.py`.
+- Added `projects/nsmbw/tools/run_nsmbw_linux.py`, the Linux counterpart of `run_nsmbw.ps1`: a combined stdout/stderr log, `[scene] profile=...` lines from `createRoot`, best-effort screenshots (`scrot` / ImageMagick `import` / `gnome-screenshot`), a fixed-duration run, and pass-through of the launcher's exit code. `test_run_nsmbw_linux.py` exercises it with a stub launcher; both are documented in `docs/BUILDING.md` and the harness test runs in the existing `linux-launcher` CI job.
+- Reconciled the README (Future Plans and FAQ) with `docs/BUILDING.md`: the native Linux build exists and reached 1-1 on Bazzite, but no Linux release is shipped yet.
+
+**What broke**
+- The disc offered for the build, `/mnt/datadisk/games/wii/SMNE01.wbfs`, is **USA revision 2**, not revision 1: `sys/boot.bin` reads `SMNE01 00 02` and `disc/header.bin` agrees. `disc_setup.cpp` rejects revision 2 (its own test asserts this), and the E1 tables are built from rev 1. `wit extract` pulled the WBFS apart offline, but its code cannot be used to translate.
+- At that point the full build was blocked: the P1 build needed a PAL disc, `translate-recursive` needed a .NET 8 restore (only .NET 10 is installed), and `linuxdeploy` was absent. The developer then supplied a PAL rev 1 RVZ and authorised the dependency downloads; the completed build is recorded in the 2026-12-01 (late) entry below.
+
+**What I learned**
+- CI cannot build the game libraries. `NsmbwProduct.cmake` requires a generated `shards.cmake`, the manifests read the gitignored `NSMBW-Decomp/original/*.dol|*.rel` (the player's own disc), and no translation output is committed. The existing `linux-launcher` job already tests launcher setup and AppDir staging with fixtures, so a second staging job would be redundant; the useful addition was the harness test.
+- `RuntimeConfigFile::Get()` is a function-local static, so repairing Config.toml must happen before the first read, or the launcher and the game library each keep the stale defaults for the whole session. That is why the check sits at the top of `PrepareLinuxGame`.
+- `vulkaninfo` reports an instance here (1.4.363), but that is not evidence of a usable GPU for rendering; the runner question stays open.
+- Verified locally without a disc: `setup.cpp` passes `clang++ -fsyntax-only`; 18/18 `test_linux_launcher.py` cases (including the four new ones) and 5/5 `test_run_nsmbw_linux.py` cases pass against a launcher compiled from the real sources with system SDL3 and a local imgui stub; `test_expand_embeds.py` passes. At that point no Linux game session had been run; see the 2026-12-01 (late) entry.
+
+**What's next**
+- (Done later the same day for P1: see the 2026-12-01 (late) entry.) Build and validate E1 and the x86-64-v2 libraries with the harness.
+- Test the x86-64-v2 library and Steam Deck on Linux; verify F10, HD textures, 21:9 and SDL controls there.
+- Test an AppImage from outside the repo; reconcile `PLAYING.txt` and the release notes when a Linux release is actually cut.
+
+## 2026-12-01 (late) — PAL rev 1 build, `missing_target` fixed, level 1-1 on Linux
+
+**What I did**
+- The developer supplied a PAL rev 1 RVZ. `sys/boot.bin` and `disc/header.bin` both read `SMNP01 00 01` after `dolphin-tool extract -g`; `unpack_game_code.py` produced `NSMBW-Decomp/original/wiimj2d.dol` and the four decompressed `.rel` files (all gitignored). The earlier USA WBFS is rev 2 and is not supported.
+- With the downloads authorised, `dotnet restore` and `dotnet build translator/Translator.sln -c Release` succeeded (0 warnings, 0 errors) under `DOTNET_ROLL_FORWARD=Major` on the .NET 10 runtime. Translated the DOL at `0x80004050` (16 177 functions) and the four RELs at their `_prolog` addresses from `modules.txt`, each with `--rel-projects` listing all four; generated the combined data initializer (7.47 MB, main.dol + 4 RELs) and 200 shards (40 972 unique functions).
+- Configured `build-linux-nsmbw` with `-DMKW_BUILD_MKW=OFF -DMKW_BUILD_NSMBW=ON -DNSMBW_RELEASE=ON`, SDL3 `system` and Dawn/nod `package` providers (avoiding a Dawn source build), and built `NSMBWCompiled` + `NSMBWCompiled-P1.so` in 847 steps.
+- Seeded `0x802D3590` in `function_map.txt`, re-translated the DOL (16 179 functions) and regenerated the shards (40 974 unique functions) after the first run's crash; see `docs/issues.md`.
+- Ran the smoke test via `run_nsmbw_linux.py` for 180 s with an isolated `XDG_DATA_HOME` and `NSMBW_TEST_INPUT=3.1@200+3000=100/60:8`. Scene log: `BOOT (0x0) -> RESTART_CRSIN (0x6) -> CRSIN (0x7) -> STAGE (0x5, title) -> GAME_SETUP (0xA) -> MOVIE (0x8) -> WORLD_MAP (0x3) -> CRSIN (0x7) -> STAGE (0x5, level) -> WORLD_MAP (0x3)`. No crash, no `missing_target`.
+
+**What broke**
+- The first run crashed with `SIGSEGV` at 12 s: `missing_target - guest address 0x802d3590 was called but is not translated or registered (caller LR=0x802d37f0)`. The instruction at `0x802d37ec` is a direct `bl 0x802d3590` (`4bfffda5`) inside `EGG::TextureBuffer::initialize`, and the DOL word at `0x802d3590` is a normal prologue (`9421fff0`, `7c0802a6`). The address was absent from `function_map.txt`, so a clean translation never seeded it - the same class as the 2026-11-22 fresh-translation bug.
+- Screenshots are all black on this machine. `ffmpeg` x11grab cannot see the composited window under Wayland/XWayland (also with `SDL_VIDEODRIVER=x11`), `grim` reports "compositor doesn't support the screen capture protocol", and ImageMagick 7's `import -window` rejects the output filename. The harness now prefers `scrot` / `ffmpeg` / `gnome-screenshot`. The scene transitions in the release log are the evidence, not an image.
+- `NSMBW_RELEASE=ON` redirects stdout/stderr to `nsmbw_data/NSMBWCompiled.log`, so a harness watching only the launcher's streams saw an empty log for the first crash.
+
+**What I learned**
+- A clean translation from a fresh disc needs `function_map.txt` seeds that an accumulated Windows `build/` can already contain. The repo's documented procedure (seed → re-translate → regenerate shards → rebuild) fixed it in one pass.
+- `vulkaninfo` reported an Intel iGPU, but aurora selected an NVIDIA RTX 5090 (driver 580.196.07) and ran Vulkan at 640x528; the seed pipeline cache merged 1957 rows. Four REL ranges reserved in the dylink heap, 181 DOL static constructors ran.
+- The `generate-nsmbw-data-init` assembly is host-format dependent, which is why the Linux translation has to run on Linux; here it did.
+
+**What's next**
+- E1 (needs `NSMBW-Maps/address-map.txt` and a USA rev 1 disc), the `x86-64-v2` library, Steam Deck, F10 / HD textures / 21:9 / SDL controls on Linux, and an AppImage built and tested outside the repo.

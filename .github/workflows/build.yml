@@ -55,3 +55,4 @@ jobs:
           ./build-linux-tests/memory_fault
           python3 projects/nsmbw/tools/test_expand_embeds.py
           python3 projects/nsmbw/tools/test_linux_launcher.py build-linux-tests
+          python3 projects/nsmbw/tools/test_run_nsmbw_linux.py

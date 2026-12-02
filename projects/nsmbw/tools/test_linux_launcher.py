@@ -192,6 +192,50 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("Missing runtime file", result.stderr)
         self.assertFalse((self.root / "package/NSMBWCompiled.AppDir").exists())
 
+    def broken_config(self):
+        # \G is not a TOML escape: the same typo a player made in docs/issues.md, 2026-11-26.
+        config = self.root / "data/WiiCompiled/Config.toml"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text('dvd_root = "C:\\Games\\NSMBW"\n')
+        return config
+
+    def test_invalid_config_is_reported_but_not_reset_when_unattended(self):
+        config = self.broken_config()
+        self.library("NSMBWCompiled-P1-compat.so")
+        result = self.run_game("--disc", self.disc())
+        self.assertEqual(result.returncode, 37, result.stderr)
+        self.assertIn("Config.toml could not be read", result.stderr)
+        self.assertIn("unattended run", result.stderr)
+        self.assertFalse(Path(str(config) + ".bad").exists())
+
+    def test_config_error_reset_keeps_a_backup_and_writes_defaults(self):
+        config = self.broken_config()
+        self.env["NSMBW_CONFIG_ERROR_TEST"] = "reset"
+        self.library("NSMBWCompiled-P1-compat.so")
+        result = self.run_game("--disc", self.disc())
+        self.assertEqual(result.returncode, 37, result.stderr)
+        self.assertEqual(Path(str(config) + ".bad").read_text(), 'dvd_root = "C:\\Games\\NSMBW"\n')
+        self.assertNotIn("\\Games", config.read_text())
+
+    def test_config_error_quit_leaves_the_file_alone(self):
+        config = self.broken_config()
+        self.env["NSMBW_CONFIG_ERROR_TEST"] = "quit"
+        self.library("NSMBWCompiled-P1-compat.so")
+        result = self.run_game("--disc", self.disc())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(Path(str(config) + ".bad").exists())
+        self.assertEqual(config.read_text(), 'dvd_root = "C:\\Games\\NSMBW"\n')
+
+    def test_valid_config_produces_no_warning(self):
+        config = self.root / "data/WiiCompiled/Config.toml"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text("dvd_root = '/some/disc'\n")
+        self.library("NSMBWCompiled-P1-compat.so")
+        result = self.run_game("--disc", self.disc())
+        self.assertEqual(result.returncode, 37, result.stderr)
+        self.assertNotIn("Config.toml could not be read", result.stderr)
+        self.assertFalse(Path(str(config) + ".bad").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

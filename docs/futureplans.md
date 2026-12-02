@@ -171,14 +171,24 @@ Two separate things:
 ## 5. Linux and Steam Deck
 
 The experimental x86-64 AppImage reached level 1-1 on Bazzite with the USA
-rev 1 disc and Vulkan. The next checks are PAL, the compatibility build and
-Steam Deck. See [Building on Linux](BUILDING.md#native-linux--appimage-experimental).
+rev 1 disc and Vulkan. A locally built PAL rev 1 build now reaches a level on
+Linux too (MASTER_PLAN, 2026-12-01 late). The next checks are the compatibility
+build and Steam Deck. See [Building on Linux](BUILDING.md#native-linux--appimage-experimental).
+
+Since 2026-12-01 the Linux launcher reports an unreadable Config.toml instead of
+silently falling back to defaults (docs/issues.md, 2026-12-01), and
+`run_nsmbw_linux.py` captures a smoke run's log, scene transitions and
+screenshots. Both are tested without a disc. CI already covers launcher setup,
+AppDir staging and the harness; it does **not** build the game libraries, because
+translation needs the player's own disc dump and generated shards that are not
+committed. A self-hosted runner with the disc and a Vulkan GPU is still needed
+before a Linux release can be built and validated automatically.
 
 ### Proton
 
 A user ran the Windows exe under Proton and reported two problems (not yet reproduced; the developer has not tried Linux):
 
-- The renderer setting `auto` chooses DX12, which draws nothing under Proton. Setting it to Vulkan fixed it. **Fix:** default to Vulkan when running under Wine/Proton.
+- The renderer setting `auto` chooses DX12, which draws nothing under Proton. Setting it to Vulkan fixed it. **Fixed 2026-11-07:** `auto` now means Vulkan under Wine/Proton (`RunningUnderWine()` in `nsmbw_product.cpp`); not re-tested under Proton.
 - `nand_root` had to be set by hand in the config. **Fix:** give it an automatic default, like the disc path.
 
 ## 6. Mods
