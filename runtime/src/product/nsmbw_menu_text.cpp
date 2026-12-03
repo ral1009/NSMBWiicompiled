@@ -100,6 +100,20 @@ constexpr Entry kEntries[] = {
     {"Power-up freeze", "Power-up-Pause", "Pause des bonus", "Pausa de potenciadores", "Pausa potenziamenti"},
     {"Off: the level keeps moving while Mario changes size", "Aus: Das Level läuft beim Verwandeln weiter", "Non : pas de pause quand Mario change", "No: el nivel no se detiene al transformarse", "No: niente pausa quando Mario cambia"},
     {"Gameplay", "Spiel", "Jeu", "Juego", "Gioco"},
+    // Options menu polish (2026-11-30): Controls renamed Input, the Graphics rows renamed, the Tabs
+    // prompt, the empty Mods screen's two steps.
+    {"Input", "Eingabe", "Commandes", "Controles", "Comandi"},
+    {"Frame rate", "Bildrate", "Images/s", "Fotogramas", "Frame rate"},
+    {"Above 60 fps, frames in between are interpolated", "Über 60 fps werden Zwischenbilder berechnet", "Au-dessus de 60 fps, des images sont interpolées", "Por encima de 60 fps se interpolan fotogramas", "Oltre 60 fps i frame intermedi sono interpolati"},
+    {"HD textures", "HD-Texturen", "Textures HD", "Texturas HD", "Texture HD"},
+    {"Tabs", "Reiter", "Onglets", "Pestañas", "Schede"},
+    // Input tab by player (2026-11-30).
+    {"Buttons", "Tasten", "Boutons", "Botones", "Tasti"},
+    {"Same for every player", "Gleich für alle Spieler", "Identique pour tous les joueurs", "Igual para todos los jugadores", "Uguale per tutti i giocatori"},
+    {"This controller has no motion sensor", "Dieser Controller hat keinen Bewegungssensor", "Cette manette n'a pas de capteur de mouvement", "Este mando no tiene sensor de movimiento", "Questo controller non ha un sensore di movimento"},
+    {"Change this player's buttons", "Tasten dieses Spielers ändern", "Modifier les boutons de ce joueur", "Cambiar los botones de este jugador", "Cambia i tasti di questo giocatore"},
+    {"Quit, then hold Shift while the game starts.", "Beenden, dann beim Start Umschalt halten.", "Quittez, puis maintenez Maj au démarrage.", "Sal y mantén Mayús al iniciar el juego.", "Esci e tieni premuto Maiusc all'avvio."},
+    {"In setup, choose Mods... and then Add mod...", "Im Setup Mods... und dann Mod hinzufügen... wählen", "Dans la configuration : Mods... puis Ajouter un mod...", "En la configuración: Mods... y luego Añadir mod...", "Nella configurazione: Mod... e poi Aggiungi mod..."},
     {"Infinite lives", "Unendlich Leben", "Vies infinies", "Vidas infinitas", "Vite infinite"},
     {"On: losing a life doesn't lower your lives", "An: Leben werden nicht weniger", "Oui : les vies ne baissent plus", "Sí: no pierdes vidas", "Sì: le vite non calano"},
     {"Death counter", "Tode zählen", "Compteur de morts", "Contador de muertes", "Contatore morti"},

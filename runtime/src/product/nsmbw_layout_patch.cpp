@@ -505,16 +505,29 @@ Bytes PatchPauseMenu(const Bytes& original) {
     CloneSubtree(lyt, "P_SBBase_02",
                  {{"P_SBBase_02", "P_SBBase_03"}, {"T_modoru_01", "T_option_01"}, {"T_modoru_00", "T_option_00"},
                   {"W_SButton_2", "W_SButton_3"}, {"P_shadow_02", "P_shadow_03"}, {"P_shadowBlack", ""}});
-    // The clone keeps Exit's place; Exit moves one button down.
-    MovePane(lyt, "P_SBBase_02", -37.0f - kButtonStep);
-    GrowPane(lyt, "W_N_pauseMenu_00", kButtonStep, -kButtonStep / 2);
-    GrowPane(lyt, "P_bg_00", kButtonStep, -kButtonStep / 2);
+    // A fourth button, Restart (2026-11-30, developer request: moved here from F10 > Gameplay, above
+    // Exit). The same clone again; the game side is nsmbw_pause_options.cpp.
+    CloneSubtree(lyt, "P_SBBase_02",
+                 {{"P_SBBase_02", "P_SBBase_04"}, {"T_modoru_01", "T_restart_01"}, {"T_modoru_00", "T_restart_00"},
+                  {"W_SButton_2", "W_SButton_4"}, {"P_shadow_02", "P_shadow_04"}, {"P_shadowBlack", ""}});
+    // Order Continue / Options / Restart / Exit: Options takes Exit's place, Restart the next one,
+    // Exit moves two buttons down.
+    MovePane(lyt, "P_SBBase_04", -37.0f - kButtonStep);
+    MovePane(lyt, "P_SBBase_02", -37.0f - 2 * kButtonStep);
+    GrowPane(lyt, "W_N_pauseMenu_00", 2 * kButtonStep, -kButtonStep);
+    GrowPane(lyt, "P_bg_00", 2 * kButtonStep, -kButtonStep);
     // ...and the whole window back up by half that, so the taller window stays centred on screen.
     // N_pauseMenu_00 is only ever scaled by the animations (inWindow / outWindow), never moved.
-    MovePane(lyt, "N_pauseMenu_00", kButtonStep / 2);
+    MovePane(lyt, "N_pauseMenu_00", kButtonStep);
     SetText(lyt, "T_option_00", "Options");
     SetText(lyt, "T_option_01", "Options");
+    SetText(lyt, "T_restart_00", "Restart");
+    SetText(lyt, "T_restart_01", "Restart");
     AddGroup(lyt, "B03_optionButton", {"P_shadow_03", "P_SBBase_03", "T_option_01", "T_option_00"});
+    // Group names are 16 bytes in grp1 and pat1: "B04_restartButton" (17) was cut to
+    // "B04_restartButto", GroupRegister found no group of the full name and the window's create
+    // crashed calling through the empty animation group (2026-11-30).
+    AddGroup(lyt, "B04_restartBtn", {"P_shadow_04", "P_SBBase_04", "T_restart_01", "T_restart_00"});
     lytFile = WriteSectioned(lyt);
 
     for (const char* anim : {"onButton", "idleButton", "offButon", "hitButton"}) {
@@ -523,6 +536,9 @@ Bytes PatchPauseMenu(const Bytes& original) {
         ExtendAnimation(a, "B03_optionButton",
                         {{"P_SBBase_02", "P_SBBase_03"}, {"P_shadow_02", "P_shadow_03"},
                          {"T_modoru_01", "T_option_01"}, {"T_modoru_00", "T_option_00"}});
+        ExtendAnimation(a, "B04_restartBtn",
+                        {{"P_SBBase_02", "P_SBBase_04"}, {"P_shadow_02", "P_shadow_04"},
+                         {"T_modoru_01", "T_restart_01"}, {"T_modoru_00", "T_restart_00"}});
         file = WriteSectioned(a);
     }
     return WriteArchive(arc);

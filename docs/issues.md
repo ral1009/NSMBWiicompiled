@@ -1185,6 +1185,34 @@ the affected translations and shard manifest. Both map to the same USA addresses
 - **Fix (developer's call: the mod wins):** `RuntimeDvd::IsReplacedByMod` (`dvd.cpp`) says whether a mod supplies a disc path; when it supplies 01-40 the biomes are not built, so the F10 row hides and the mod's title is untouched. Verified with `NSMBW_TITLE_BIOME=lava`: with Primm its own title shows (`shots/tb_mod_1_0.png`); without a mod the lava title shows (`tb_nomod_1_0.png`).
 - **Scope:** NSMBW-specific (our title biomes).
 
+## 2026-11-30 - Options menu controls sit in different columns; no mouse
+
+- **Symptom:** developer report: "a lot of buttons are in random places", mismatched, odd to navigate, and nothing can be clicked. Screenshots: pickers, On / Off pairs, actions and sliders each start and end at a different x; a six-row tab packs its rows tighter than a five-row one; the selected picker grows past the others.
+- **Root cause:** `DrawRow` (`runtime/src/product/nsmbw_options_menu.cpp`) centred each row kind at its own x and width (pickers 150 / 180, toggles 106 and 196 / 80, actions 150 / 160, sliders 128 / 190, players 126 + 242), the selected button grew 1.13x, and six-row tabs used 25-unit spacing. Mouse events were never read.
+- **Fix:** one control box for every row (16:9: x 60..262), no growth when selected, five rows at 30 units with a scroll bar for more, the window widened with a 21:9 picture, and a hit list per frame so every control, tab, prompt and scroll arrow responds to the mouse. Verified in screenshots at 16:9 and 21:9 and with `NSMBW_OPTIONS_MENU_TEST_CLICK`.
+- **Scope:** NSMBW-specific (our own menu).
+
+## 2026-11-30 - Restart left the course music playing
+
+- **Symptom:** developer report: after Restart (pause window), the course starts again but its music carries on instead of starting over.
+- **Root cause:** the restart went course -> course intro -> course with `dInfo_c::startGame`; the game's own course entry comes from the map, whose scene change stops the map music. `dAudio::setNextScene` (0x8006A620) only stops or swaps music for some scene pairs, and nothing stopped the course's song on this path, so the same song kept playing. Not traced into the sound manager: the fix uses the call the game makes when it wants the course music to stop.
+- **Fix (`projects/nsmbw/native/nsmbw_practice.cpp`; developer confirmed the music restarts, 2026-12-02):** before `startGame`, `SndSceneMgr::fn_8019be60(sInstance, 1)` - the whole body of `daPyDemoMng_c::stopBgmGoalDemo` (0x8005B810), the goal pole's music stop - and `dScCrsin_c::m_isDispOff = 1` so the intro shows no lives screen, as the game's own restarts do. A version that went through the world map was turned down (no map, no lives screen). Verified: course -> intro (black, `rs_t21.png`) -> course, the flag back to 0 at course start. The music itself was confirmed by the developer by ear (2026-12-02).
+- **Scope:** NSMBW-specific (our Restart).
+
+## 2026-11-30 - Options menu drawn at 16:9 size over a letterboxed 21:9 picture
+
+- **Symptom:** developer screenshot: with a 21:9 picture in a 16:9 window, the options window covered the black bars at the 16:9 size instead of fitting the picture.
+- **Root cause:** `nsmbw_menu_draw::Canvas` laid the menu out in the largest 16:9 area of the whole window; only a 21:9 *window* widened it.
+- **Fix:** `Canvas` takes the running picture's aspect ratio and lays out in the largest area of that shape (letterboxed when the window is narrower), so the menu has the picture's height and width. Verified: `lb_graphics_t17.png` (21:9 picture in the 4:3 test window); a 21:9 window as before (`uw_input.png`).
+- **Scope:** NSMBW-specific (our own menu).
+
+## 2026-12-02 - Pause menu ignores input after a Restart
+
+- **Symptom:** developer report: after Restart, opening the pause menu again in the restarted course showed the window but it took no input.
+- **Root cause:** Restart locks the pause handler while its window stays open (`g_restartLockedWindow`, `projects/nsmbw/native/nsmbw_pause_options.cpp`), recognising that window by its address. The restarted course's new pause window was allocated at the same address, so the lock still matched and the handler kept returning early.
+- **Fix:** the lock is cleared in the pause window's `create` override (0x8015A750), so every new window starts unlocked. Developer confirmed in play (2026-12-02).
+- **Scope:** NSMBW-specific (our Restart). The class is general: an object identified only by its heap address can be a new object at the same address.
+
 ## Open / unconfirmed items
 
 Not fixed, or fixed by a guess. Listed so the scope split later does not miss them.

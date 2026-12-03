@@ -2394,3 +2394,77 @@ smbw.rvz`, `NSMBW_SETUP_IMAGE` pointing at it): the old build deleted the image;
 
 **What's next**
 - Developer: try it with a controller and keyboard by hand.
+
+## 2026-11-30 (night) — Options menu polish: one grid, scrolling, mouse, 21:9; Restart in the pause window
+
+**What I did**
+- The developer reported the F10 menu as messy: buttons in different places, odd to navigate, not clickable. Drafted the reorganisation as an artifact first ("NSMBW Menu Polish", drawn with the game's fonts and frames); the developer chose: tab order Gameplay, Input, Graphics, Audio, System (Controls renamed Input); Restart course moved to the pause window as "Restart", above Exit; at most five rows shown with scrolling instead of packing; the window wider on 21:9; the Player buttons screen kept as it is; everything clickable.
+- `nsmbw_options_menu.cpp`:
+  - One row grid. Every row is a label at the window's left and a control box at its right (202 units at 16:9). Pickers fill the box with ‹ › inside its ends, always visible. On / Off are the box's two halves. A Player row is the controller plus Rebind. Sliders put their number at the box's end. Nothing grows when selected.
+  - Five rows at the old 30-unit spacing. Up / Down stop at the ends and scroll the page; a scroll bar (arrows and a track, drawn with a new `Canvas::Arrow`) appears when a tab has more.
+  - Width: `MakeLayout` takes the running aspect ratio's picture width (not the display's, so a pillarboxed 16:9 picture keeps the 16:9 window): 588 units at 16:9, 778 at 21:9, the control box growing to 280. The Mods screen uses the same layout and its mod list widens with it.
+  - Mouse: each frame's drawing records where its controls are (`AddHit`), and the next frame's `HandleMouse` reads the pointer (ImGui's position, in layout units through `Canvas::Units`). Pointing selects a row; clicks step pickers, set toggles, drag-free slider positions, switch tabs, open Rebind / Mods, press the prompts (which are now buttons, including a new Tabs prompt with the real LB / RB or Q / E glyphs); the wheel scrolls; right click is Back.
+  - Rows moved: Copy filter to Graphics; Frame interpolation labelled Frame rate ("60 fps" instead of Off, with a note); HD texture pack shortened to HD textures; System > Mods opens the Mods screen (no › on it: the developer turned that marker down); the note line sits above the prompts (a long note ran into them once Tabs joined).
+  - The empty Mods screen says how to add a mod in two steps.
+- Pause window (`nsmbw_layout_patch.cpp`, `nsmbw_pause_options.cpp`): a fourth button, Restart, cloned like Options (panes, group `B04_restartBtn`, animation tracks), between Options and Exit, the window grown by another 70 units. Game side: its four animations registered after Options' (15..18), its pane registered for the cursor, the cursor order Continue / Options / Restart / Exit (Restart skipped outside a normal course). A press asks `nsmbw_practice.cpp` for the restart and is then handed to the game as Continue, so the game's own hit, close and unpause run; the window plays Restart's hit animation.
+- Test hook `NSMBW_OPTIONS_MENU_TEST_CLICK=<t>:<x>:<y>` clicks a layout point through the same hit test without moving the real pointer.
+
+**What broke**
+- The first pause test crashed in `Pausewindow_c::create` (`missing_target` 0x0 from `AnmGroupBase_c::setAnmEnable`). The generated archive showed the group as `B04_restartButto`: layout group names are 16 bytes and "B04_restartButton" has 17, so `GroupRegister` found no group and the animation stayed empty. Renamed `B04_restartBtn`.
+- Two compile errors on the way (a variable used before its declaration, a missing namespace).
+- The developer's real save opened the opening movie in a self-test run (a new file), so the pause test ran in the portable copy `build_nsmbw/portable_lives`.
+
+**Evidence**
+- 16:9 screenshots of every tab (`shots/p_tab*`): aligned boxes, the scroll bar on Input and Graphics, notes clear of the prompts after the fix.
+- Clicks (`nsmbw_mc.err.log`, `shots/mc_sheet0.png`, `mc_sheet.png`): Input tab, scroll arrow (rows moved to Player 2..Motion tilt), Motion tilt › (Off -> Low; `gyro_tilt = 60` in the portable ini), Graphics tab, HD textures Off (`texture_replacements = false`), System tab, Mods row (Mods screen), Back prompt (`back: click`, back to System).
+- 21:9 (portable `build_nsmbw/portable_zoom`, aspect 21:9, window resized to 1260x540 by script): `shots/uw_input.png`, `uw_audio.png` show the wider window and box.
+- Pause (`nsmbw_pz.err.log`, `shots/pz_t24.png`): Continue / Options / Restart / Exit with Restart selected; after Select `restart requested`, `restart: startGame(course 1-1)`, the course intro (`pz_t26.png`) and a new timer start.
+- Player 1 buttons screen opened by a click on Rebind, unchanged (`shots/bind_t17.png`).
+- Not tested: a real mouse (only the scripted click), the mouse wheel, right click, the pause window on 21:9, Restart in a castle or a course with a checkpoint, the USA build (no new override addresses, but not built), the Mods screen with mods installed.
+
+**What I learned**
+- *Hit list*: an immediate-mode menu has no widget objects to ask "was I clicked"; recording each control's rectangle while drawing and testing the pointer against last frame's list gives the same result.
+- Reusing the game's own Continue path for Restart avoided re-implementing the unpause: the pause window, the sound pause and the game-stop flags are all the game's.
+
+## 2026-11-30 (night, later) — Input tab by player, Restart without the map, menu fitted to a letterboxed 21:9 picture
+
+**What I did**
+- Input tab redrawn as two columns (developer's design, artifact "NSMBW Menu Polish"): Player 1-4 on the left, the chosen player's Controller, Motion tilt, Buttons (opens Rebind) and Button prompts on the right. Motion tilt is now set per player (`SetGyroTiltRange(player, degrees)`; the ini already kept one value per player). It is dimmed and read-only when that player's device has no accelerometer, as is Rebind for a player with no controller. Button prompts stays one setting: the game draws each prompt from one shared texture, which our glyph code paints, so every player's bubble shows the same art.
+- Restart: the developer heard the course music carry on after a restart. It now stops the music first (the goal pole's own stop), hides the course intro and re-enters with `dInfo_c::startGame`, all without leaving the course. A first fix that went out to the world map and back in was turned down by the developer before it was kept.
+- The menu fits the game picture, not the window: a 21:9 picture letterboxed in a 16:9 window now gets a 21:9 menu of the picture's height.
+- The › on System > Mods was removed (developer's call).
+- Restored the developer's save from `SaveBackups/wiimj2d_20261115_203852.sav` at their request: the save had been rewritten at 3:25 PM with less data (687 non-zero bytes, down from 895). No test run of this session used the real save at that time; the cause is unknown. The replaced save is kept as `wiimj2d_20261130_173946.sav`.
+
+**What broke**
+- A Python edit turned a `\n` in a C string into a real line break (compile error); written as a raw string after that.
+
+**Evidence**
+- `nsmbw_rs.err.log`: `restart: music stopped, startGame(course 1-1)`, profile 7 then 5, `timer start ... intro-hidden 0` (the intro clears the flag again). `shots/rs_sheet.png`: black at the restart, then the course from 0:00.71.
+- `shots/in_right_t17.png` (Input, Player 2 chosen, cursor on Motion tilt, dimmed with its note), `in_list_t17.png`.
+- `shots/lb_graphics_t17.png`: the menu inside a 21:9 picture letterboxed in the 4:3 test window.
+- Not verified: that the music actually restarts (needs listening), the Input tab with several real controllers, per-player motion tilt in a two-player game.
+
+## 2026-11-30 (night, last) — Restart: circle wipe, input held, course-entry state restored
+
+**What I did**
+- Restart now sets the circle fader (`dFader_c::setFader(FADER_CIRCLE_MIDDLE)`, 0x800B0DB0) before `startGame`, holds every player's input from the press until the course is back (`NsmbwRestartBlocksInput`, read by `nsmbw_controls.cpp`), and puts back what the course changed: at each entry from the map it copies the save slot (0x980 bytes), daPyMng_c's power-ups / items / lives / star timers, the star coins (`dScStage_c::mCollectionCoin`), the per-character coins (0x803551A0) and the score (0x80429FA0); a restart writes them back once the course intro starts. Rebind is open for players with no controller. Test-only `NSMBW_DEBUG_RESTART_GIFT=1` adds 7 coins and 1000 points 60 ticks into a course.
+
+**Evidence**
+- `portable_lives/nsmbw_rb.err.log`: gift 58 -> 65 coins; restart restored `coins 65 -> 58; score 8479460 -> 8478460`. `shots/rb_sheet.png`: the circle closing, then the course.
+- Not verified: the music restarting (needs listening); the power-up restore on screen; about 0.35 s of play (input held) still shows between the pause window closing and the wipe starting.
+
+## 2026-12-02 — Restart from the open pause window
+
+**What I did**
+- The developer confirmed that the music now starts over after Restart and that the power-up goes back, and asked for the pause window to stay up, with the game paused, until the circle wipe covers it. The ~0.35 s of the course between the window closing and the wipe is gone.
+- `nsmbw_pause_options.cpp`: a press on Restart no longer goes on as Continue. It plays the decide sound and Restart's hit animation, then asks for the restart at once (`NsmbwRequestCourseRestartNow`). The pause handler does nothing more while that window exists (`g_restartLockedWindow`), so a second press can't reach the game. The window is never closed: the scene change deletes it with the course.
+- `nsmbw_practice.cpp`: the restart runs on its next tick even though the game is paused.
+
+**What broke**
+- Nothing seen. The risk was that the new course would start paused, since the pause's Continue (which clears the game-stop flag) never runs. It doesn't: the stop word is 0 at the new course's start.
+
+**Evidence**
+- `portable_lives/nsmbw_rb.err.log`: `restart requested at tick 1877` and `startGame ... at tick 1877` (same tick), coins 65 -> 58, score restored, `timer start ... game-stop 0x0` in the new course.
+- `shots/rb_sheet2.png`: the window stays with Restart selected while the course timer stays at 0:03.81 (paused), the circle closes over it, and the course comes back with its timer running.
+- Not verified: that the sound un-pauses after the restart (the game paused it with the window; needs listening).
+- Later the same day the developer found the pause menu dead after a restart: the handler lock matched the new course's pause window, allocated at the old one's address. The lock is now cleared when any pause window is created; developer confirmed it works (issues.md).

@@ -63,22 +63,39 @@
 extern "C" bool NsmbwPauseMenuHasOptions();      // runtime/src/product/nsmbw_layout_patch.cpp
 extern "C" void NsmbwOptionsMenuRequestOpen();  // runtime/src/product/nsmbw_options_menu.cpp
 extern "C" bool NsmbwOptionsMenuTakeReturnToPause(); // same file: true once, when it has closed
+extern "C" bool NsmbwInNormalCourse();          // projects/nsmbw/native/nsmbw_practice.cpp
+extern "C" void NsmbwRequestCourseRestartNow(); // same file: restarts on its next tick, paused or not
 
 namespace {
 constexpr uint32_t kOptionsButton = 2;
+// Restart (2026-11-30, moved here from F10 > Gameplay): a fourth button between Options and Exit.
+constexpr uint32_t kRestartButton = 3;
 constexpr uint32_t kPausewindowInstance = NSMBW_VA(0x8042A61Cu);
 constexpr uint32_t kLayout = 112, kPictures = 580, kNextButton = 644, kActiveButton = 648, kIsAnimating = 660;
 constexpr uint32_t kSndAudioMgr = NSMBW_VA(0x8042A768u); // SndAudioMgr::sInstance
 constexpr uint32_t kStartGameInfo = NSMBW_VA(0x80315E90u); // dInfo_c::m_startGameInfo; mLevel1 at +13
 
-// Group-animation indices (ANIM_e), with the Options button's four after the original eleven.
-enum : uint32_t { kOn = 3, kIdle = 5, kOff = 7, kHit = 9, kOptionsOn = 11, kOptionsIdle = 12, kOptionsOff = 13, kOptionsHit = 14 };
-uint32_t OnAnim(uint32_t b) { return b == kOptionsButton ? kOptionsOn : kOn + b; }
-uint32_t OffAnim(uint32_t b) { return b == kOptionsButton ? kOptionsOff : kOff + b; }
-uint32_t HitAnim(uint32_t b) { return b == kOptionsButton ? kOptionsHit : kHit + b; }
+// Group-animation indices (ANIM_e), with the Options button's four after the original eleven and
+// Restart's four after those.
+enum : uint32_t {
+    kOn = 3, kIdle = 5, kOff = 7, kHit = 9,
+    kOptionsOn = 11, kOptionsIdle = 12, kOptionsOff = 13, kOptionsHit = 14,
+    kRestartOn = 15, kRestartIdle = 16, kRestartOff = 17, kRestartHit = 18,
+};
+uint32_t OnAnim(uint32_t b) { return b == kOptionsButton ? kOptionsOn : b == kRestartButton ? kRestartOn : kOn + b; }
+uint32_t OffAnim(uint32_t b) { return b == kOptionsButton ? kOptionsOff : b == kRestartButton ? kRestartOff : kOff + b; }
+uint32_t HitAnim(uint32_t b) { return b == kOptionsButton ? kOptionsHit : b == kRestartButton ? kRestartHit : kHit + b; }
 
-// P_SBBase_03, found when the window is created (the original keeps its two in mpPicturePanes).
+// P_SBBase_03 / _04, found when the window is created (the original keeps its two in mpPicturePanes).
 uint32_t g_optionsPane = 0;
+uint32_t g_restartPane = 0;
+// Set by a press on Restart: the window then plays Restart's hit animation although the game is
+// told Continue was pressed (see the confirm branch below).
+bool g_restartHit = false;
+// After a press on Restart the window stays up, and the game paused, until the restart's circle
+// wipe has covered the screen and the course is torn down (developer request, 2026-12-02). Until
+// then the handler does nothing (a second press must not reach the game), for that window only.
+uint32_t g_restartLockedWindow = 0;
 
 void AnimeStartSetup(CpuContext* ctx, uint32_t lyt, uint32_t anim, bool atEnd) {
     ctx->gpr[3] = lyt;
@@ -115,11 +132,16 @@ void RegisterGroupsWithOptions(CpuContext* ctx) {
     }
     const uint32_t lyt = ctx->gpr[3], names = ctx->gpr[4], indices = ctx->gpr[5], count = ctx->gpr[6];
     const uint32_t sp = ctx->gpr[1];
-    const uint32_t scratch = (sp - 0x100u) & ~0x1Fu;
-    const uint32_t nameTable = scratch, indexTable = scratch + 0x40, groupName = scratch + 0x80,
-                   paneName = scratch + 0xA0, paneNameTable = scratch + 0xB0, paneOut = scratch + 0xB4;
+    // 24 table entries each (the original 11 + 4 Options + 4 Restart = 19), two group and two pane
+    // names, the two-entry pane name table and its output.
+    const uint32_t scratch = (sp - 0x200u) & ~0x1Fu;
+    const uint32_t nameTable = scratch, indexTable = scratch + 0x60, groupName = scratch + 0xC0,
+                   groupName2 = scratch + 0xE0, paneName = scratch + 0x100, paneName2 = scratch + 0x110,
+                   paneNameTable = scratch + 0x120, paneOut = scratch + 0x128;
     WriteString(groupName, "B03_optionButton");
+    WriteString(groupName2, "B04_restartBtn");
     WriteString(paneName, "P_SBBase_03");
+    WriteString(paneName2, "P_SBBase_04");
     for (uint32_t i = 0; i < count; ++i) {
         MemoryInline::FlatWrite32(nameTable + 4 * i, MemoryInline::FlatRead32(names + 4 * i));
         MemoryInline::FlatWrite32(indexTable + 4 * i, MemoryInline::FlatRead32(indices + 4 * i));
@@ -129,9 +151,13 @@ void RegisterGroupsWithOptions(CpuContext* ctx) {
     for (uint32_t i = 0; i < 4; ++i) {
         MemoryInline::FlatWrite32(nameTable + 4 * (count + i), groupName);
         MemoryInline::FlatWrite32(indexTable + 4 * (count + i), anims[i]);
+        MemoryInline::FlatWrite32(nameTable + 4 * (count + 4 + i), groupName2);
+        MemoryInline::FlatWrite32(indexTable + 4 * (count + 4 + i), anims[i]);
     }
     MemoryInline::FlatWrite32(paneNameTable, paneName);
+    MemoryInline::FlatWrite32(paneNameTable + 4, paneName2);
     MemoryInline::FlatWrite32(paneOut, 0);
+    MemoryInline::FlatWrite32(paneOut + 4, 0);
 
     const uint32_t calleeSp = scratch - 0x40u;
     MemoryInline::FlatWrite32(calleeSp, sp); // back chain
@@ -139,14 +165,15 @@ void RegisterGroupsWithOptions(CpuContext* ctx) {
     ctx->gpr[3] = lyt;
     ctx->gpr[4] = nameTable;
     ctx->gpr[5] = indexTable;
-    ctx->gpr[6] = count + 4;
+    ctx->gpr[6] = count + 8;
     InvokeDirectCpu<NSMBW_VA(0x800C91E0u)>(ctx);
     ctx->gpr[3] = lyt;
     ctx->gpr[4] = paneNameTable;
     ctx->gpr[5] = paneOut;
-    ctx->gpr[6] = 1;
+    ctx->gpr[6] = 2;
     InvokeDirectCpu<NSMBW_VA(0x800C8F30u)>(ctx);
     g_optionsPane = MemoryInline::FlatRead32(paneOut);
+    g_restartPane = MemoryInline::FlatRead32(paneOut + 4);
     ctx->gpr[1] = sp;
 }
 
@@ -228,6 +255,8 @@ extern "C" void NsmbwPausewindowSelectCursorSetup_8015AD70(CpuContext* MKW_RESTR
     uint32_t pane = 0;
     if (button == kOptionsButton) {
         pane = g_optionsPane;
+    } else if (button == kRestartButton) {
+        pane = g_restartPane;
     } else {
         // PANE_IDX_TBL = {P_SBBase_00, P_SBBase_02} = {0, 1}.
         pane = MemoryInline::FlatRead32(self + kPictures + 4 * (button != 0 ? 1u : 0u));
@@ -249,7 +278,10 @@ extern "C" void NsmbwPausewindowOpenAnime_8015AEC0(CpuContext* MKW_RESTRICT ctx)
     AllAnimeEndSetup(ctx, lyt);
     ReverseAnimeStartSetup(ctx, lyt, OnAnim(0));
     ReverseAnimeStartSetup(ctx, lyt, OnAnim(1));
-    if (NsmbwPauseMenuHasOptions()) ReverseAnimeStartSetup(ctx, lyt, OnAnim(kOptionsButton));
+    if (NsmbwPauseMenuHasOptions()) {
+        ReverseAnimeStartSetup(ctx, lyt, OnAnim(kOptionsButton));
+        ReverseAnimeStartSetup(ctx, lyt, OnAnim(kRestartButton));
+    }
     AnimeStartSetup(ctx, lyt, 0 /* ANIM_IN_WINDOW */, false);
 }
 PPC_NATIVE_OVERRIDE_VOID(8015AEC0, NsmbwPausewindowOpenAnime_8015AEC0, (CpuContext* ctx), (ctx));
@@ -269,12 +301,15 @@ extern "C" void NsmbwPausewindowButtonChange_8015AFB0(CpuContext* MKW_RESTRICT c
 PPC_NATIVE_OVERRIDE_VOID(8015AFB0, NsmbwPausewindowButtonChange_8015AFB0, (CpuContext* ctx), (ctx));
 
 // initializeState_HitAnimeEndWait. Options never gets here (the handler opens the menu instead),
-// but the index is still right if it ever does.
+// but the index is still right if it ever does. A Restart press reaches it as Continue (mNextButton
+// 0, so the game closes the window and unpauses as for Continue) and plays Restart's own animation.
 extern "C" void NsmbwPausewindowHitAnime_8015B170(CpuContext* MKW_RESTRICT ctx)
 {
     const uint32_t self = ctx->gpr[3];
     MemoryInline::FlatWrite8(self + kIsAnimating, 1);
-    AnimeStartSetup(ctx, self + kLayout, HitAnim(MemoryInline::FlatRead32(self + kNextButton)), false);
+    const uint32_t button = g_restartHit ? kRestartButton : MemoryInline::FlatRead32(self + kNextButton);
+    g_restartHit = false;
+    AnimeStartSetup(ctx, self + kLayout, HitAnim(button), false);
 }
 PPC_NATIVE_OVERRIDE_VOID(8015B170, NsmbwPausewindowHitAnime_8015B170, (CpuContext* ctx), (ctx));
 
@@ -285,10 +320,13 @@ extern "C" void NsmbwPauseCursorMove_800D0CF0(CpuContext* MKW_RESTRICT ctx)
     const uint32_t self = ctx->gpr[3];
     const int32_t target = static_cast<int32_t>(ctx->gpr[4]);
     const uint32_t current = MemoryInline::FlatRead32(self + 8);
+    // Continue, Options, Restart, Exit in screen order; Restart only in a normal course (the
+    // practice restart needs one), otherwise the cursor steps over it.
     const bool options = NsmbwPauseMenuHasOptions();
-    const uint32_t order3[3] = {0, kOptionsButton, 1}, order2[2] = {0, 1};
-    const uint32_t* order = options ? order3 : order2;
-    const int32_t n = options ? 3 : 2;
+    const bool restart = options && NsmbwInNormalCourse();
+    const uint32_t order4[4] = {0, kOptionsButton, kRestartButton, 1}, order3[3] = {0, kOptionsButton, 1}, order2[2] = {0, 1};
+    const uint32_t* order = restart ? order4 : options ? order3 : order2;
+    const int32_t n = restart ? 4 : options ? 3 : 2;
     int32_t pos = 0;
     for (int32_t i = 0; i < n; ++i) {
         if (order[i] == current) pos = i;
@@ -314,6 +352,11 @@ PPC_NATIVE_OVERRIDE_VOID(800D0CF0, NsmbwPauseCursorMove_800D0CF0, (CpuContext* c
 
 extern "C" void NsmbwPausewindowCreate_8015A750(CpuContext* MKW_RESTRICT ctx)
 {
+    // A new pause window is never the one a Restart was pressed in: release the handler lock here.
+    // Comparing window addresses was not enough - the restarted course's window was allocated at
+    // the old one's address, the lock still matched, and the pause menu ignored all input after a
+    // restart (developer report, 2026-12-02).
+    g_restartLockedWindow = 0;
     uint32_t cr0_0 = 0;
 
     uint32_t r0 = ctx->gpr[0];
@@ -1246,6 +1289,24 @@ loc_800D0E74:
         StartOptions(ctx);
         goto loc_800D0F1C;
     }
+    // EDIT: a press on Restart: the decide sound and Restart's hit animation, then the restart starts
+    // at once with the window still open and the game still paused (nsmbw_practice.cpp); its circle
+    // wipe closes over the paused screen. The window is never closed: the scene change deletes it
+    // with the course. (Until 2026-12-02 the press went on as Continue and the restart waited for
+    // the unpause, so ~0.35 s of the course showed between the window closing and the wipe.)
+    if (r0 == kRestartButton && NsmbwPauseMenuHasOptions()) {
+        const uint32_t window = MemoryInline::FlatRead32(kPausewindowInstance);
+        ctx->gpr[1] = r1;
+        ctx->gpr[3] = MemoryInline::FlatRead32(kSndAudioMgr);
+        ctx->gpr[4] = 121; // SE_SYS_DECIDE
+        ctx->gpr[5] = 1;
+        InvokeDirectCpu<NSMBW_VA(0x801954C0u)>(ctx);
+        MemoryInline::FlatWrite8(window + kIsAnimating, 1);
+        AnimeStartSetup(ctx, window + kLayout, kRestartHit, false);
+        g_restartLockedWindow = window;
+        NsmbwRequestCourseRestartNow();
+        goto loc_800D0F1C;
+    }
     SetCRResident(cr, xer, 0, static_cast<int32_t>(r0), static_cast<int32_t>(1));
 }
 
@@ -1525,6 +1586,10 @@ loc_800D0F1C:
 extern "C" void NsmbwPauseInput_800D0DA0(CpuContext* MKW_RESTRICT ctx)
 {
     if (Step(ctx)) return;
+    if (g_restartLockedWindow != 0) {
+        if (MemoryInline::FlatRead32(kPausewindowInstance) == g_restartLockedWindow) return;
+        g_restartLockedWindow = 0; // the window is gone (no pause window, or another one)
+    }
     NsmbwPauseInputBody(ctx);
 }
 PPC_NATIVE_OVERRIDE_VOID(800D0DA0, NsmbwPauseInput_800D0DA0, (CpuContext* ctx), (ctx));

@@ -27,7 +27,8 @@ std::string GamepadGlyphFor(uint32_t wpadBit);
 std::string KeyGlyphFor(uint32_t wpadBit);
 // The same for player 1's menu action `action` ("confirm", "back"), whatever the context: the
 // options menu's prompts, so they show the keys the game's own menus show.
-std::string MenuPromptGlyph(const char* action, bool key);
+// `context` = Options for the options menu's own actions ("tab_prev", "tab_next").
+std::string MenuPromptGlyph(const char* action, bool key, Context context = Context::Menu);
 // The menu action ("confirm", "back", "a", ...) a gamepad button (SDL_GamepadButton, on the pad
 // with that SDL_JoystickID; the bindings of the player that pad drives) or a key (SDL_Scancode,
 // player 1's bindings) is bound to; empty when unbound. The options menu's Select / Back follow it.
@@ -58,10 +59,10 @@ int ControllerChoiceIndex(uint32_t chan); // into ControllerChoices(chan)
 void SetControllerChoice(uint32_t chan, const std::string& id);
 
 // Motion tilt (rolling a controller with an accelerometer tilts the remote; see GyroTiltLocked in
-// nsmbw_controls.cpp): the roll in degrees that tilts fully, 0 = off. The options menu sets every
-// player at once; nsmbw_controls.ini keeps a value per player ("gyro_tilt").
+// nsmbw_controls.cpp): the roll in degrees that tilts fully, 0 = off. Per player (the options
+// menu's Input tab since 2026-11-30); nsmbw_controls.ini keeps it as "gyro_tilt".
 int GyroTiltRange(uint32_t player);
-void SetGyroTiltRange(int degrees); // all players; 0 = off, else clamped to 10..90
+void SetGyroTiltRange(uint32_t player, int degrees); // 0 = off, else clamped to 10..90
 // Whether the pad driving `player` has an accelerometer (false for keyboard / Xbox pads / none).
 bool HasMotionSensor(uint32_t player);
 

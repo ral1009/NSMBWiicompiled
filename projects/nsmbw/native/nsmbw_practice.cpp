@@ -13,12 +13,36 @@
 // demo (initializeState_DemoGoal below). Castle / tower / airship ends have no goal pole: there the
 // timer keeps running until the scene changes (not handled yet).
 //
-// Restart course. Re-enters the current course the way the world map enters one: dInfo_c::startGame
-// (0x800BB7D0, member of dInfo_c::m_instance 0x8042A25C) with dInfo_c::m_startGameInfo (0x80315E90)
-// as the argument, which copies the info onto itself and requests the course-intro scene. First
-// dCyuukan_c::clear (0x8008EDB0) on dInfo_c::mCyuukan (+0x8, d_info.hpp) so the course starts from
-// the beginning: dCyuukan_c::courseIN keeps a checkpoint taken in the same course (d_cyuukan.cpp).
-// Runs only once nothing is paused (the F10 menu that asked for it has finished closing).
+// Restart (the pause window's Restart button): the course starts again from its beginning with its
+// music from the start, straight from the course - no world map and no "World 1-1 / lives" screen
+// (developer, 2026-11-30). Three steps, on the game thread once nothing is paused:
+//   1. Stop the course music the way the goal pole does: daPyDemoMng_c::stopBgmGoalDemo
+//      (0x8005B810, translated body) is SndSceneMgr::fn_8019be60(SndSceneMgr::sInstance, 1)
+//      (0x8019BE60, instance at 0x8042A788). The first restart left the music running: going
+//      course -> course intro -> course with the same song never restarted it (developer report),
+//      and a version that went through the world map to reset it was turned down.
+//   2. dScCrsin_c::m_isDispOff (0x8042A490) = 1: the course-intro scene shows nothing, as for the
+//      game's own restarts (dScRestartCrsin_c::startTitle / reStartPeachCastle set it).
+//   3. dCyuukan_c::clear (0x8008EDB0) on dInfo_c::mCyuukan (+0x8) so it starts from the beginning,
+//      not a checkpoint, then dFader_c::setFader(FADER_CIRCLE_MIDDLE) (0x800B0DB0) for the circle
+//      wipe (developer request) and dInfo_c::startGame (0x800BB7D0, member of dInfo_c::m_instance
+//      0x8042A25C) with dInfo_c::m_startGameInfo (0x80315E90), the way the map enters a course.
+// Player input is held at nothing from the Restart press until the course is back
+// (NsmbwRestartBlocksInput, read by nsmbw_controls.cpp).
+//
+// Everything goes back to how it was when the course was entered (developer request): coins, lives,
+// score, power-ups, star coins. When a course is entered (not after a restart, not through a pipe)
+// this copies
+//   - the current save slot's in-memory data, dMj2dGame_c (0x980 bytes; current slot =
+//     dSaveMng_c::m_instance 0x8042A320 + 0x6C0 + slot * 0x980, slot = s8 at +38, as
+//     dSaveMng_c::getSaveGame 0x800E0470 computes it): the coin, life, power-up and item counts per
+//     player, the score, the star coins and Super Guide death counts (d_mj2d_data.hpp);
+//   - daPyMng_c's mPlayerMode / mCreateItem / mRest (0x80355170 / 0x80355180 / 0x80355190, 4 words
+//     each), m_star_time / m_star_count (0x80429F90 / 0x80429F98, 4 halfwords each);
+//   - dScStage_c::mCollectionCoin (0x803744B0, 3 words: who took each star coin).
+// After a restart they are written back once the course intro (profile 7) has started: by then the
+// old course's players are deleted, and dAcPy_c::setSceneChangeInfo (run as each is deleted) has
+// already written their current power-up into daPyMng_c, which the copy then replaces.
 #include "nsmbw_va.h"  // NSMBW_VA / NSMBW_FUNC: guest addresses are PAL rev 1, mapped per version
 #include <atomic>
 #include <cstdint>
@@ -43,12 +67,41 @@ constexpr uint32_t kGameModeAddr = kStartGameInfo + 8u;
 constexpr uint32_t kInfoInstance = NSMBW_VA(0x8042A25Cu);   // dInfo_c::m_instance
 constexpr uint32_t kCyuukanClear = NSMBW_VA(0x8008EDB0u);   // dCyuukan_c::clear
 constexpr uint32_t kStartGame = NSMBW_VA(0x800BB7D0u);      // dInfo_c::startGame
+constexpr uint32_t kSndSceneMgrInstance = NSMBW_VA(0x8042A788u); // SndSceneMgr::sInstance
+constexpr uint32_t kSndStopBgm = NSMBW_VA(0x8019BE60u);           // SndSceneMgr::fn_8019be60
+constexpr uint32_t kCrsinDispOff = NSMBW_VA(0x8042A490u);         // dScCrsin_c::m_isDispOff
+constexpr uint32_t kSetFader = NSMBW_VA(0x800B0DB0u);             // dFader_c::setFader
+constexpr uint32_t kFaderCircleMiddle = 1; // nsmbw-va: not an address
+constexpr uint32_t kSaveMngInstance = NSMBW_VA(0x8042A320u);      // dSaveMng_c::m_instance
+constexpr uint32_t kSaveGameSize = 0x980;
+// The state put back by a restart: {address, bytes}.
+struct Region {
+    uint32_t addr;
+    uint32_t size;
+};
+constexpr Region kPlayerState[] = {
+    {NSMBW_VA(0x80355170u), 16}, // daPyMng_c::mPlayerMode
+    {NSMBW_VA(0x80355180u), 16}, // daPyMng_c::mCreateItem
+    {NSMBW_VA(0x80355190u), 16}, // daPyMng_c::mRest
+    {NSMBW_VA(0x80429F90u), 8},  // daPyMng_c::m_star_time
+    {NSMBW_VA(0x80429F98u), 8},  // daPyMng_c::m_star_count
+    {NSMBW_VA(0x803744B0u), 12}, // dScStage_c::mCollectionCoin
+    // The counters the course itself changes (the save slot above only gets them when the course
+    // ends): per-character coins, summed by 0x80060200 for the coin counter (not named in the
+    // decomp; written right after mRest), and the score that daPyMng_c::addScore (0x80060690)
+    // adds to at r13-23008.
+    {NSMBW_VA(0x803551A0u), 16}, // coins, by PLAYER_TYPE_e
+    {NSMBW_VA(0x80429FA0u), 4},  // score
+};
+constexpr uint32_t kProfileCourseIntro = 7;
 constexpr uint32_t kProfileStage = 5;
 
 std::atomic<uint32_t> g_frames{0};
 std::atomic<bool> g_timing{false};   // a course timer exists (shown)
 std::atomic<bool> g_finished{false}; // stopped at the goal pole
 std::atomic<bool> g_restartRequested{false};
+// Set by the pause window's Restart: restart on the next tick even though the game is paused.
+std::atomic<bool> g_restartWhilePaused{false};
 bool g_wasInCourse = false;
 uint32_t g_lastExe = 0;
 
@@ -62,18 +115,85 @@ bool InNormalCourse() {
     return g_nsmbwCurrentSceneProfile == kProfileStage && Memory::TryRead32(kGameModeAddr, mode) && mode == 0;
 }
 
+// The course-entry copy (see the header) and where the save slot was.
+uint8_t g_saveCopy[kSaveGameSize];
+uint8_t g_playerCopy[128];
+uint32_t g_saveCopyAddr = 0;
+bool g_haveCopy = false;
+bool g_restartInProgress = false; // from the Restart press until the course is back
+bool g_restorePending = false;    // restore when the course intro starts
+
+// The coin counter's value: the four per-character counts, as 0x80060200 adds them.
+uint32_t TotalCoins() {
+    uint32_t sum = 0;
+    for (uint32_t i = 0; i < 4; ++i) sum += Memory::Read32(kPlayerState[6].addr + 4 * i);
+    return sum;
+}
+
+uint32_t CurrentSaveGame() {
+    uint32_t mng = 0;
+    if (!Memory::TryRead32(kSaveMngInstance, mng) || mng == 0) return 0;
+    const int32_t slot = static_cast<int8_t>(Memory::Read8(mng + 38));
+    return mng + 0x6C0u + static_cast<uint32_t>(slot) * kSaveGameSize;
+}
+
+constexpr uint32_t PlayerStateBytes() {
+    uint32_t n = 0;
+    for (const Region& r : kPlayerState) n += r.size;
+    return n;
+}
+static_assert(PlayerStateBytes() <= sizeof(g_playerCopy), "g_playerCopy too small");
+
+void CopyCourseEntryState() {
+    g_saveCopyAddr = CurrentSaveGame();
+    if (g_saveCopyAddr == 0) return;
+    for (uint32_t i = 0; i < kSaveGameSize; ++i) g_saveCopy[i] = Memory::Read8(g_saveCopyAddr + i);
+    uint32_t o = 0;
+    for (const Region& r : kPlayerState) {
+        for (uint32_t i = 0; i < r.size; ++i) g_playerCopy[o++] = Memory::Read8(r.addr + i);
+    }
+    g_haveCopy = true;
+}
+
+void RestoreCourseEntryState() {
+    if (!g_haveCopy || g_saveCopyAddr != CurrentSaveGame()) return;
+    uint32_t changed = 0;
+    for (uint32_t i = 0; i < kSaveGameSize; ++i) {
+        if (Memory::Read8(g_saveCopyAddr + i) != g_saveCopy[i]) ++changed;
+        Memory::Write8(g_saveCopyAddr + i, g_saveCopy[i]);
+    }
+    const uint32_t livesBefore = Memory::Read32(kPlayerState[2].addr);
+    const uint32_t coinsBefore = TotalCoins(), scoreBefore = Memory::Read32(kPlayerState[7].addr);
+    uint32_t o = 0;
+    for (const Region& r : kPlayerState) {
+        for (uint32_t i = 0; i < r.size; ++i) Memory::Write8(r.addr + i, g_playerCopy[o++]);
+    }
+    if (Log()) std::fprintf(stderr, "[nsmbw][practice] restart: course-entry state restored (%u save-slot bytes had changed; P1 lives %u -> %u; coins %u -> %u; score %u -> %u)\n",
+                            changed, livesBefore, Memory::Read32(kPlayerState[2].addr), coinsBefore, TotalCoins(),
+                            scoreBefore, Memory::Read32(kPlayerState[7].addr));
+}
+
 void Restart() {
-    uint32_t info = 0;
+    uint32_t info = 0, snd = 0;
     if (!Memory::TryRead32(kInfoInstance, info) || info == 0) return;
     CpuContext* ctx = CurrentCpuContext();
     const CpuContext saved = *ctx;
+    if (Memory::TryRead32(kSndSceneMgrInstance, snd) && snd != 0) {
+        ctx->gpr[3] = snd;
+        ctx->gpr[4] = 1;
+        InvokeDirectCpu<kSndStopBgm>(ctx);
+    }
+    Memory::Write8(kCrsinDispOff, 1);
     ctx->gpr[3] = info + 0x8u; // &dInfo_c::mCyuukan
     InvokeDirectCpu<kCyuukanClear>(ctx);
+    ctx->gpr[3] = kFaderCircleMiddle;
+    InvokeDirectCpu<kSetFader>(ctx);
+    g_restorePending = true;
     ctx->gpr[3] = info;
     ctx->gpr[4] = kStartGameInfo;
     InvokeDirectCpu<kStartGame>(ctx);
     *ctx = saved;
-    if (Log()) std::fprintf(stderr, "[nsmbw][practice] restart: startGame(course %u-%u) at tick %u\n",
+    if (Log()) std::fprintf(stderr, "[nsmbw][practice] restart: music stopped, startGame(course %u-%u) at tick %u\n",
                             Memory::Read8(kStartGameInfo + 12) + 1u, Memory::Read8(kStartGameInfo + 13) + 1u,
                             g_nsmbwCurrentViTick);
 }
@@ -83,9 +203,20 @@ extern "C" uint32_t NsmbwLevelTimerFrames() { return g_frames; }
 extern "C" bool NsmbwLevelTimerActive() { return g_timing; }
 extern "C" bool NsmbwLevelTimerFinished() { return g_finished; }
 extern "C" bool NsmbwInNormalCourse() { return InNormalCourse(); }
+// True from a Restart press until the course is back: nsmbw_controls.cpp then reports no buttons
+// and no tilt for every player.
+extern "C" bool NsmbwRestartBlocksInput() { return g_restartInProgress; }
+
+extern "C" void NsmbwRequestCourseRestart();
+extern "C" void NsmbwRequestCourseRestartNow() {
+    g_restartWhilePaused = true;
+    NsmbwRequestCourseRestart();
+}
+
 extern "C" void NsmbwRequestCourseRestart() {
     g_restartRequested = true;
-    if (Log()) std::fprintf(stderr, "[nsmbw][practice] restart requested\n");
+    g_restartInProgress = true;
+    if (Log()) std::fprintf(stderr, "[nsmbw][practice] restart requested at tick %u\n", g_nsmbwCurrentViTick);
 }
 
 // Every frame, from the VI pump (nsmbw_tick_read_pump.cpp).
@@ -94,13 +225,37 @@ extern "C" void NsmbwPracticeTick() {
     Memory::TryRead32(kExeFrameAddr, exe);
     Memory::TryRead32(kGameStopAddr, stop);
     const bool inCourse = InNormalCourse();
+    if (g_restorePending && g_nsmbwCurrentSceneProfile == kProfileCourseIntro) {
+        g_restorePending = false;
+        RestoreCourseEntryState();
+    }
+    // NSMBW_DEBUG_RESTART_GIFT=1 (test only): 60 ticks into a course entered from the map, adds 7
+    // coins to player 1's character and 1000 to the score, so a Restart has something to undo.
+    static const bool gift = std::getenv("NSMBW_DEBUG_RESTART_GIFT") != nullptr;
+    static uint32_t giftAt = 0;
+    if (gift && giftAt != 0 && inCourse && g_nsmbwCurrentViTick >= giftAt) {
+        giftAt = 0;
+        const uint32_t type = Memory::Read32(NSMBW_VA(0x80355160u)); // daPyMng_c::mPlayerType[0]
+        const uint32_t coin = kPlayerState[6].addr + 4 * (type & 3);
+        Memory::Write32(coin, Memory::Read32(coin) + 7);
+        Memory::Write32(kPlayerState[7].addr, Memory::Read32(kPlayerState[7].addr) + 1000);
+        if (Log()) std::fprintf(stderr, "[nsmbw][practice] test gift: coins now %u, score %u\n", TotalCoins(),
+                                Memory::Read32(kPlayerState[7].addr));
+    }
     if (inCourse && !g_wasInCourse) {
+        if (gift && !g_restartInProgress) giftAt = g_nsmbwCurrentViTick + 60;
+        // A course entered from the map (or the title): copy what a restart puts back. After a
+        // restart the copy from the first entry stays.
+        if (!g_restartInProgress) CopyCourseEntryState();
+        g_restartInProgress = false;
         g_frames = 0;
         g_finished = false;
         g_timing = true;
-        if (Log()) std::fprintf(stderr, "[nsmbw][practice] timer start: course %u-%u, tick %u\n",
+        // intro-hidden: dScCrsin_c::m_isDispOff when the course begins (Restart sets it; checks
+        // that the course intro clears it again, so a later entry from the map shows its screen).
+        if (Log()) std::fprintf(stderr, "[nsmbw][practice] timer start: course %u-%u, tick %u, intro-hidden %u, game-stop 0x%X\n",
                                 Memory::Read8(kStartGameInfo + 12) + 1u, Memory::Read8(kStartGameInfo + 13) + 1u,
-                                g_nsmbwCurrentViTick);
+                                g_nsmbwCurrentViTick, Memory::Read8(kCrsinDispOff), stop);
     } else if (inCourse && !g_finished && !(stop & kGameStopPauseMask)) {
         g_frames += exe - g_lastExe;
     }
@@ -129,8 +284,10 @@ extern "C" void NsmbwPracticeTick() {
     if (g_restartRequested) {
         if (!inCourse) {
             g_restartRequested = false; // asked outside a course: nothing to restart
-        } else if (!(stop & kGameStopPauseMask)) {
+            g_restartInProgress = false;
+        } else if (!(stop & kGameStopPauseMask) || g_restartWhilePaused) {
             g_restartRequested = false;
+            g_restartWhilePaused = false;
             Restart();
         }
     }

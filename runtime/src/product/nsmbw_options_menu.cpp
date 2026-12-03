@@ -56,15 +56,51 @@ using nsmbw_menu_text::T;
 
 constexpr draw::Color kNumberTop = Rgb(255, 255, 0), kNumberBottom = Rgb(20, 220, 0); // T_worldNum_00
 // Gameplay (2026-11-30) is last so the other tabs keep their indices (NSMBW_OPTIONS_MENU_TEST_TAB).
-constexpr std::array<const char*, 5> kTabs = {"Graphics", "Audio", "Controls", "System", "Gameplay"};
-constexpr std::array<float, 5> kRowY = {50, 20, -10, -40, -70};
-// A tab with six rows (System, since the title-screen biome, 2026-11-29) packs them 25 apart in the
-// same band: a selected button (21 drawn 1.13x, ~24 high) then just clears its neighbours.
-constexpr std::array<float, 6> kRowY6 = {52, 27, 2, -23, -48, -73};
-float RowY(size_t row, size_t rows) { return rows > kRowY.size() ? kRowY6[row] : kRowY[row]; }
-constexpr int kControlsTab = 2;
+// Tab order and names (developer, 2026-11-30: Gameplay, Input, Graphics, Audio, System; Controls
+// renamed Input). NSMBW_OPTIONS_MENU_TEST_TAB counts in this order.
+constexpr std::array<const char*, 5> kTabs = {"Gameplay", "Input", "Graphics", "Audio", "System"};
+enum TabId { kGameplayTab, kInputTab, kGraphicsTab, kAudioTab, kSystemTab };
 
-enum class Kind { Picker, Toggle, Slider, Player, Action };
+// One grid for every row (artifact "NSMBW Menu Polish", 2026-11-30): a label at the content's left
+// edge and one control box at its right edge, the same size on every row and tab, so the cursor
+// never jumps sideways. Until then each row kind centred its button at its own x (pickers 150,
+// toggles 106 / 196, actions 150, sliders 128, players 126 + 242), the selected button grew 1.13x,
+// and a six-row tab packed rows 25 apart instead of 30: the "buttons in random places" report.
+// Five rows show at once, 30 apart as before; a tab with more scrolls (developer: "don't squeeze").
+constexpr int kRowsShown = 5;
+float RowY(int k) { return 50.0f - 30.0f * float(k); }
+
+// The window grows with the game's picture on an ultrawide screen (developer request): 588 units
+// at 16:9, up to 778 at 21:9. It follows the running aspect ratio, not the display, so a 16:9
+// picture pillarboxed in a 21:9 window keeps the 16:9 window. Labels stay at the window's left
+// edge; the control box widens from 202 to 280 units and stays at its right edge.
+struct Layout {
+    float hw;        // half the window's width
+    float left;      // label x (left-aligned)
+    float right;     // content's right edge: control box end, prompts' right end
+    float bx0, bx1;  // control box
+    float sep;       // half the width of the separator lines
+    float tabs;      // tab bar width
+    float bcx() const { return (bx0 + bx1) / 2; }
+};
+Layout MakeLayout(const draw::Canvas& c) {
+    const auto& aspect = RuntimeConfigFile::RunningAspect();
+    const float picture = aspect.fourThree || aspect.den == 0 ? 304.0f : 171.0f * float(aspect.num) / float(aspect.den);
+    const float hw = std::clamp(std::min(picture, c.HalfWidthUnits()) - 10.0f, 294.0f, 389.0f);
+    const float boxW = 202.0f + (hw - 294.0f) * (78.0f / 95.0f);
+    Layout l;
+    l.hw = hw;
+    l.left = -(hw - 32);
+    l.right = hw - 32;
+    l.bx0 = l.right - boxW;
+    l.bx1 = l.right;
+    l.sep = hw - 24;
+    l.tabs = 2 * hw - 76;
+    return l;
+}
+
+// Link: a row that opens another screen (System > Mods).
+enum class Kind { Picker, Toggle, Slider, Player, Action, Link };
 
 struct Row {
     std::string label;
@@ -75,7 +111,6 @@ struct Row {
     std::function<bool(int)> allowed; // Picker: options that may be chosen (all when empty)
     std::string note;                 // shown under the rows when it matters (a restart, no controller)
     bool dim = false; // Player: no controller
-    bool wide = false; // Picker: as wide as a Player row's controller + Rebind (51..276)
 };
 
 struct State {
@@ -90,7 +125,11 @@ struct State {
     float afterPressAt = 0;
     int tab = 0;
     std::array<int, kTabs.size()> focus{};
-    bool rebindFocused = false; // Controls: cursor on Rebind rather than the controller
+    std::array<int, kTabs.size()> scroll{}; // first row shown on each tab
+    // Input tab (2026-11-30, developer's layout): the players as a list on the left, the chosen
+    // player's settings on the right. inputOnRight = the cursor is on those settings.
+    int inputPlayer = 0;
+    bool inputOnRight = false;
     // After closing, input stays blocked until the key or button that closed the menu is released,
     // so the press can't reach the game (Esc is also "pause" in a course).
     SDL_Scancode heldKey = SDL_SCANCODE_UNKNOWN;
@@ -105,12 +144,13 @@ struct State {
 void LogMenu(const char* what, const char* why); // below
 void Close(const char* why);                     // below (Gameplay > Restart course closes the menu)
 void OpenMods(bool fromOptions);                 // below (System > Mods)
+void OpenBindings(uint32_t player);              // below (Input > Buttons)
 std::string ModsRunningNote();                   // below
 
 std::vector<Row> BuildRows(int tab) {
     std::vector<Row> rows;
     switch (tab) {
-    case 0: {
+    case kGraphicsTab: {
         rows.push_back({T("Display mode"), Kind::Picker, {T("Windowed"), T("Borderless"), T("Fullscreen")}, settings::DisplayMode(),
                         [](int v) { settings::SetDisplayMode(v); }});
         Row res{T("Resolution"), Kind::Picker};
@@ -141,14 +181,20 @@ std::vector<Row> BuildRows(int tab) {
         aspect.set = [](int v) { settings::SetAspectIndex(v); };
         aspect.note = T("Applies after a restart");
         rows.push_back(std::move(aspect));
-        rows.push_back({T("Frame interpolation"), Kind::Picker, {T("Off"), "120 fps", "180 fps", "240 fps", T("Match display")}, settings::FrameInterpolation(),
-                        [](int v) { settings::SetFrameInterpolation(v); }});
-        rows.push_back({T("HD texture pack"), Kind::Toggle, {}, settings::HdTextures() ? 1 : 0,
+        // "Frame interpolation" is labelled by what it sets (2026-11-30): the game's own 60 fps, or a
+        // higher rate with the frames in between interpolated.
+        rows.push_back({T("Frame rate"), Kind::Picker, {"60 fps", "120 fps", "180 fps", "240 fps", T("Match display")}, settings::FrameInterpolation(),
+                        [](int v) { settings::SetFrameInterpolation(v); }, {},
+                        T("Above 60 fps, frames in between are interpolated")});
+        rows.push_back({T("HD textures"), Kind::Toggle, {}, settings::HdTextures() ? 1 : 0,
                         [](int v) { settings::SetHdTextures(v != 0); }, {},
                         settings::HdTexturesNeedRestart() ? T("Applies after a restart") : ""});
+        // Moved here from System (2026-11-30): it changes how the picture looks.
+        rows.push_back({T("Copy filter"), Kind::Toggle, {}, settings::CopyFilterDisabled() ? 0 : 1,
+                        [](int v) { settings::SetCopyFilterDisabled(v == 0); }});
         break;
     }
-    case 1: {
+    case kAudioTab: {
         using V = settings_overlay::settings::Volume;
         const auto slider = [&](const char* label, V v) {
             rows.push_back({T(label), Kind::Slider, {}, settings::GetVolume(v), [v](int p) { settings::SetVolume(v, p); }});
@@ -161,9 +207,14 @@ std::vector<Row> BuildRows(int tab) {
         slider("Menu sounds", V::Ui);
         break;
     }
-    case kControlsTab: {
-        for (uint32_t p = 0; p < 4; ++p) {
-            Row r{Fmt(T("Player %d"), int(p + 1)), Kind::Player};
+    case kInputTab: {
+        // The chosen player's settings (the list of players is drawn by DrawInputTab).
+        const uint32_t p = uint32_t(std::clamp(g.inputPlayer, 0, 3));
+        const std::string name = nsmbw_controls::PlayerControllerName(p);
+        const bool hasController = !name.empty();
+        const std::string using_ = hasController ? Fmt(T("Using: %s"), name.c_str()) : std::string(T("No controller for this player"));
+        {
+            Row r{T("Controller"), Kind::Picker};
             const auto choices = nsmbw_controls::ControllerChoices(p);
             std::vector<std::string> ids;
             for (const auto& choice : choices) {
@@ -172,13 +223,47 @@ std::vector<Row> BuildRows(int tab) {
             }
             r.value = nsmbw_controls::ControllerChoiceIndex(p);
             r.set = [p, ids](int v) { nsmbw_controls::SetControllerChoice(p, ids[size_t(v)]); };
-            const std::string name = nsmbw_controls::PlayerControllerName(p);
-            r.dim = name.empty();
-            r.note = name.empty() ? std::string(T("No controller for this player")) : Fmt(T("Using: %s"), name.c_str());
+            r.note = using_;
             rows.push_back(std::move(r));
         }
-        // Which button pictures the game's prompts use. Any style can be picked with or without
-        // that controller; one that matches a connected pad is labelled "(connected)".
+        // Motion tilt (nsmbw_controls.cpp GyroTiltLocked), per player: roll a controller that has an
+        // accelerometer to tilt the remote. Sensitivity is the roll that tilts fully: High 30
+        // degrees, Medium 45, Low 60. Read only (dimmed) when this player's device has no sensor.
+        {
+            static constexpr int kRanges[] = {0, 60, 45, 30};
+            Row motion{T("Motion tilt"), Kind::Picker, {T("Off"), T("Low"), T("Medium"), T("High")}};
+            const int range = nsmbw_controls::GyroTiltRange(p);
+            motion.value = 0;
+            if (range > 0) { // nearest choice to a hand-edited value
+                motion.value = 1;
+                for (int i = 2; i < 4; ++i) {
+                    if (std::abs(kRanges[i] - range) < std::abs(kRanges[motion.value] - range)) motion.value = i;
+                }
+            }
+            if (nsmbw_controls::HasMotionSensor(p)) {
+                motion.set = [p](int v) { nsmbw_controls::SetGyroTiltRange(p, kRanges[std::clamp(v, 0, 3)]); };
+                motion.note = T("Roll the controller to tilt platforms");
+            } else {
+                motion.dim = true;
+                motion.note = T("This controller has no motion sensor");
+            }
+            rows.push_back(std::move(motion));
+        }
+        // This player's bindings (the Player N buttons screen), after the button's press animation.
+        {
+            Row rebind{T("Buttons"), Kind::Action, {T("Rebind")}};
+            rebind.set = [p](int) {
+                g.afterPress = [p] { OpenBindings(p); };
+                g.afterPressAt = draw::Now() + 8;
+            };
+            // Open with no controller too (developer, 2026-11-30): bindings are saved per player, so
+            // they can be set up before a controller is connected.
+            rebind.note = T("Change this player's buttons");
+            rows.push_back(std::move(rebind));
+        }
+        // Which button pictures the game's prompts use. One style for everyone: the game draws each
+        // prompt from one shared texture, which nsmbw_button_glyphs paints. Any style can be picked
+        // with or without that controller; one that matches a connected pad is "(connected)".
         Row prompts{T("Button prompts"), Kind::Picker};
         for (int i = 0; i < nsmbw_button_glyphs::ChoiceCount(); ++i) {
             // "<style> (connected)": both parts translated.
@@ -189,32 +274,13 @@ std::vector<Row> BuildRows(int tab) {
             if (connected) label.resize(label.size() - kConnected.size());
             prompts.options.push_back(std::string(T(label.c_str())) + (connected ? T(kConnected.c_str()) : ""));
         }
-        prompts.wide = true;
         prompts.value = nsmbw_button_glyphs::ChoiceIndex();
         prompts.set = [](int v) { nsmbw_button_glyphs::SetChoice(v); };
+        prompts.note = T("Same for every player");
         rows.push_back(std::move(prompts));
-        // Motion tilt (nsmbw_controls.cpp GyroTiltLocked): roll a controller that has an
-        // accelerometer to tilt the remote. Sensitivity is the roll that tilts fully: High 30
-        // degrees, Medium 45, Low 60. Sets every player; the sixth row (RowY packs six).
-        {
-            static constexpr int kRanges[] = {0, 60, 45, 30};
-            Row motion{T("Motion tilt"), Kind::Picker, {T("Off"), T("Low"), T("Medium"), T("High")}};
-            const int range = nsmbw_controls::GyroTiltRange(0);
-            motion.value = 0;
-            if (range > 0) { // nearest choice to a hand-edited value
-                motion.value = 1;
-                for (int i = 2; i < 4; ++i) {
-                    if (std::abs(kRanges[i] - range) < std::abs(kRanges[motion.value] - range)) motion.value = i;
-                }
-            }
-            motion.set = [](int v) { nsmbw_controls::SetGyroTiltRange(kRanges[std::clamp(v, 0, 3)]); };
-            motion.note = nsmbw_controls::HasMotionSensor(0) ? T("Roll the controller to tilt platforms")
-                                                             : T("Player 1's controller has no motion sensor");
-            rows.push_back(std::move(motion));
-        }
         break;
     }
-    default: {
+    case kSystemTab: {
         // The game reads its language through SCGetLanguage (nsmbw_sc_language.cpp) and loads that
         // language's folder as scenes start, so a change applies after a restart. Only the languages
         // the disc has are listed; a disc with one language (or an unknown layout) shows no row.
@@ -239,7 +305,7 @@ std::vector<Row> BuildRows(int tab) {
         // Riivolution mods (2026-11-30): opens the Mods screen (also its own key, F9 by default).
         // The note says what this run is using, which is what was enabled when the game started.
         {
-            Row row{T("Mods"), Kind::Action, {T("Open")}};
+            Row row{T("Mods"), Kind::Link, {T("Open")}};
             row.set = [](int) {
                 g.afterPress = [] { OpenMods(true); };
                 g.afterPressAt = draw::Now() + 8;
@@ -248,11 +314,9 @@ std::vector<Row> BuildRows(int tab) {
             rows.push_back(std::move(row));
         }
         rows.push_back({T("Show FPS"), Kind::Toggle, {}, settings::ShowFps() ? 1 : 0, [](int v) { settings::SetShowFps(v != 0); }});
-        rows.push_back({T("Copy filter"), Kind::Toggle, {}, settings::CopyFilterDisabled() ? 0 : 1,
-                        [](int v) { settings::SetCopyFilterDisabled(v == 0); }});
         // Quit game (developer request, 2026-11-29; the title's + + is the other way out). Exits the
         // way the window's close button does (ExitForAuroraWindowClose): nothing is saved, so progress
-        // since the last save is lost, which the note says. Last row: the tab holds five.
+        // since the last save is lost, which the note says. Last row.
         {
             Row quit{T("Quit game"), Kind::Action, {g.quitArmed ? T("Confirm") : T("Quit")}};
             quit.set = [](int) {
@@ -275,51 +339,36 @@ std::vector<Row> BuildRows(int tab) {
         // NSMBW (nsmbw_runtime_shims.cpp), so the switch would do nothing.
         break;
     }
-    case 4: {
-        // Changes to how the game plays (2026-11-30; Power-up freeze moved here from System, which was
-        // full). Each applies from the next time it matters, so none needs a note about restarting.
+    case kGameplayTab: {
+        // Changes to how the game plays (2026-11-30). Each applies from the next time it matters, so
+        // none needs a note about restarting. Order: the two assists, co-op, the two practice
+        // counters. Restart course moved to the pause menu (nsmbw_pause_options.cpp).
+        // A death takes no life (nsmbw_infinite_lives.cpp, the decRest override).
+        rows.push_back({T("Infinite lives"), Kind::Toggle, {}, settings::InfiniteLives() ? 1 : 0,
+                        [](int v) { settings::SetInfiniteLives(v != 0); }, {},
+                        T("On: losing a life doesn't lower your lives")});
         // On = the game's own freeze while a player grows or shrinks; off = the level keeps moving,
         // as the game itself does when its "player game stop" flag is clear (nsmbw_power_up_freeze.cpp).
         rows.push_back({T("Power-up freeze"), Kind::Toggle, {}, settings::PowerUpFreeze() ? 1 : 0,
                         [](int v) { settings::SetPowerUpFreeze(v != 0); }, {},
                         T("Off: the level keeps moving while Mario changes size")});
-        // A death takes no life (nsmbw_infinite_lives.cpp, the decRest override).
-        rows.push_back({T("Infinite lives"), Kind::Toggle, {}, settings::InfiniteLives() ? 1 : 0,
-                        [](int v) { settings::SetInfiniteLives(v != 0); }, {},
-                        T("On: losing a life doesn't lower your lives")});
-        // "Deaths N" in a course, counted per course (nsmbw_death_counter.cpp).
-        rows.push_back({T("Death counter"), Kind::Toggle, {}, settings::DeathCounter() ? 1 : 0,
-                        [](int v) { settings::SetDeathCounter(v != 0); }, {},
-                        T("Counts deaths on the current course")});
         // Off: co-op players pass through each other (nsmbw_player_collision.cpp, a copy of
         // dAcPy_c::ccCallBack).
         rows.push_back({T("Player collision"), Kind::Toggle, {}, settings::PlayerCollision() ? 1 : 0,
                         [](int v) { settings::SetPlayerCollision(v != 0); }, {},
                         T("Off: players pass through each other")});
+        // "Deaths N" in a course, counted per course (nsmbw_death_counter.cpp).
+        rows.push_back({T("Death counter"), Kind::Toggle, {}, settings::DeathCounter() ? 1 : 0,
+                        [](int v) { settings::SetDeathCounter(v != 0); }, {},
+                        T("Counts deaths on the current course")});
         // Game-frame timer in a course (nsmbw_level_timer.cpp; counted in nsmbw_practice.cpp).
         rows.push_back({T("Level timer"), Kind::Toggle, {}, settings::LevelTimer() ? 1 : 0,
                         [](int v) { settings::SetLevelTimer(v != 0); }, {},
                         T("Stops at the goal pole")});
-        // Restart course: closes the menu, then the game thread re-enters the course from its start
-        // once nothing is paused (nsmbw_practice.cpp). Outside a course it does nothing, which the
-        // note says. Polish later: a pause-menu button; opened from the pause window, the restart
-        // waits until that window is closed too.
-        {
-            Row restart{T("Restart course"), Kind::Action, {T("Restart")}};
-            const bool inCourse = NsmbwInNormalCourse();
-            restart.set = [inCourse](int) {
-                if (!inCourse) return;
-                NsmbwRequestCourseRestart();
-                Close("restart course");
-            };
-            restart.note = inCourse ? T("Starts the course again from the beginning") : T("Only in a course");
-            restart.dim = !inCourse;
-            rows.push_back(std::move(restart));
-        }
         break;
     }
+    default: break;
     }
-    if (rows.size() > kRowY6.size()) rows.resize(kRowY6.size());
     return rows;
 }
 
@@ -424,6 +473,17 @@ void LogMenu(const char* what, const char* why) {
 
 enum class Screen { Options, Bindings, Mods };
 Screen g_screen = Screen::Options;
+// Mouse events since the last frame (HandleEvents fills it, Draw's HandleMouse acts on it).
+struct MouseInput {
+    bool moved = false;
+    bool click = false;
+    bool back = false;
+    float wheel = 0;
+} g_mouse;
+// NSMBW_OPTIONS_MENU_TEST_CLICK (RunScriptedOpenClose): a click at this layout point instead of
+// the pointer, so a test can press any control without moving the real mouse.
+bool g_testClick = false;
+ImVec2 g_testClickAt{};
 
 // The bindings screen ("Player N buttons"), opened by a player's Rebind button.
 using nsmbw_controls::Context;
@@ -501,7 +561,7 @@ void OpenBindings(uint32_t player) {
 // apply after a restart, which the note says. Installing and removing mods needs a folder picker
 // and stays in the launcher. Opened by its own key (the "mods" binding, F9) or System > Mods.
 namespace mods = nsmbw_mod_config;
-constexpr int kModRowsShown = 6;
+constexpr int kModRowsShown = kRowsShown;
 // Two columns (developer's layout, 2026-11-30): the installed mods as a vertical list on the left,
 // the hovered mod's settings on the right. Up / down on the list change which mod the right side
 // shows; Select (or right) moves the cursor into its settings, Back returns it to the list.
@@ -634,7 +694,11 @@ void Change(int dx, bool select) {
             g.pressPending = select;
         }
         return;
-    case Kind::Action:
+    case Kind::Action: case Kind::Link:
+        if (r.dim) {
+            if (select) Play(kSndInvalid);
+            return;
+        }
         if (r.set && select) {
             Play(kSndDecide);
             g.pressPending = true;
@@ -657,26 +721,18 @@ void Change(int dx, bool select) {
         }
         return;
     case Kind::Player: {
-        // On the controller: left / right choose, Select moves to Rebind. On Rebind: left moves
-        // back, Select opens the bindings screen.
-        if (g.rebindFocused) {
-            if (select) {
-                if (r.dim) {
-                    Play(kSndInvalid);
-                } else {
-                    // The game's order: the button's press animation, then the next window.
-                    Play(kSndDecide);
-                    g.pressPending = true;
-                    g.afterPress = [player = uint32_t(f)] { OpenBindings(player); };
-                    g.afterPressAt = draw::Now() + 8;
-                }
-            } else if (dx < 0) {
-                g.rebindFocused = false;
-                Play(kSndCursor);
+        // Left / right choose the controller; Select opens this player's bindings. (Until
+        // 2026-11-30 Select moved the cursor to a second stop on Rebind; one stop per row now.)
+        if (select) {
+            if (r.dim) {
+                Play(kSndInvalid);
+            } else {
+                // The game's order: the button's press animation, then the next window.
+                Play(kSndDecide);
+                g.pressPending = true;
+                g.afterPress = [player = uint32_t(f)] { OpenBindings(player); };
+                g.afterPressAt = draw::Now() + 8;
             }
-        } else if (select) {
-            g.rebindFocused = true;
-            Play(kSndCursor);
         } else if (r.set && r.options.size() > 1) {
             const int n = int(r.options.size());
             r.set(((r.value + dx) % n + n) % n);
@@ -690,22 +746,54 @@ void Change(int dx, bool select) {
 void Move(int dy) {
     const int n = int(BuildRows(g.tab).size());
     if (n == 0) return;
+    // Stops at the first and last row (no wrap), scrolling the page as it goes.
     int& f = g.focus[size_t(g.tab)];
-    f = ((f + dy) % n + n) % n;
+    const int next = std::clamp(f + dy, 0, n - 1);
+    if (next == f) return;
+    f = next;
     g.quitArmed = false;
-    if (n > 1) Play(kSndCursor);
+    Play(kSndCursor);
 }
 
 void SwitchTab(int d) {
     const int n = int(kTabs.size());
     g.tab = ((g.tab + d) % n + n) % n;
-    g.rebindFocused = false;
     g.quitArmed = false;
     Play(kSndCursor);
 }
 
 // Returns true when the command closed the menu.
 bool OptionsCommand(Cmd cmd, const char* why) {
+    // Input tab: Up / Down pick a player; Right or Select go into that player's settings, Back (or
+    // Left on the Buttons row) comes back to the list.
+    if (g.tab == kInputTab && !g.inputOnRight) {
+        switch (cmd) {
+        case Cmd::Up: case Cmd::Down: {
+            const int p = std::clamp(g.inputPlayer + (cmd == Cmd::Down ? 1 : -1), 0, 3);
+            if (p != g.inputPlayer) {
+                g.inputPlayer = p;
+                Play(kSndCursor);
+            }
+            return false;
+        }
+        case Cmd::Right: case Cmd::Select:
+            g.inputOnRight = true;
+            g.focus[kInputTab] = 0;
+            g.scroll[kInputTab] = 0;
+            Play(cmd == Cmd::Select ? kSndDecide : kSndCursor);
+            return false;
+        case Cmd::Left: return false;
+        default: break;
+        }
+    } else if (g.tab == kInputTab) {
+        const std::vector<Row> rows = BuildRows(kInputTab);
+        const int f = std::clamp(g.focus[kInputTab], 0, int(rows.size()) - 1);
+        if (cmd == Cmd::Back || (cmd == Cmd::Left && rows[size_t(f)].kind == Kind::Action)) {
+            g.inputOnRight = false;
+            Play(kSndBack);
+            return false;
+        }
+    }
     switch (cmd) {
     case Cmd::Up: Move(-1); break;
     case Cmd::Down: Move(1); break;
@@ -973,6 +1061,12 @@ void HandleEvents(const AuroraEvent* events) noexcept {
             continue;
         }
         switch (e.type) {
+        case SDL_EVENT_MOUSE_MOTION: g_mouse.moved = true; break;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            if (e.button.button == SDL_BUTTON_LEFT) g_mouse.click = true;
+            else if (e.button.button == SDL_BUTTON_RIGHT) g_mouse.back = true;
+            break;
+        case SDL_EVENT_MOUSE_WHEEL: g_mouse.wheel += e.wheel.y; break;
         case SDL_EVENT_KEY_DOWN: OnKey(e.key); break;
         case SDL_EVENT_GAMEPAD_BUTTON_DOWN: OnButton(e.gbutton); break;
         case SDL_EVENT_GAMEPAD_AXIS_MOTION: OnAxis(e.gaxis); break;
@@ -988,184 +1082,458 @@ struct Prompt {
     std::string word;
     std::string pad; // SDL position name of the controller button
     std::string key; // keyboard key name
+    Cmd cmd = Cmd::Select; // what a click on the prompt does
+    std::string pad2, key2; // a second glyph (Tabs: previous / next)
 };
 // Select / Back show the game's own menu bindings (confirm = 2, back = 1), the keys its menus show.
-Prompt MenuPrompt(const char* word, const char* action) {
-    return {word, nsmbw_controls::MenuPromptGlyph(action, false), nsmbw_controls::MenuPromptGlyph(action, true)};
+Prompt MenuPrompt(const char* word, const char* action, Cmd cmd) {
+    return {word, nsmbw_controls::MenuPromptGlyph(action, false), nsmbw_controls::MenuPromptGlyph(action, true), cmd};
+}
+// LB / RB (Q / E by default): the options menu's own tab bindings.
+Prompt TabsPrompt() {
+    using nsmbw_controls::MenuPromptGlyph;
+    return {T("Tabs"), MenuPromptGlyph("tab_prev", false, Context::Options), MenuPromptGlyph("tab_prev", true, Context::Options),
+            Cmd::TabNext, MenuPromptGlyph("tab_next", false, Context::Options), MenuPromptGlyph("tab_next", true, Context::Options)};
 }
 
 // The prompts' row: inside the window's bottom edge (the frame starts at -162).
 constexpr float kPromptY = -136;
+// Options and Mods: the yellow note gets its own line under the rows and the prompts sit below it.
+// On one line a long note ran into the prompts once Tabs joined them (2026-11-30 screenshots).
+constexpr float kNoteY = -113, kOptionsPromptY = -141;
 
-// Prompts at the bottom right, glyph then word, laid out from the right edge (last one first).
-void DrawPrompts(const draw::Canvas& c, float y, std::initializer_list<Prompt> prompts) {
-    float x = 262;
-    for (auto it = std::rbegin(prompts); it != std::rend(prompts); ++it) {
-        x -= c.Text(it->word, x, y, 17, {.align = Align::Right, .outline = true}) + 14;
-        if (const ImTextureID tex = nsmbw_button_glyphs::PromptTexture(it->pad.c_str(), it->key.c_str());
-            tex != ImTextureID{}) {
-            c.Image(tex, x, y, 24);
-        }
-        x -= 22;
+// ---- Mouse (2026-11-30) ---------------------------------------------------------------------------
+// Every button can be clicked (developer request). Each frame's drawing records where its controls
+// are (layout units) and what a click there does; the next frame's mouse handling reads that list.
+// Pointing at a row selects it, as the cursor keys would; the wheel scrolls; a right click is Back.
+// settings_overlay already hides the pointer a few seconds after the mouse stops moving.
+enum class HitKind { Row, Step, Set, Rebind, Activate, Slider, Tab, Prompt, ScrollBy, ScrollTrack, Mod, BindSlot, BindTab, PlayerItem };
+struct Hit {
+    float x0, y0, x1, y1;
+    HitKind kind;
+    int index = 0;  // row, tab, mod or binding row
+    int value = 0;  // Step: -1 / +1; Set: the toggle value; ScrollBy: rows; BindSlot: the slot
+    float a = 0, b = 0; // Slider: the bar's x range; ScrollTrack: its y range (top, bottom)
+    Cmd cmd = Cmd::Select; // Prompt
+};
+std::vector<Hit> g_hits;
+void AddHit(float cx, float cy, float w, float h, HitKind kind, int index = 0, int value = 0) {
+    g_hits.push_back({cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2, kind, index, value});
+}
+
+// Last drawn hit under p; later hits (a row's own controls) win over earlier ones (the whole row).
+const Hit* HitAt(ImVec2 p) {
+    for (auto it = g_hits.rbegin(); it != g_hits.rend(); ++it) {
+        if (p.x >= it->x0 && p.x <= it->x1 && p.y >= it->y0 && p.y <= it->y1) return &*it;
+    }
+    return nullptr;
+}
+
+// Options rows: the scroll keeps the selected row on the page; scrolling moves the selection with
+// it when it would leave the page.
+void KeepVisible(int& focus, int& scroll, int n) {
+    focus = n == 0 ? 0 : std::clamp(focus, 0, n - 1);
+    if (focus < scroll) scroll = focus;
+    if (focus >= scroll + kRowsShown) scroll = focus - kRowsShown + 1;
+    scroll = std::clamp(scroll, 0, std::max(0, n - kRowsShown));
+}
+void ScrollList(int& focus, int& scroll, int n, int d) {
+    const int s = std::clamp(scroll + d, 0, std::max(0, n - kRowsShown));
+    if (s == scroll) return;
+    scroll = s;
+    focus = std::clamp(focus, s, s + kRowsShown - 1);
+    Play(kSndCursor);
+}
+void ScrollCurrent(int d) {
+    if (g_screen == Screen::Options) {
+        ScrollList(g.focus[size_t(g.tab)], g.scroll[size_t(g.tab)], int(BuildRows(g.tab).size()), d);
+    } else if (g_screen == Screen::Mods) {
+        if (g_mods.onRight) ScrollList(g_mods.row, g_mods.scroll, int(BuildModRows().size()), d);
+        else ModsMoveMod(d);
+    } else if (g_screen == Screen::Bindings) {
+        Dispatch(d > 0 ? Cmd::Down : Cmd::Up, "wheel");
     }
 }
 
-// labelX / labelSize: the Mods screen draws its rows in a right-hand column (2026-11-30).
-void DrawRow(const draw::Canvas& c, const Row& r, float y, bool focused, float labelX = -262, float labelSize = 22) {
-    c.Label(r.label, labelX, y, labelSize, Align::Left, false, focused ? draw::kWhite : Rgb(225, 235, 225));
+void HoverHit(const Hit& h) {
+    if (g_screen == Screen::Options) {
+        if (h.kind == HitKind::Tab || h.kind == HitKind::Prompt || h.kind == HitKind::ScrollBy || h.kind == HitKind::ScrollTrack) return;
+        if (h.kind == HitKind::PlayerItem) {
+            if (g.inputPlayer != h.index || g.inputOnRight) {
+                g.inputPlayer = h.index;
+                g.inputOnRight = false;
+                Play(kSndCursor);
+            }
+            return;
+        }
+        if (g.tab == kInputTab) g.inputOnRight = true;
+        int& f = g.focus[size_t(g.tab)];
+        if (f != h.index) {
+            f = h.index;
+            g.quitArmed = false;
+            Play(kSndCursor);
+        }
+    } else if (g_screen == Screen::Mods) {
+        if (h.kind == HitKind::Mod) {
+            if (g_mods.tab != h.index || g_mods.onRight) {
+                if (g_mods.tab != h.index) g_mods.row = g_mods.scroll = 0;
+                g_mods.tab = h.index;
+                g_mods.onRight = false;
+                Play(kSndCursor);
+            }
+        } else if (h.kind != HitKind::Prompt && h.kind != HitKind::ScrollBy && h.kind != HitKind::ScrollTrack) {
+            if (!g_mods.onRight || g_mods.row != h.index) {
+                g_mods.onRight = true;
+                g_mods.row = h.index;
+                Play(kSndCursor);
+            }
+        }
+    } else if (g_screen == Screen::Bindings && h.kind == HitKind::BindSlot) {
+        if (g_bind.row != h.index || g_bind.slot != h.value) {
+            g_bind.row = h.index;
+            g_bind.slot = h.value;
+            Play(kSndCursor);
+        }
+    }
+}
+
+void ClickHit(const Hit& h, ImVec2 p) {
+    HoverHit(h);
+    const bool mods = g_screen == Screen::Mods;
+    switch (h.kind) {
+    case HitKind::Row: break; // the label: selecting the row is enough
+    case HitKind::Step:
+        if (mods) ModsChange(h.value, false);
+        else Change(h.value, false);
+        break;
+    case HitKind::Set: { // a toggle's On or Off: flips only when it isn't already that value
+        const std::vector<Row> rows = mods ? BuildModRows() : BuildRows(g.tab);
+        if (h.index < int(rows.size()) && (rows[size_t(h.index)].value != 0) != (h.value != 0)) {
+            if (mods) ModsChange(1, true);
+            else Change(1, true);
+        }
+        break;
+    }
+    case HitKind::Rebind: case HitKind::Activate:
+        if (mods) ModsChange(1, true);
+        else Change(1, true);
+        break;
+    case HitKind::Slider: {
+        std::vector<Row> rows = BuildRows(g.tab);
+        if (h.index >= int(rows.size()) || !rows[size_t(h.index)].set) break;
+        const int v = int(std::lround(std::clamp((p.x - h.a) / (h.b - h.a), 0.0f, 1.0f) * 20.0f)) * 5;
+        if (v != rows[size_t(h.index)].value) {
+            rows[size_t(h.index)].set(v);
+            Play(kSndCursor);
+        }
+        break;
+    }
+    case HitKind::Tab:
+        if (h.index != g.tab) {
+            g.tab = h.index;
+            g.quitArmed = false;
+            Play(kSndCursor);
+        }
+        break;
+    case HitKind::BindTab:
+        if (h.index != g_bind.tab) {
+            g_bind.tab = h.index;
+            g_bind.row = g_bind.scroll = 0;
+            Play(kSndCursor);
+        }
+        break;
+    case HitKind::Prompt: Dispatch(h.cmd, "click"); break;
+    case HitKind::ScrollBy: ScrollCurrent(h.value); break;
+    case HitKind::ScrollTrack: {
+        const int n = mods ? int(BuildModRows().size()) : int(BuildRows(g.tab).size());
+        int& focus = mods ? g_mods.row : g.focus[size_t(g.tab)];
+        int& scroll = mods ? g_mods.scroll : g.scroll[size_t(g.tab)];
+        const float frac = std::clamp((h.a - p.y) / (h.a - h.b), 0.0f, 1.0f);
+        ScrollList(focus, scroll, n, int(std::lround(frac * float(std::max(0, n - kRowsShown)))) - scroll);
+        break;
+    }
+    case HitKind::Mod: ModsEnterSettings(true); break;
+    case HitKind::PlayerItem: Dispatch(Cmd::Select, "click"); break;
+    case HitKind::BindSlot: Dispatch(Cmd::Select, "click"); break;
+    }
+}
+
+void HandleMouse(const draw::Canvas& c) {
+    const MouseInput m = g_mouse;
+    g_mouse = {};
+    if (g.closing || g.afterPress || g_bind.capturing || draw::Now() - g.openedAt < draw::kWindowFrames) return;
+    const ImVec2 p = g_testClick ? g_testClickAt : c.Units(ImGui::GetIO().MousePos);
+    g_testClick = false;
+    const Hit* h = HitAt(p);
+    if (h != nullptr && (m.moved || m.click)) HoverHit(*h);
+    if (m.wheel != 0) ScrollCurrent(m.wheel > 0 ? -1 : 1);
+    if (m.click && h != nullptr) ClickHit(*h, p);
+    if (m.back) Dispatch(Cmd::Back, "right click");
+}
+
+// Prompts at the bottom right, glyph(s) then word, laid out from `right` (last one first). Each is
+// also a button.
+void DrawPrompts(const draw::Canvas& c, float right, float y, std::initializer_list<Prompt> prompts) {
+    float x = right;
+    for (auto it = std::rbegin(prompts); it != std::rend(prompts); ++it) {
+        const float end = x;
+        x -= c.Text(it->word, x, y, 17, {.align = Align::Right, .outline = true}) + 14;
+        for (const auto& [pad, key] : {std::pair{it->pad2, it->key2}, std::pair{it->pad, it->key}}) {
+            if (pad.empty() && key.empty()) continue;
+            if (const ImTextureID tex = nsmbw_button_glyphs::PromptTexture(pad.c_str(), key.c_str()); tex != ImTextureID{}) {
+                c.Image(tex, x, y, 24);
+                x -= 25;
+            }
+        }
+        g_hits.push_back({x + 10, y - 12, end + 2, y + 12, HitKind::Prompt, 0, 0, 0, 0, it->cmd});
+        x += 3;
+    }
+}
+
+// Grid buttons are drawn at the size asked for, selected or not: this canvas draws an unselected
+// button at 1/1.13 of its width (shrinkOthers) and noGrow keeps a selected one there too, so the
+// width and height asked of Button are 1.13x. Press() is keyed by that same width.
+constexpr float kGridH = 21.0f, kGrow = 1.13f;
+void GridButton(const draw::Canvas& c, std::string_view text, float cx, float y, float w, bool on, bool dim = false,
+                float size = 17) {
+    c.Button(text, cx, y, w * kGrow, kGridH * kGrow, on, size, dim, true, true);
+}
+void GridPress(const draw::Canvas& c, float cx, float y, float w) { c.Press(cx, y, w * kGrow); }
+
+// A label that fits before the control box: a long one is drawn smaller rather than into the box.
+void RowLabel(const draw::Canvas& c, const std::string& text, float x, float y, float size, float maxW, bool focused) {
+    const float w = c.Measure(text, size);
+    if (w > maxW && w > 0) size *= maxW / w;
+    c.Label(text, x, y, size, Align::Left, false, focused ? draw::kWhite : Rgb(225, 235, 225));
+}
+
+// Text size for a value that must leave room for the < > arrows inside its button.
+float FitSize(const draw::Canvas& c, const std::string& text, float maxW, float size = 17) {
+    const float w = c.Measure(text, size);
+    return w > maxW && w > 0 ? size * maxW / w : size;
+}
+
+// One row: label at labelX, control box at the layout's box. `index` is the row's number for clicks.
+void DrawRow(const draw::Canvas& c, const Layout& L, const Row& r, int index, float y, bool focused, float labelX,
+             float labelSize = 22) {
+    const float boxW = L.bx1 - L.bx0, bw = boxW - 8, cx = L.bcx();
+    AddHit((labelX + L.right) / 2, y, L.right - labelX + 8, 30, HitKind::Row, index);
+    RowLabel(c, r.label, labelX, y, labelSize, L.bx0 - labelX - 10, focused);
+    const std::string& text = r.options.empty() ? std::string() : r.options[size_t(std::clamp(r.value, 0, int(r.options.size()) - 1))];
+    float cursorH = 27;
     switch (r.kind) {
     case Kind::Picker: {
-        const std::string& text = r.options.empty() ? std::string() : r.options[size_t(std::clamp(r.value, 0, int(r.options.size()) - 1))];
-        // A wide picker spans the same width as a Player row (its controller button, 51..126+75,
-        // plus Rebind, to 242+34 = 276; buttons draw about 7% narrower than the width asked for, hence
-        // 242 for a 225-wide span), so the "Button prompts" row lines up with the rows above it.
-        // A selected button draws 1.13x larger, which put this row's right end, arrows and cursor
-        // past the window frame (developer screenshot, 2026-11-07). So this row is drawn at the same
-        // size selected or not, with the arrows inside its ends (negative gap) and the cursor
-        // hugging it; its edges then stay on the Player rows' span.
-        const float cx = r.wide ? 165.5f : 150, bw = r.wide ? 240.0f : 180.0f, gap = r.wide ? -22.0f : 16.0f;
-        if (focused && g.pressPending) c.Press(cx, y, bw);
-        const ImVec2 size = c.Button(text, cx, y, bw, 21, focused, 17, false, true, r.wide);
-        if (focused) {
-            if (r.set) {
-                c.Mario("<", cx - size.x / 2 - gap, y, 26, kNumberTop, kNumberBottom);
-                c.Mario(">", cx + size.x / 2 + gap, y, 26, kNumberTop, kNumberBottom);
-            }
-            c.Cursor(cx, y, size.x + (r.set && !r.wide ? 52 : 4), size.y + 4, 0.55f);
+        const bool arrows = r.set && r.options.size() > 1;
+        if (focused && g.pressPending) GridPress(c, cx, y, bw);
+        GridButton(c, text, cx, y, bw, focused, r.dim, FitSize(c, text, bw - (arrows ? 56 : 10)));
+        if (arrows) {
+            // Always shown, dimmer when the row isn't selected, so the mouse can see where to click.
+            const uint8_t a = focused ? 255 : 150;
+            const draw::Color top = Rgb(255, 255, 0, a), bottom = Rgb(20, 220, 0, a);
+            c.Mario("<", L.bx0 + 14, y, 24, top, bottom);
+            c.Mario(">", L.bx1 - 14, y, 24, top, bottom);
+            AddHit(cx, y, boxW - 56, 30, HitKind::Step, index, 1);
+            AddHit(L.bx0 + 14, y, 30, 30, HitKind::Step, index, -1);
+            AddHit(L.bx1 - 14, y, 30, 30, HitKind::Step, index, 1);
+        }
+        break;
+    }
+    case Kind::Toggle: {
+        // On and Off as the two halves of the box.
+        const float half = (boxW - 6) / 2;
+        for (int j = 0; j < 2; ++j) {
+            const bool chosen = (r.value != 0) == (j == 0);
+            const float x = L.bx0 + half / 2 + float(j) * (half + 6);
+            if (focused && chosen && g.pressPending) GridPress(c, x, y, half - 8);
+            GridButton(c, T(j == 0 ? "On" : "Off"), x, y, half - 8, chosen, !chosen);
+            AddHit(x, y, half, 30, HitKind::Set, index, j == 0 ? 1 : 0);
         }
         break;
     }
     case Kind::Player: {
-        // The controller name with the player's Rebind button right against it (the picker's frame
-        // edge, 126 + 157/2, meets Rebind's, 242 - 75/2).
-        const bool onPick = focused && !g.rebindFocused, onRebind = focused && g.rebindFocused;
-        const std::string& text = r.options.empty() ? std::string() : r.options[size_t(std::clamp(r.value, 0, int(r.options.size()) - 1))];
-        const ImVec2 size = c.Button(text, 126, y, 150, 21, onPick, 17, false, true);
-        if (onPick) c.Cursor(126, y, size.x + 4, size.y + 4, 0.55f);
-        if (onRebind && g.pressPending) c.Press(242, y, 68);
-        const ImVec2 rebind = c.Button(T("Rebind"), 242, y, 68, 21, onRebind, 17, r.dim, true);
-        if (onRebind) c.Cursor(242, y, rebind.x, rebind.y, 0.55f);
+        // The controller (left / right pick it) and this player's Rebind (Select or a click).
+        const float split = L.bx1 - 72, pcx = (L.bx0 + split) / 2, rcx = (split + 6 + L.bx1) / 2, rw = L.bx1 - split - 14;
+        GridButton(c, text, pcx, y, split - L.bx0 - 8, focused, false, FitSize(c, text, split - L.bx0 - 16, 15));
+        if (focused && g.pressPending) GridPress(c, rcx, y, rw);
+        GridButton(c, T("Rebind"), rcx, y, rw, false, r.dim, 15);
+        AddHit(pcx, y, split - L.bx0, 30, HitKind::Step, index, 1);
+        AddHit(rcx, y, rw + 8, 30, HitKind::Rebind, index);
         break;
     }
-    case Kind::Toggle:
-        for (int j = 0; j < 2; ++j) {
-            const bool chosen = (r.value != 0) == (j == 0);
-            const float x = 106 + j * 90.0f;
-            if (focused && chosen && g.pressPending) c.Press(x, y, 80);
-            const ImVec2 size = c.Button(T(j == 0 ? "On" : "Off"), x, y, 80, 21, chosen, 17, !chosen);
-            if (focused && chosen) c.Cursor(x, y, size.x, size.y, 0.55f);
-        }
-        break;
-    case Kind::Action: {
-        const std::string& text = r.options.empty() ? std::string() : r.options[0];
-        if (focused && g.pressPending) c.Press(150, y, 160);
-        const ImVec2 size = c.Button(text, 150, y, 160, 21, focused, 17, false, true); // 160: selected (1.13x) it spans the toggles above
-        if (focused) c.Cursor(150, y, size.x + 4, size.y + 4, 0.55f);
+    case Kind::Action: case Kind::Link: {
+        if (focused && g.pressPending) GridPress(c, cx, y, bw);
+        GridButton(c, text, cx, y, bw, focused, r.dim); // no > on a Link row (developer, 2026-11-30)
+        AddHit(cx, y, boxW, 30, HitKind::Activate, index);
         break;
     }
     case Kind::Slider: {
-        const float cx = 128, w = 190, h = 14, pct = float(std::clamp(r.value, 0, 100)), fw = w * pct / 100;
-        c.Rect(cx, y, w, h, Rgb(0, 0, 0, 150), Rgb(0, 0, 0, 150));
+        // The bar and its number share the box; the number is right-aligned at the box's end.
+        const float x1 = L.bx1 - 52, sx = (L.bx0 + x1) / 2, w = x1 - L.bx0 - 6, h = 14, pct = float(std::clamp(r.value, 0, 100)), fw = w * pct / 100;
+        c.Rect(sx, y, w, h, Rgb(0, 0, 0, 150), Rgb(0, 0, 0, 150));
         if (fw > 0) {
-            c.Rect(cx - w / 2 + fw / 2, y, fw, h, focused ? Rgb(0, 150, 70) : Rgb(140, 220, 90),
+            c.Rect(sx - w / 2 + fw / 2, y, fw, h, focused ? Rgb(0, 150, 70) : Rgb(140, 220, 90),
                    focused ? Rgb(240, 255, 50) : Rgb(255, 250, 128));
         }
-        c.Window4(cx, y, w + 5, h + 6, 8);
-        c.Mario(std::to_string(r.value), 258, y, 26, kNumberTop, kNumberBottom);
-        if (focused) c.Cursor(cx, y, w + 6, h + 10, 0.55f);
+        c.Window4(sx, y, w + 5, h + 6, 8);
+        c.Mario(std::to_string(r.value), L.bx1, y, 26, kNumberTop, kNumberBottom, Align::Right);
+        Hit hit{sx - w / 2 - 4, y - 15, sx + w / 2 + 4, y + 15, HitKind::Slider, index};
+        hit.a = sx - w / 2;
+        hit.b = sx + w / 2;
+        g_hits.push_back(hit);
+        cursorH = 24;
         break;
     }
     }
+    if (focused) c.Cursor(cx, y, boxW + 4, cursorH, 0.55f);
 }
 
-void DrawOptions(const draw::Canvas& c) {
-    c.Mario(T("Options"), 0, 132, 40);
-    constexpr float span = 512, step = span / kTabs.size();
-    for (size_t i = 0; i < kTabs.size(); ++i) {
-        c.Button(T(kTabs[i]), -span / 2 + step * (float(i) + 0.5f), 94, step - 12, 30, int(i) == g.tab, 19);
+// A scroll bar at the right of the rows when a list has more than five: arrows at its ends and the
+// track between them, all clickable.
+void DrawScrollBar(const draw::Canvas& c, const Layout& L, int n, int scroll) {
+    if (n <= kRowsShown) return;
+    const float x = L.right + 15, top = 62, bottom = -82, trackTop = top - 10, trackBottom = bottom + 10;
+    const float len = trackTop - trackBottom, maxScroll = float(n - kRowsShown);
+    const draw::Color edge = Rgb(17, 45, 17);
+    c.Arrow(x, top, 10, true, scroll > 0 ? Rgb(255, 255, 0) : Rgb(255, 255, 0, 90), edge);
+    c.Arrow(x, bottom, 10, false, scroll < n - kRowsShown ? Rgb(255, 255, 0) : Rgb(255, 255, 0, 90), edge);
+    AddHit(x, top, 18, 16, HitKind::ScrollBy, 0, -1);
+    AddHit(x, bottom, 18, 16, HitKind::ScrollBy, 0, 1);
+    c.Rect(x, (trackTop + trackBottom) / 2, 4, len, Rgb(0, 0, 0, 130), Rgb(0, 0, 0, 130));
+    const float thumb = len * float(kRowsShown) / float(n), ty = trackTop - thumb / 2 - (len - thumb) * float(scroll) / maxScroll;
+    c.Rect(x, ty, 4, thumb, kNumberTop, kNumberBottom);
+    Hit track{x - 9, trackBottom, x + 9, trackTop, HitKind::ScrollTrack};
+    track.a = trackTop;
+    track.b = trackBottom;
+    g_hits.push_back(track);
+}
+
+void Separator(const draw::Canvas& c, const Layout& L, float y) {
+    c.Rect(0, y, 2 * L.sep, 1.5f, Rgb(255, 255, 255, 70), Rgb(255, 255, 255, 70));
+}
+
+// Input: Player 1-4 on the left (dimmed without a controller), the chosen player's rows on the
+// right, on the same control box as the other tabs. The chosen player keeps a yellow mark while the
+// cursor is on the right.
+void DrawInputTab(const draw::Canvas& c, const Layout& L, const std::vector<Row>& rows) {
+    const float listW = 140 + (L.hw - 294) * 0.75f, listX = L.left + listW / 2, divider = L.left + listW + 14,
+                rowLabelX = divider + 12;
+    for (int p = 0; p < 4; ++p) {
+        const float y = RowY(p);
+        const bool on = p == g.inputPlayer, cursor = on && !g.inputOnRight;
+        const bool none = nsmbw_controls::PlayerControllerName(uint32_t(p)).empty();
+        if (cursor && g.pressPending) GridPress(c, listX, y, listW);
+        GridButton(c, Fmt(T("Player %d"), p + 1), listX, y, listW, on, none);
+        if (cursor) c.Cursor(listX, y, listW + 4, 27, 0.55f);
+        else if (on) c.Rect(listX + listW / 2 + 9, y, 3, 18, Rgb(255, 255, 80, 230), Rgb(255, 255, 80, 230));
+        AddHit(listX, y, listW + 8, 30, HitKind::PlayerItem, p);
     }
-    c.Rect(0, 70, 540, 1.5f, Rgb(255, 255, 255, 70), Rgb(255, 255, 255, 70));
+    c.Rect(divider, -10, 1.5f, 150, Rgb(255, 255, 255, 70), Rgb(255, 255, 255, 70));
+    const int f = std::clamp(g.focus[kInputTab], 0, int(rows.size()) - 1);
+    for (int i = 0; i < int(rows.size()) && i < kRowsShown; ++i) {
+        DrawRow(c, L, rows[size_t(i)], i, RowY(i), g.inputOnRight && i == f, rowLabelX, 20);
+    }
+}
+
+void DrawOptions(const draw::Canvas& c, const Layout& L) {
+    c.Mario(T("Options"), 0, 132, 40);
+    const float span = L.tabs, step = span / float(kTabs.size());
+    for (size_t i = 0; i < kTabs.size(); ++i) {
+        const float x = -span / 2 + step * (float(i) + 0.5f);
+        c.Button(T(kTabs[i]), x, 94, step - 12, 30, int(i) == g.tab, 19);
+        AddHit(x, 94, step - 12, 30, HitKind::Tab, int(i));
+    }
+    Separator(c, L, 70);
 
     const std::vector<Row> rows = BuildRows(g.tab);
+    const int n = int(rows.size());
     int& focus = g.focus[size_t(g.tab)];
-    focus = rows.empty() ? 0 : std::clamp(focus, 0, int(rows.size()) - 1);
-    for (size_t i = 0; i < rows.size(); ++i) DrawRow(c, rows[i], RowY(i, rows.size()), int(i) == focus);
+    int& scroll = g.scroll[size_t(g.tab)];
+    KeepVisible(focus, scroll, n);
+    if (g.tab == kInputTab) {
+        DrawInputTab(c, L, rows);
+    } else {
+        for (int k = 0; k < kRowsShown && scroll + k < n; ++k) {
+            const int i = scroll + k;
+            DrawRow(c, L, rows[size_t(i)], i, RowY(k), i == focus, L.left);
+        }
+        DrawScrollBar(c, L, n, scroll);
+    }
 
-    c.Rect(0, -98, 540, 1.5f, Rgb(255, 255, 255, 70), Rgb(255, 255, 255, 70));
+    Separator(c, L, -98);
     // No description lines (turned down as too long, 2026-10-29); only a note that matters, such as
     // a restart being needed.
-    if (!rows.empty() && !rows[size_t(focus)].note.empty()) {
-        c.Text(rows[size_t(focus)].note, -262, kPromptY, 16, {.white = Rgb(255, 255, 80), .align = Align::Left, .outline = true});
+    // On the Input list the note names the chosen player's controller (the Controller row's note).
+    const int noteRow = g.tab == kInputTab && !g.inputOnRight ? 0 : focus;
+    if (n > 0 && !rows[size_t(noteRow)].note.empty()) {
+        c.Text(rows[size_t(noteRow)].note, L.left, kNoteY, 16, {.white = Rgb(255, 255, 80), .align = Align::Left, .outline = true});
     }
-    DrawPrompts(c, kPromptY, {MenuPrompt(T("Select"), "confirm"), MenuPrompt(T("Back"), "back")});
+    DrawPrompts(c, L.right, kOptionsPromptY,
+                {TabsPrompt(), MenuPrompt(T("Select"), "confirm", Cmd::Select), MenuPrompt(T("Back"), "back", Cmd::Back)});
 }
 
-void DrawMods(const draw::Canvas& c) {
+void DrawMods(const draw::Canvas& c, const Layout& L) {
     c.Mario(T("Mods"), 0, 132, 40);
     const int n = int(g_mods.list.size());
     if (n == 0) {
-        c.Rect(0, 70, 540, 1.5f, Rgb(255, 255, 255, 70), Rgb(255, 255, 255, 70));
-        c.Label(T("No mods installed"), 0, 20, 22, Align::Center, false);
-        c.Text(T("Add mods in setup: hold Shift when starting"), 0, -15, 17, {.align = Align::Center, .outline = true});
-        c.Rect(0, -98, 540, 1.5f, Rgb(255, 255, 255, 70), Rgb(255, 255, 255, 70));
-        DrawPrompts(c, kPromptY, {MenuPrompt(T("Back"), "back")});
+        // How to add one (adding needs a folder picker, so it lives in the launcher's setup window).
+        Separator(c, L, 70);
+        c.Label(T("No mods installed"), 0, 40, 24, Align::Center, false);
+        c.Mario("1", -200, 4, 30, kNumberTop, kNumberBottom);
+        c.Text(T("Quit, then hold Shift while the game starts."), -180, 4, 17, {.align = Align::Left, .outline = true});
+        c.Mario("2", -200, -26, 30, kNumberTop, kNumberBottom);
+        c.Text(T("In setup, choose Mods... and then Add mod..."), -180, -26, 17, {.align = Align::Left, .outline = true});
+        Separator(c, L, -98);
+        DrawPrompts(c, L.right, kOptionsPromptY, {MenuPrompt(T("Back"), "back", Cmd::Back)});
         return;
     }
     g_mods.tab = std::clamp(g_mods.tab, 0, n - 1);
     const mods::Mod& hovered = g_mods.list[size_t(g_mods.tab)];
     const draw::TextStyle header{.white = Rgb(200, 215, 230), .outline = true};
 
-    // Column headers: how far down the list is, and the hovered mod's full name over its settings.
-    constexpr float kListX = -185, kListW = 170, kDividerX = -88, kRowLabelX = -76;
-    if (n > kModRowsShown) {
-        c.Text(Fmt(T("%d-%d of %d"), g_mods.listScroll + 1, std::min(n, g_mods.listScroll + kModRowsShown), n),
-               kListX, 88, 15, header);
+    // Left: the mods; right: the hovered mod's settings on the same row grid as the Options tabs. On
+    // 21:9 the list widens with the window, so long mod names fit.
+    const float listW = 164 + (L.hw - 294) * 0.9f, listX = L.left + listW / 2, divider = L.left + listW + 14, rowLabelX = divider + 12;
+    if (n > kRowsShown) {
+        c.Text(Fmt(T("%d-%d of %d"), g_mods.listScroll + 1, std::min(n, g_mods.listScroll + kRowsShown), n), listX, 82, 15, header);
     }
-    c.Label(Shorten(hovered.name, 30), kRowLabelX, 88, 20, Align::Left, false, draw::kWhite);
-    c.Rect(0, 70, 540, 1.5f, Rgb(255, 255, 255, 70), Rgb(255, 255, 255, 70));
-    c.Rect(kDividerX, -14, 1.5f, 150, Rgb(255, 255, 255, 70), Rgb(255, 255, 255, 70));
+    c.Label(Shorten(hovered.name, size_t(30 + (L.hw - 294) / 8)), rowLabelX, 86, 20, Align::Left, false, draw::kWhite);
+    Separator(c, L, 70);
+    c.Rect(divider, -10, 1.5f, 150, Rgb(255, 255, 255, 70), Rgb(255, 255, 255, 70));
 
-    // Left: the mods, scrolled so the hovered one shows. A mod that is off is drawn dimmed.
     if (g_mods.tab < g_mods.listScroll) g_mods.listScroll = g_mods.tab;
-    if (g_mods.tab >= g_mods.listScroll + kModRowsShown) g_mods.listScroll = g_mods.tab - kModRowsShown + 1;
-    g_mods.listScroll = std::clamp(g_mods.listScroll, 0, std::max(0, n - kModRowsShown));
-    const int listShown = std::min(n - g_mods.listScroll, kModRowsShown);
-    for (int k = 0; k < listShown; ++k) {
+    if (g_mods.tab >= g_mods.listScroll + kRowsShown) g_mods.listScroll = g_mods.tab - kRowsShown + 1;
+    g_mods.listScroll = std::clamp(g_mods.listScroll, 0, std::max(0, n - kRowsShown));
+    const size_t nameChars = size_t(18 + (L.hw - 294) / 7);
+    for (int k = 0; k < kRowsShown && g_mods.listScroll + k < n; ++k) {
         const int i = g_mods.listScroll + k;
         const mods::Mod& mod = g_mods.list[size_t(i)];
-        const float y = RowY(size_t(k), size_t(kModRowsShown));
+        const float y = RowY(k);
         const bool hover = i == g_mods.tab, cursor = hover && !g_mods.onRight;
-        if (cursor && g.pressPending) c.Press(kListX, y, kListW);
-        const ImVec2 size = c.Button(Shorten(mod.name, 19), kListX, y, kListW, 21, hover, 16, !mod.enabled, true);
-        if (cursor) c.Cursor(kListX, y, size.x + 4, size.y + 4, 0.55f);
+        if (cursor && g.pressPending) GridPress(c, listX, y, listW);
+        GridButton(c, Shorten(mod.name, nameChars), listX, y, listW, hover, !mod.enabled, 16);
+        if (cursor) c.Cursor(listX, y, listW + 4, 27, 0.55f);
+        AddHit(listX, y, listW + 8, 30, HitKind::Mod, i);
     }
 
-    // Right: the hovered mod's settings; the cursor is here only after Select.
+    // Right: the hovered mod's settings; the cursor is here after Select, Right or pointing at one.
     const std::vector<Row> rows = BuildModRows();
     const int rn = int(rows.size());
-    g_mods.row = rn == 0 ? 0 : std::clamp(g_mods.row, 0, rn - 1);
-    g_mods.scroll = std::clamp(g_mods.scroll, 0, std::max(0, rn - kModRowsShown));
-    const int visible = std::min(rn - g_mods.scroll, kModRowsShown);
-    for (int k = 0; k < visible; ++k) {
+    KeepVisible(g_mods.row, g_mods.scroll, rn);
+    for (int k = 0; k < kRowsShown && g_mods.scroll + k < rn; ++k) {
         const int i = g_mods.scroll + k;
-        DrawRow(c, rows[size_t(i)], RowY(size_t(k), size_t(kModRowsShown)), g_mods.onRight && i == g_mods.row,
-                kRowLabelX, 18);
+        DrawRow(c, L, rows[size_t(i)], i, RowY(k), g_mods.onRight && i == g_mods.row, rowLabelX, 18);
     }
-    if (rn > kModRowsShown) {
-        draw::TextStyle right = header;
-        right.align = Align::Right;
-        c.Text(Fmt(T("%d-%d of %d"), g_mods.scroll + 1, std::min(rn, g_mods.scroll + kModRowsShown), rn), 262, -88, 15, right);
-    }
+    DrawScrollBar(c, L, rn, g_mods.scroll);
 
-    c.Rect(0, -98, 540, 1.5f, Rgb(255, 255, 255, 70), Rgb(255, 255, 255, 70));
+    Separator(c, L, -98);
     std::string note;
     if (g_mods.onRight && rn > 0) note = rows[size_t(g_mods.row)].note;
     else if (!hovered.forThisGame) note = T("Not for this disc");
     else note = T("Select a mod to change its settings");
     if (!note.empty()) {
-        c.Text(note, -262, kPromptY, 16, {.white = Rgb(255, 255, 80), .align = Align::Left, .outline = true});
+        c.Text(note, L.left, kNoteY, 16, {.white = Rgb(255, 255, 80), .align = Align::Left, .outline = true});
     }
-    DrawPrompts(c, kPromptY, {MenuPrompt(T("Select"), "confirm"), MenuPrompt(T("Back"), "back")});
+    DrawPrompts(c, L.right, kOptionsPromptY, {MenuPrompt(T("Select"), "confirm", Cmd::Select), MenuPrompt(T("Back"), "back", Cmd::Back)});
 }
 
 // One control of a slot: its glyph, or its name when there's no glyph (F keys: "F10").
@@ -1216,7 +1584,9 @@ void DrawBindings(const draw::Canvas& c) {
     c.Mario(Fmt(T("Player %d buttons"), int(g_bind.player + 1)), 0, 132, 34);
     constexpr float span = 450, step = span / kBindTabs.size();
     for (size_t i = 0; i < kBindTabs.size(); ++i) {
-        c.Button(T(kBindTabs[i]), -span / 2 + step * (float(i) + 0.5f), 94, step - 12, 30, int(i) == g_bind.tab, 19);
+        const float x = -span / 2 + step * (float(i) + 0.5f);
+        c.Button(T(kBindTabs[i]), x, 94, step - 12, 30, int(i) == g_bind.tab, 19);
+        AddHit(x, 94, step - 12, 30, HitKind::BindTab, int(i));
     }
     c.Rect(0, 70, 540, 1.5f, Rgb(255, 255, 255, 70), Rgb(255, 255, 255, 70));
 
@@ -1238,13 +1608,15 @@ void DrawBindings(const draw::Canvas& c) {
         for (int s = 0; s < BindSlots(); ++s) {
             const bool key = s >= 2;
             DrawSlot(c, key ? rows[size_t(i)].keys[s - 2] : rows[size_t(i)].pads[s], key, kSlotX[s], y);
+            AddHit(kSlotX[s], y, 46, 24, HitKind::BindSlot, i, s);
             if (focusedRow && s == g_bind.slot) c.Cursor(kSlotX[s], y, 26, 22, 0.42f);
         }
     }
 
     c.Rect(0, -98, 540, 1.5f, Rgb(255, 255, 255, 70), Rgb(255, 255, 255, 70));
-    DrawPrompts(c, kPromptY, {MenuPrompt(T("Change"), "confirm"), {T("Clear"), "west", "delete"}, {T("Reset"), "north", "r"},
-                              MenuPrompt(T("Back"), "back")});
+    DrawPrompts(c, 262, kPromptY,
+                {MenuPrompt(T("Change"), "confirm", Cmd::Select), {T("Clear"), "west", "delete", Cmd::Clear},
+                 {T("Reset"), "north", "r", Cmd::Reset}, MenuPrompt(T("Back"), "back", Cmd::Back)});
 
     if (g_bind.capturing && n > 0) {
         c.FillDisplay(Rgb(0, 0, 0, 110));
@@ -1325,7 +1697,12 @@ void RunScriptedOpenClose() {
             g.tab = std::clamp(std::atoi(tab), 0, int(kTabs.size()) - 1);
         }
         // NSMBW_OPTIONS_MENU_TEST_ROW=<n> puts the cursor on that row of the tab (tests the focused look).
-        if (const char* row = std::getenv("NSMBW_OPTIONS_MENU_TEST_ROW")) g.focus[size_t(g.tab)] = std::atoi(row);
+        if (const char* row = std::getenv("NSMBW_OPTIONS_MENU_TEST_ROW")) {
+            g.focus[size_t(g.tab)] = std::atoi(row);
+            if (g.tab == kInputTab) g.inputOnRight = true;
+        }
+        // NSMBW_OPTIONS_MENU_TEST_PLAYER=<0..3>: the Input tab's chosen player.
+        if (const char* pl = std::getenv("NSMBW_OPTIONS_MENU_TEST_PLAYER")) g.inputPlayer = std::clamp(std::atoi(pl), 0, 3);
         // NSMBW_OPTIONS_MENU_TEST_SCREEN=mods opens the Mods screen as its own key does (the _TAB value
         // then picks the mod, _ROW the row).
         if (const char* s = std::getenv("NSMBW_OPTIONS_MENU_TEST_SCREEN"); s != nullptr && std::string(s) == "mods") {
@@ -1385,6 +1762,29 @@ void RunScriptedOpenClose() {
             Dispatch(keys[nextKey].second, "test");
             ++nextKey;
         }
+        // NSMBW_OPTIONS_MENU_TEST_CLICK=<t>:<x>:<y>[,...]: a left click at layout point (x, y) at
+        // those times, through the same hit test as the mouse (the pointer is not moved).
+        static std::vector<std::array<float, 3>> clicks = [] {
+            std::vector<std::array<float, 3>> v;
+            if (const char* e = std::getenv("NSMBW_OPTIONS_MENU_TEST_CLICK")) {
+                std::string s = e;
+                for (size_t pos = 0; pos < s.size();) {
+                    const size_t comma = std::min(s.find(',', pos), s.size());
+                    std::array<float, 3> c{};
+                    if (std::sscanf(s.substr(pos, comma - pos).c_str(), "%f:%f:%f", &c[0], &c[1], &c[2]) == 3) v.push_back(c);
+                    pos = comma + 1;
+                }
+            }
+            return v;
+        }();
+        static size_t nextClick = 0;
+        if (nextClick < clicks.size() && t >= clicks[nextClick][0]) {
+            g_testClick = true;
+            g_testClickAt = ImVec2(clicks[nextClick][1], clicks[nextClick][2]);
+            g_mouse.click = true;
+            LogMenu("test click", "NSMBW_OPTIONS_MENU_TEST_CLICK");
+            ++nextClick;
+        }
     } else if (step == 1 && t >= closeAt) {
         Close("test");
         step = 2;
@@ -1428,13 +1828,19 @@ void Draw() noexcept {
         zoom = std::min(zoom, draw::WindowOut(t));
     }
     const float fade = g.closing ? zoom : std::min(1.0f, (now - g.openedAt) / draw::kWindowFrames);
-    const draw::Canvas c(/*shrinkOthers=*/true, zoom); // rows and tabs are too close for grown buttons
+    // Laid out in the game picture: a 21:9 picture letterboxed in a 16:9 window fits the menu to it.
+    const auto& aspect = RuntimeConfigFile::RunningAspect();
+    const float pictureAspect = aspect.fourThree || aspect.den == 0 ? 0.0f : float(aspect.num) / float(aspect.den);
+    const draw::Canvas c(/*shrinkOthers=*/true, zoom, pictureAspect); // rows and tabs are too close for grown buttons
     if (g_screen == Screen::Options || g.closing) c.FillDisplay(Rgb(0, 0, 0, uint8_t(128 * std::clamp(fade, 0.0f, 1.0f))));
     else c.FillDisplay(Rgb(0, 0, 0, 128));
-    c.PauseWindow(0, -2, 588, 334);
+    const Layout L = MakeLayout(c);
+    HandleMouse(c); // against the controls the previous frame drew
+    g_hits.clear();
+    c.PauseWindow(0, -2, g_screen == Screen::Bindings ? 588 : 2 * L.hw, 334);
     if (g_screen == Screen::Bindings) DrawBindings(c);
-    else if (g_screen == Screen::Mods) DrawMods(c);
-    else DrawOptions(c);
+    else if (g_screen == Screen::Mods) DrawMods(c, L);
+    else DrawOptions(c, L);
     g.pressPending = false;
 }
 

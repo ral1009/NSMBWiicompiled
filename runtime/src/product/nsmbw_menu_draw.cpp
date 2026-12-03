@@ -98,12 +98,21 @@ std::vector<uint32_t> Decode(std::string_view s) {
 }
 } // namespace
 
-Canvas::Canvas(bool shrinkOthers, float zoom)
+Canvas::Canvas(bool shrinkOthers, float zoom, float pictureAspect)
     : m_list(ImGui::GetForegroundDrawList()), m_displaySize(ImGui::GetIO().DisplaySize),
       m_selectedScale(shrinkOthers ? 1.0f : 1.13f) {
     m_center = ImVec2(m_displaySize.x * 0.5f, m_displaySize.y * 0.5f);
     // 608 units across a 16:9 area: 342 units tall. The zoom scales everything about the centre.
-    m_scale = std::min(m_displaySize.x / 608.0f, m_displaySize.y / 342.0f) * zoom;
+    // A wider picture (21:9) is the largest area of that shape in the display, letterboxed when
+    // the display is narrower: 342 units tall across its height (developer screenshot, 2026-11-30:
+    // 21:9 in a 16:9 window drew the menu over the black bars at the 16:9 size).
+    ImVec2 area = m_displaySize;
+    if (pictureAspect > 16.0f / 9.0f + 0.01f && m_displaySize.y > 0) {
+        if (m_displaySize.x / m_displaySize.y < pictureAspect) area.y = m_displaySize.x / pictureAspect;
+        else area.x = m_displaySize.y * pictureAspect;
+    }
+    m_areaWidth = area.x;
+    m_scale = std::min(area.x / 608.0f, area.y / 342.0f) * zoom;
 }
 
 float Now() { return float(ImGui::GetTime() * 60.0); }
@@ -338,5 +347,16 @@ void Canvas::Image(ImTextureID texture, float cx, float cy, float size) const {
     const float s = size * m_scale;
     Quad(texture, {p.x - s / 2, p.y - s / 2}, {p.x + s / 2, p.y + s / 2}, {0, 0}, {1, 1}, kWhite, kWhite);
 }
+
+void Canvas::Arrow(float cx, float cy, float size, bool up, Color fill, Color edge) const {
+    const float h = size * m_scale * 0.5f, w = h * 1.15f;
+    const ImVec2 c = Px(cx, cy);
+    const ImVec2 tip(c.x, up ? c.y - h : c.y + h), a(c.x - w, up ? c.y + h * 0.7f : c.y - h * 0.7f),
+        b(c.x + w, up ? c.y + h * 0.7f : c.y - h * 0.7f);
+    m_list->AddTriangleFilled(tip, a, b, ToIm(fill));
+    m_list->AddTriangle(tip, a, b, ToIm(edge), std::max(1.0f, m_scale * 0.6f));
+}
+
+float Canvas::HalfWidthUnits() const { return m_areaWidth * 0.5f / m_scale; }
 
 } // namespace nsmbw_menu_draw

@@ -920,13 +920,13 @@ std::string MenuActionForKey(int scancode) {
     return "";
 }
 
-std::string MenuPromptGlyph(const char* action, bool key) {
+std::string MenuPromptGlyph(const char* action, bool key, Context context) {
     std::lock_guard lock(g_mutex);
     LoadLocked();
-    const auto& defs = ActionsFor(Context::Menu);
+    const auto& defs = ActionsFor(context);
     for (size_t i = 0; i < defs.size(); ++i) {
         if (std::strcmp(defs[i].id, action) != 0) continue;
-        const Binding& b = g_bindings[0][size_t(Context::Menu)][i];
+        const Binding& b = g_bindings[0][size_t(context)][i];
         if (const std::string* name = PromptBinding(key ? b.key : b.pad)) {
             return key ? FirstPart(*name) : GlyphNameForPad(FirstPart(*name));
         }
@@ -1294,11 +1294,11 @@ int GyroTiltRange(uint32_t player) {
     return player < kPlayers ? g_gyroRange[player] : 0;
 }
 
-void SetGyroTiltRange(int degrees) {
+void SetGyroTiltRange(uint32_t player, int degrees) {
     std::lock_guard lock(g_mutex);
     LoadLocked();
-    const int value = degrees > 0 ? std::clamp(degrees, kGyroRangeMin, kGyroRangeMax) : 0;
-    g_gyroRange.fill(value);
+    if (player >= kPlayers) return;
+    g_gyroRange[player] = degrees > 0 ? std::clamp(degrees, kGyroRangeMin, kGyroRangeMax) : 0;
     Save();
 }
 
@@ -1326,9 +1326,13 @@ extern "C" uint32_t NsmbwControlsPlayerCount() {
     return std::max(count, TestInputPlayers()); // NSMBW_TEST_INPUT's "p<N>:" players
 }
 
+// True while the pause window's Restart is under way (projects/nsmbw/native/nsmbw_practice.cpp):
+// no player input from the press until the course is back.
+extern "C" bool NsmbwRestartBlocksInput();
+
 extern "C" uint32_t NsmbwControlsReadWpad(uint32_t chan) {
     using namespace nsmbw_controls;
-    if (settings_overlay::InputBlocked()) return 0;
+    if (settings_overlay::InputBlocked() || NsmbwRestartBlocksInput()) return 0;
     std::lock_guard lock(g_mutex);
     LoadLocked();
     if (g_capture.active) return 0; // a rebind press must not also reach the game
@@ -1537,7 +1541,7 @@ float GyroTiltLocked(uint32_t chan, SDL_Gamepad* pad) {
 // a stick push is half a tilt. The KPAD override turns this into KPADStatus.acc.z.
 extern "C" float NsmbwControlsReadTilt(uint32_t chan) {
     using namespace nsmbw_controls;
-    if (settings_overlay::InputBlocked()) return 0.0f;
+    if (settings_overlay::InputBlocked() || NsmbwRestartBlocksInput()) return 0.0f;
     std::lock_guard lock(g_mutex);
     LoadLocked();
     if (g_capture.active || CurrentContext() != Context::Gameplay) return 0.0f;

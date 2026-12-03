@@ -44,7 +44,10 @@ public:
     // default it grows; with shrinkOthers the others shrink to 1/1.13 instead, for tightly packed
     // rows where a grown button overlapped its neighbours (developer's suggestion, 2026-10-28).
     // zoom scales the whole canvas about the screen centre (the window's in / out animation).
-    explicit Canvas(bool shrinkOthers = false, float zoom = 1.0f);
+    // pictureAspect (width / height, 0 = 16:9): the game picture the canvas lays out in. A picture
+    // wider than 16:9 in a narrower window is letterboxed, and the canvas then fits that letterboxed
+    // area (the menu's height follows the picture's) instead of the window.
+    explicit Canvas(bool shrinkOthers = false, float zoom = 1.0f, float pictureAspect = 0.0f);
 
     ImVec2 Px(float x, float y) const;
     float Scale() const { return m_scale; }
@@ -88,6 +91,10 @@ public:
     void PauseWindow(float cx, float cy, float w, float h, uint8_t fillAlpha = 128) const;
     // A prompt glyph texture, size units square.
     void Image(ImTextureID texture, float cx, float cy, float size) const;
+    // A filled triangle pointing up or down with an edge line (the options menu's scroll arrows).
+    void Arrow(float cx, float cy, float size, bool up, Color fill, Color edge) const;
+    // Half the display's width in layout units (304 on a 16:9 display, wider on an ultrawide one).
+    float HalfWidthUnits() const;
 
 private:
     void Quad(ImTextureID texture, ImVec2 p0, ImVec2 p1, ImVec2 uv0, ImVec2 uv1, Color top, Color bottom) const;
@@ -97,6 +104,7 @@ private:
     ImVec2 m_center;
     float m_scale;
     float m_selectedScale;
+    float m_areaWidth; // the laid-out area's width in pixels (HalfWidthUnits)
 };
 
 // Menu time in 60 fps frames, and the pause window's in / out scale that many frames in.
