@@ -142,7 +142,7 @@ Later:
 - The other game versions (Japan, Korea, PAL and USA revision 2)
 - Full-screen 4:3 and 16:10
 - Extended levels in ultrawide (so narrow rooms show more instead of zooming in)
-- A native Linux version ([AppImage](https://github.com/ral1009/NSMBWiicompiled/pull/7), by RivierGrullon); until then, use Proton (see [FAQ](#faq))
+- A **released** native Linux [AppImage](https://github.com/ral1009/NSMBWiicompiled/pull/7) (by RivierGrullon). The experimental launcher and AppImage can already be built from source ([docs/BUILDING.md](docs/BUILDING.md#native-linux--appimage-experimental)) and reached level 1-1 on Bazzite, but releases are Windows-only for now; use Proton in the meantime (see [FAQ](#faq))
 - Android and Mac
 
 ## Known issues
@@ -171,7 +171,7 @@ In `%LOCALAPPDATA%\WiiCompiled\`: settings in `Config.toml`, controls in `nsmbw_
 Lower the resolution first. On an Intel Iris Xe laptop (measured before the presets were renamed), 528p and 792p held 180 fps with frame interpolation, 1056p held 120 and 2112p held 60; pick the preset at or below the height that suits you. Keep the game window in front, since a covered window can run noticeably slower.
 
 #### Does it run on Linux or the Steam Deck?
-Run the Windows version through Proton or Wine; it uses Vulkan there by default. It has not been tested on a Steam Deck. A native Linux AppImage is planned.
+Run the Windows version through Proton or Wine; it uses Vulkan there by default. It has not been tested on a Steam Deck. An experimental native Linux launcher and AppImage can be built from source ([docs/BUILDING.md](docs/BUILDING.md#native-linux--appimage-experimental)); it reached the title, world map and level 1-1 on Bazzite with the USA disc, and a locally built PAL rev 1 build now also reaches a level on Linux. No Linux release is shipped yet, and the compatibility build and the Steam Deck are still untested.
 
 #### Something broke. Where is the log?
 `nsmbw_data\NSMBWCompiled.log` next to the game. Include it if you [open an issue](https://github.com/ral1009/NSMBWiicompiled/issues).

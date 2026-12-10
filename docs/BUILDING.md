@@ -141,11 +141,28 @@ cmake --build build-linux-tests --parallel 4
 ./build-linux-tests/memory_fault
 python3 projects/nsmbw/tools/test_expand_embeds.py
 python3 projects/nsmbw/tools/test_linux_launcher.py build-linux-tests
+python3 projects/nsmbw/tools/test_run_nsmbw_linux.py
 ```
 
 These checks compile the launcher and product entry point, then exercise setup,
-library loading and AppDir staging with temporary fixtures. They do not verify
-gameplay or graphics.
+library loading, AppDir staging and the run harness with temporary fixtures. They
+do not verify gameplay or graphics.
+
+A smoke run against a real build is scripted like the Windows `run_nsmbw.ps1`:
+
+```bash
+python3 projects/nsmbw/tools/run_nsmbw_linux.py --build-dir build-linux-nsmbw \
+  --tag smoke --seconds 120 --shot-every 10 --env NSMBW_LOG_STATE_CHANGES=1
+```
+
+It writes `build-linux-nsmbw/nsmbw_smoke.err.log` (combined stdout/stderr) and,
+when a screenshot tool is available (`scrot`, `ffmpeg`'s x11grab or
+`gnome-screenshot`), PNGs to `build-linux-nsmbw/shots/`. Scene changes are printed
+as `[scene] profile=0x.. NAME`. Screenshots are best effort: a headless runner
+has no display, and a failing tool disables them without failing the run. A run
+that reaches its time limit exits 0; a launcher that exits early passes its exit
+code through, so a crash is visible in CI. `--launcher <path>` targets a portable
+copy. The harness is tested without a game by `test_run_nsmbw_linux.py`.
 
 ### Windows package
 
