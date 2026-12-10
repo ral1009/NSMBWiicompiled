@@ -170,12 +170,12 @@ Two separate things:
 
 ## 5. Linux and Steam Deck
 
-The experimental x86-64 AppImage reached level 1-1 on Bazzite with the USA
-rev 1 disc and Vulkan. A locally built PAL rev 1 build now reaches a level on
-Linux too (MASTER_PLAN, 2026-12-01 late). The next checks are the compatibility
+The experimental x86-64 AppImage (by RivierGrullon, PR #7) reached level 1-1 on Bazzite with the USA
+rev 1 disc and Vulkan. LeRatierBretonnien (PR #17) got a PAL rev 1
+build to a level on Linux too (MASTER_PLAN, 2026-12-01 late). The next checks are the compatibility
 build and Steam Deck. See [Building on Linux](BUILDING.md#native-linux--appimage-experimental).
 
-Since 2026-12-01 the Linux launcher reports an unreadable Config.toml instead of
+Since PR #17 (by LeRatierBretonnien, 2026-12-01) the Linux launcher reports an unreadable Config.toml instead of
 silently falling back to defaults (docs/issues.md, 2026-12-01), and
 `run_nsmbw_linux.py` captures a smoke run's log, scene transitions and
 screenshots. Both are tested without a disc. CI already covers launcher setup,

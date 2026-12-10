@@ -171,7 +171,7 @@ In `%LOCALAPPDATA%\WiiCompiled\`: settings in `Config.toml`, controls in `nsmbw_
 Lower the resolution first. On an Intel Iris Xe laptop (measured before the presets were renamed), 528p and 792p held 180 fps with frame interpolation, 1056p held 120 and 2112p held 60; pick the preset at or below the height that suits you. Keep the game window in front, since a covered window can run noticeably slower.
 
 #### Does it run on Linux or the Steam Deck?
-Run the Windows version through Proton or Wine; it uses Vulkan there by default. It has not been tested on a Steam Deck. An experimental native Linux launcher and AppImage can be built from source ([docs/BUILDING.md](docs/BUILDING.md#native-linux--appimage-experimental)); it reached the title, world map and level 1-1 on Bazzite with the USA disc, and a locally built PAL rev 1 build now also reaches a level on Linux. No Linux release is shipped yet, and the compatibility build and the Steam Deck are still untested.
+Run the Windows version through Proton or Wine; it uses Vulkan there by default. It has not been tested on a Steam Deck. An experimental native Linux launcher and AppImage can be built from source ([docs/BUILDING.md](docs/BUILDING.md#native-linux--appimage-experimental)); RivierGrullon got it to the title, world map and level 1-1 on Bazzite with the USA disc, and LeRatierBretonnien got a PAL rev 1 build to a level. No Linux release is shipped yet, and the compatibility build and the Steam Deck are still untested.
 
 #### Something broke. Where is the log?
 `nsmbw_data\NSMBWCompiled.log` next to the game. Include it if you [open an issue](https://github.com/ral1009/NSMBWiicompiled/issues).
@@ -184,7 +184,7 @@ You don't need to build anything to play. To build the port yourself or work on 
 - [aurora](https://github.com/encounter/aurora), which draws the game's graphics on modern GPUs
 - [Dolphin](https://github.com/dolphin-emu/dolphin)'s `DolphinTool`, which extracts your disc image (GPLv2+)
 - Button prompt art: [Kenney's Input Prompts](https://kenney.nl/assets/input-prompts) (CC0)
-- Contributors: RivierGrullon (native Linux launcher, [#7](https://github.com/ral1009/NSMBWiicompiled/pull/7)), ElAmine01 (language option, [#11](https://github.com/ral1009/NSMBWiicompiled/pull/11))
+- Contributors: RivierGrullon (native Linux launcher, [#7](https://github.com/ral1009/NSMBWiicompiled/pull/7)), ElAmine01 (language option, [#11](https://github.com/ral1009/NSMBWiicompiled/pull/11)), LeRatierBretonnien (Linux config check, smoke-test script and boot crash fix, [#17](https://github.com/ral1009/NSMBWiicompiled/pull/17))
 - Repository art (Will be added to game): [POOTERMAN](https://www.deviantart.com/pooterman)
 
 This is a student project, made with AI assistance. Licensed under [GPL-3.0](LICENSE); third-party licenses are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

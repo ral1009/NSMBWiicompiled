@@ -148,7 +148,8 @@ These checks compile the launcher and product entry point, then exercise setup,
 library loading, AppDir staging and the run harness with temporary fixtures. They
 do not verify gameplay or graphics.
 
-A smoke run against a real build is scripted like the Windows `run_nsmbw.ps1`:
+A smoke run against a real build is scripted like the Windows `run_nsmbw.ps1`
+(script by LeRatierBretonnien, [#17](https://github.com/ral1009/NSMBWiicompiled/pull/17)):
 
 ```bash
 python3 projects/nsmbw/tools/run_nsmbw_linux.py --build-dir build-linux-nsmbw \
