@@ -29,6 +29,9 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/test_game.cpp"
     "#include <cstdlib>\nextern \"C\" int NsmbwGameMain() { return std::getenv(\"MKW_FORCE_UNSUPPORTED_CPU\") ? 99 : 37; }\n")
 add_library(test_game SHARED "${CMAKE_CURRENT_BINARY_DIR}/test_game.cpp")
 set_target_properties(test_game PROPERTIES PREFIX "")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/test_no_entry.cpp" "extern \"C\" int OtherEntry() { return 0; }\n")
+add_library(test_no_entry SHARED "${CMAKE_CURRENT_BINARY_DIR}/test_no_entry.cpp")
+set_target_properties(test_no_entry PROPERTIES PREFIX "")
 
 # Compile the actual product glue even when no disc is available for translation.
 add_library(nsmbw_product_compile OBJECT "${runtime}/src/product/nsmbw_product.cpp")
