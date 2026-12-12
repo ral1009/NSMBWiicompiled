@@ -113,12 +113,15 @@ struct Row {
     bool dim = false; // Player: no controller
 };
 
+enum class MenuAudio { InGame, Startup };
+
 struct State {
     bool open = false;      // drawn (also while closing)
     bool closing = false;   // playing the window's out animation; input is ignored
     float openedAt = 0;     // draw::Now() when the window (or a new screen) started coming in
     float closingAt = 0;
     bool fromPause = false; // opened by the pause window's Options button: hand back to it on close
+    MenuAudio audio = MenuAudio::InGame;
     bool pressPending = false; // Select hit a button: play its press animation on the next draw
     // An action that waits for the press animation to finish (opening the bindings screen).
     std::function<void()> afterPress;
@@ -431,8 +434,9 @@ void SetGameStopped(bool stopped) {
         }
         if (next != word) Memory::TryWrite32(kGameStopAddr, next);
         static const bool oldSound = std::getenv("NSMBW_F10_NO_REPLAY_HOLD") != nullptr;
-        if (stopped != g_soundPaused && !oldSound) {
-            g_soundPaused = stopped;
+        const bool pauseAudio = stopped && g.audio == MenuAudio::InGame;
+        if (pauseAudio != g_soundPaused && !oldSound) {
+            g_soundPaused = pauseAudio;
             g_soundPauseWord = next;
         }
     }
@@ -459,6 +463,7 @@ std::mutex g_soundMutex;
 std::vector<int32_t> g_sounds;
 
 void Play(Sound sound) {
+    if (g.audio == MenuAudio::Startup) return;
     std::lock_guard lock(g_soundMutex);
     if (g_sounds.size() < 8) g_sounds.push_back(sound); // a burst of key repeats needs no more
 }
@@ -525,16 +530,18 @@ void FinishClose() {
     g.closing = false;
     g_screen = Screen::Options;
     SetGameStopped(false);
+    g.audio = MenuAudio::InGame;
     if (g.fromPause) g_returnToPause = true;
     g.fromPause = false;
 }
 
-void Open(const char* why, bool fromPause) {
+void Open(const char* why, bool fromPause, MenuAudio audio = MenuAudio::InGame) {
     LogMenu("opened", why);
     g.open = true;
     g.closing = false;
     g.openedAt = draw::Now();
     g.fromPause = fromPause;
+    g.audio = audio;
     g.quitArmed = false;
     g.heldKey = SDL_SCANCODE_UNKNOWN;
     g.heldButton = -1;
@@ -1667,7 +1674,9 @@ void OpenOnFirstLaunch() {
     std::error_code ec;
     std::filesystem::create_directories(marker.parent_path(), ec);
     std::ofstream(marker) << "The options menu opened by itself on this install's first launch.\n";
-    Open("first launch", false);
+    // The guest sound archive and its player objects can still be initializing
+    // while the startup settings window is open. Keep its audio on the boot path.
+    Open("first launch", false, MenuAudio::Startup);
 }
 
 // NSMBW_OPTIONS_MENU_TEST=<open>,<close>: test runs open the menu that many frames (60 fps menu time)
