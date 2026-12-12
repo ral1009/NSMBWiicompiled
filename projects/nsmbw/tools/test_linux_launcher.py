@@ -71,6 +71,25 @@ class LauncherTests(unittest.TestCase):
         self.library("NSMBWCompiled-E2-compat.so")
         self.assertEqual(self.run_game("--disc", disc).returncode, 37)
 
+    def test_japan_revision_two_requires_its_own_library(self):
+        disc = self.disc(b"SMNJ01", revision=2)
+        self.library("NSMBWCompiled-E2-compat.so")
+        result = self.run_game("--disc", disc)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("NSMBWCompiled-J2.so", result.stderr)
+        self.library("NSMBWCompiled-J2-compat.so")
+        self.assertEqual(self.run_game("--disc", disc).returncode, 37)
+        self.assertEqual(self.run_game().returncode, 37)
+
+    def test_unimplemented_japan_revision_one_is_rejected(self):
+        disc = self.disc(b"SMNJ01", revision=1)
+        self.library("NSMBWCompiled-J2-compat.so")
+        result = self.run_game("--disc", disc)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("revision 1", result.stderr)
+        config = self.root / "data/WiiCompiled/Config.toml"
+        self.assertTrue(not config.exists() or str(disc) not in config.read_text())
+
     def test_wrong_revision_does_not_replace_a_saved_disc(self):
         disc = self.disc(revision=2)
         result = self.run_game("--disc", disc)

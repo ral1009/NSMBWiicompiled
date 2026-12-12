@@ -1,4 +1,5 @@
 #include "runtime_config.h"
+#include "nsmbw_menu_font_path.h"
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
@@ -38,6 +39,23 @@ int main(int argc, char** argv) {
         Check(Config::ResolvedDvdRoot() == expected, "disc changed with working directory");
         Check(setenv("XDG_DATA_HOME", "relative-data", 1) == 0, "reset relative XDG_DATA_HOME");
         Check(Config::ApplicationDataDirectory() == fallback, "relative XDG changed with working directory");
+        Check(Config::ParseLanguageCode("ja-JP") == Config::kLanguageJapanese, "Japanese SDK language code");
+        Check(Config::ParseLanguageCode("nonsense") == Config::kLanguageUnknown, "Unknown language sentinel");
+        Check(Config::ParseLanguageCode("en-US") == Config::kLanguageEnglish, "English language unchanged");
+        Check(std::string(Config::LanguageTag(0)) == "ja", "Japanese language tag");
+        const auto jdisc = base / "japanese disc";
+        fs::create_directories(jdisc / "files/JP/Message");
+        std::ofstream(jdisc / "files/JP/Message/Message.arc").put('x');
+        Check(Config::ScanDiscLanguages(jdisc) == std::vector<uint8_t>{Config::kLanguageJapanese}, "Japanese-only disc languages");
+        const auto jfiles = jdisc / "files";
+        fs::create_directories(jfiles / "JP/Font");
+        Check(nsmbw_menu_art::FindFontDirectory(jfiles, "Eng", true) == jfiles / "JP/Font", "Japanese font directory");
+        Check(nsmbw_menu_art::FindFontDirectory(jfiles, "Eng", false) == jfiles / "JP/Font", "Japanese-only fallback");
+        fs::create_directories(jfiles / "EU/FraEU/Font");
+        fs::create_directories(jfiles / "US/EngUS/Font");
+        Check(nsmbw_menu_art::FindFontDirectory(jfiles, "Eng", true) == jfiles / "JP/Font", "Prefer actual Japanese fonts");
+        Check(nsmbw_menu_art::FindFontDirectory(jfiles, "Fra", false) == jfiles / "EU/FraEU/Font", "Preserve PAL language fonts");
+        Check(nsmbw_menu_art::FindFontDirectory(jfiles, "Spa", false) == jfiles / "US/EngUS/Font", "Preserve English fallback");
         std::cout << "Linux XDG and disc configuration paths passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

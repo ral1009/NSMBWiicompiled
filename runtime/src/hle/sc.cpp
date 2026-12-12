@@ -15,7 +15,7 @@ namespace {
 
 // The console's region for SCGetProductArea / SCGetProductGameRegion: EUR/EU = 2 for the PAL game,
 // USA/US = 1 for the USA one (the SDK tables noted below use the same numbers for both).
-constexpr uint32_t kPalProductRegion = NSMBW_BY_VERSION(2, 1);
+constexpr uint32_t kPalProductRegion = NSMBW_BY_J2(NSMBW_BY_VERSION(2, 1), 0);
 
 } // namespace
 

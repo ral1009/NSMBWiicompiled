@@ -93,6 +93,13 @@ constexpr uint32_t MapOrSelf(uint32_t address) {
 #define NSMBW_BY_REVISION(p1, e1, e2) NSMBW_BY_VERSION(p1, e1)
 #endif
 
+// Explicit Japanese revision values: do not infer J1 from J2.
+#if defined(NSMBW_VERSION_J2)
+#define NSMBW_BY_J2(other, j2) (j2)
+#else
+#define NSMBW_BY_J2(other, j2) (other)
+#endif
+
 // Copied translated code builds an address in two steps, as the PowerPC does (lis + a signed low
 // half): `r3 = 0x80430000u; ... r3 + -23776`. Mapping the top half alone is only right when the
 // map shifts both by the same amount, which is not true near a range boundary. So the codemod

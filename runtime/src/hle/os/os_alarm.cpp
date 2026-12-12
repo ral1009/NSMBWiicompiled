@@ -18,7 +18,9 @@
 #include "os_internal.h"
 
 extern "C" void func_801AADE0(CpuContext* ctx);
+#ifndef MKW_RUNTIME_PRODUCT_NSMBW
 extern "C" void func_801A0620(CpuContext* ctx);
+#endif
 
 // ============================================================================
 // Alarm queue helpers
@@ -26,6 +28,17 @@ extern "C" void func_801A0620(CpuContext* ctx);
 extern bool NandProcessPendingCallbacks(CpuContext* cpu, int maxToProcess);
 
 namespace {
+// The legacy MKW helper is an empty host shim in NSMBW. Do not export its
+// raw guest address: another NSMBW revision can contain real code there.
+void DispatchLegacyAlarmReinsert(CpuContext* cpu)
+{
+#ifdef MKW_RUNTIME_PRODUCT_NSMBW
+    (void)cpu;
+#else
+    func_801A0620(cpu);
+#endif
+}
+
 // OSAlarm link layout matches InsertAlarm in the original RVL OS:
 //   0x10 = prev
 //   0x14 = next
@@ -221,7 +234,7 @@ bool ProcessAlarmQueue(CpuContext* cpu, int maxToProcess)
                     cpu->gpr[5] = 0;
                     cpu->gpr[6] = 0;
                     cpu->gpr[7] = handler;
-                    func_801A0620(cpu);
+                    DispatchLegacyAlarmReinsert(cpu);
                 }
 
                 if (handler != 0) {
@@ -474,7 +487,7 @@ extern "C" void OS__SetPeriodicAlarm_801a08e0(CpuContext* ctx)
     cpu->gpr[5] = 0;
     cpu->gpr[6] = 0;
     cpu->gpr[7] = handler;
-    func_801A0620(cpu);
+    DispatchLegacyAlarmReinsert(cpu);
 
     cpu->gpr[3] = static_cast<uint32_t>(OS__RestoreInterrupts_801a65d4(level));
 }

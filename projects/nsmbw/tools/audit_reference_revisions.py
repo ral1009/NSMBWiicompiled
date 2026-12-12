@@ -35,7 +35,9 @@ def fast_map(amap, version, root='P1'):
 
 
 def read_revision(directory, lookup):
-    dol = (directory / 'main.dol').read_bytes()
+    dol_path = directory / 'main.dol'
+    if not dol_path.is_file(): dol_path = directory / 'wiimj2d.dol'
+    dol = dol_path.read_bytes()
     sections = read_dol(dol)
     modules = {}
     for name, base in REL_LOAD_P1.items():

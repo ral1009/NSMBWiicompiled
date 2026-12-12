@@ -104,6 +104,18 @@ class BuildDriverTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Expected E2"):
             build.disc_root(disc, "E2")
 
+    def test_j2_translation_graph(self):
+        self.check_translation("J2")
+
+    def test_japanese_revision_identity(self):
+        disc = self.fixture("J2", revision=2)
+        self.assertEqual(build.disc_root(disc, "J2"), disc)
+        with self.assertRaisesRegex(ValueError, "Expected E2"):
+            build.disc_root(disc, "E2")
+        self.fixture("J2", revision=1)
+        with self.assertRaisesRegex(ValueError, "revision 2"):
+            build.disc_root(disc, "J2")
+
     def test_failed_translation_stops_pipeline(self):
         import subprocess
         with patch.object(build, "ROOT", self.root), patch.object(build, "run", side_effect=subprocess.CalledProcessError(1, "dotnet")) as runner:

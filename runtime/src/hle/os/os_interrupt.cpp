@@ -492,6 +492,13 @@ extern "C" uint32_t IPCReadReg_80193010(uint32_t index)
 PPC_NATIVE_OVERRIDE_VOID(80193020, IPCWriteReg_80193020, (uint32_t index, uint32_t value), (index, value));
 PPC_NATIVE_OVERRIDE(80193010, IPCReadReg_80193010, uint32_t, (uint32_t index), (index));
 
+// The legacy MKW IPC wrapper below is not an NSMBW J2 entry: original
+// P1/J2 code at the mapped addresses is unrelated to IPC, and J2's
+// generated graph has no call or registration for that address. Its MKW
+// small-data operand has no J2 counterpart. Do not invent an address or
+// register a native wrapper over unrelated J2 instructions. Leave prior
+// versions unchanged pending separate review of the shared-runtime hooks.
+#if !defined(NSMBW_VERSION_J2)
 // ----------------------------------------------------------------------------
 // IPCCltInit (0x80193478): hardware parts (interrupt handler, MMIO) are stubbed, but we still
 // call translated IPCInit (0x80192F7C) to init the IPC buffer globals; skip it and
@@ -517,3 +524,4 @@ extern "C" int32_t IPCCltInit_80193478(CpuContext* ctx)
 }
 
 PPC_NATIVE_OVERRIDE(80193478, IPCCltInit_80193478, int32_t, (CpuContext* ctx), (ctx));
+#endif // !NSMBW_VERSION_J2
