@@ -265,7 +265,7 @@ void ReloadMapIfModelIsStale(uint32_t c) {
     if (g_nsmbwCurrentSceneProfile != 3u || g_reloadRequested || g_mapModelType < 0 || uint32_t(g_mapModelType) == c) return;
     if (!now && (g_menuClosedFrames < 2 || g_nsmbwCurrentViTick - g_addDropSeenTick < 2u)) return;
     uint32_t word = 0; // m_nextScene is the high half of this big-endian word
-    if (!Memory::TryRead32(kNextSceneAddr, word) || (word >> 16) != 0x2EEu) return; // a scene change is already on its way
+    if (!Memory::TryRead32(kNextSceneAddr, word) || (word >> 16) != NSMBW_BY_K(0x2EEu, 0x2F0u)) return; // a scene change is already on its way
     g_reloadRequested = true;
     if (LogEnabled()) std::fprintf(stderr, "[nsmbw][p1chara] map player was built as %d, player 1 is %u: reloading the map (tick %u)\n", g_mapModelType, c, g_nsmbwCurrentViTick);
     // The reload's parameter comes from 0x80102B50: world = dInfo_c+0x3C, sub-map = dInfo_c+0x40

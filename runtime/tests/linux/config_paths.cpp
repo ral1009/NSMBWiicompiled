@@ -56,6 +56,18 @@ int main(int argc, char** argv) {
         Check(nsmbw_menu_art::FindFontDirectory(jfiles, "Eng", true) == jfiles / "JP/Font", "Prefer actual Japanese fonts");
         Check(nsmbw_menu_art::FindFontDirectory(jfiles, "Fra", false) == jfiles / "EU/FraEU/Font", "Preserve PAL language fonts");
         Check(nsmbw_menu_art::FindFontDirectory(jfiles, "Spa", false) == jfiles / "US/EngUS/Font", "Preserve English fallback");
+        Check(Config::ParseLanguageCode("ko-KR") == 9, "Korean SDK code");
+        Check(Config::ParseLanguageCode("Korean") == Config::kLanguageKorean, "Korean name");
+        Check(std::string(Config::LanguageTag(9)) == "ko", "Korean tag");
+        const auto kdisc = base / "korean disc";
+        fs::create_directories(kdisc / "files/KR/Message");
+        std::ofstream(kdisc / "files/KR/Message/Message.arc").put('x');
+        Check(Config::ScanDiscLanguages(kdisc) == std::vector<uint8_t>{9}, "Korean-only disc language");
+        const auto kfiles = kdisc / "files";
+        fs::create_directories(kfiles / "EU/EngEU/Font");
+        Check(nsmbw_menu_art::FindFontDirectory(kfiles, "Kor", false, true) == kfiles / "KR/Font", "No foreign Korean fallback");
+        fs::create_directories(kfiles / "KR/Font");
+        Check(nsmbw_menu_art::FindFontDirectory(kfiles, "Kor", false, true) == kfiles / "KR/Font", "Korean font path");
         std::cout << "Linux XDG and disc configuration paths passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

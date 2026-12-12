@@ -133,7 +133,7 @@ PPC_NATIVE_OVERRIDE_VOID(801C6290, GX__CopyDisp_8016fc38, (uint32_t destAddr, ui
 // this build).
 extern "C" void NsmbwCallDisplayList_801C9720(uint32_t listAddr, uint32_t nbytes)
 {
-    constexpr uint32_t kGxDataPtrAddr = NSMBW_VA(0x80433360u) - 0x4EF8u;
+    constexpr uint32_t kGxDataPtrAddr = NSMBW_VA(0x8042E468u);
     constexpr uint32_t kSetDirtyStateAddr = NSMBW_VA(0x801C5430u);
     uint32_t gd = 0;
     if (Memory::TryRead32(kGxDataPtrAddr, gd) && gd != 0) {

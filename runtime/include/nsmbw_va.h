@@ -107,6 +107,13 @@ constexpr uint32_t MapOrSelf(uint32_t address) {
 #define NSMBW_BY_P2(other, p2) (other)
 #endif
 
+// Korean release has independent disc identity and REL geometry.
+#if defined(NSMBW_VERSION_K)
+#define NSMBW_BY_K(other, k) (k)
+#else
+#define NSMBW_BY_K(other, k) (other)
+#endif
+
 // Copied translated code builds an address in two steps, as the PowerPC does (lis + a signed low
 // half): `r3 = 0x80430000u; ... r3 + -23776`. Mapping the top half alone is only right when the
 // map shifts both by the same amount, which is not true near a range boundary. So the codemod

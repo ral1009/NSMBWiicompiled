@@ -324,7 +324,8 @@ bool LoadArchiveImage(const fs::path& arc, const char* name, Art art) {
 fs::path FindFontDir(const fs::path& files) {
     const auto language = RuntimeConfigFile::RunningLanguage();
     return FindFontDirectory(files, nsmbw_menu_text::LanguageFolderPrefix(language),
-                             language == RuntimeConfigFile::kLanguageJapanese);
+                             language == RuntimeConfigFile::kLanguageJapanese,
+                             language == RuntimeConfigFile::kLanguageKorean);
 }
 
 bool LoadFont(const fs::path& path, Font& font) {

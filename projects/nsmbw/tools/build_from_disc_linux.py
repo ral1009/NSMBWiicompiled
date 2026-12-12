@@ -21,9 +21,10 @@ ENTRIES = {"P1": ("0x807684C0", "0x8076D680", "0x809A2CA0", "0x80B1C920"),
            "E1": ("0x807684C0", "0x8076D680", "0x809A2CC0", "0x80B1C940"),
            "E2": ("0x807685E0", "0x8076D7B0", "0x809A2DD0", "0x80B1CA50"),
            "J2": ("0x807685E0", "0x8076D7B0", "0x809A26B0", "0x80B1C330"),
-           "P2": ("0x807685E0", "0x8076D7B0", "0x809A2DB0", "0x80B1CA30")}
-IDS = {"P1": b"SMNP01", "E1": b"SMNE01", "E2": b"SMNE01", "J2": b"SMNJ01", "P2": b"SMNP01"}
-REVISIONS = {"P1": 1, "E1": 1, "E2": 2, "J2": 2, "P2": 2}
+           "P2": ("0x807685E0", "0x8076D7B0", "0x809A2DB0", "0x80B1CA30"),
+           "K": ("0x807685A0", "0x8076D770", "0x809A8290", "0x80B21FF0")}
+IDS = {"P1": b"SMNP01", "E1": b"SMNE01", "E2": b"SMNE01", "J2": b"SMNJ01", "P2": b"SMNP01", "K": b"SMNK01"}
+REVISIONS = {"P1": 1, "E1": 1, "E2": 2, "J2": 2, "P2": 2, "K": 0}
 # E2 evidence: (file load, prolog section file offset, fixed heap bytes, BSS,
 # aligned resident image bytes). Unlike the REL file base, the prolog is code.
 E2_LAYOUT = (
@@ -147,9 +148,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("disc", type=Path, help="Extracted data partition (sys/ and files/)")
     parser.add_argument("--version", choices=IDS, default="P1")
+    parser.add_argument("--p2-disc", type=Path, help="Verified PAL revision 2 extraction required for Korean translation")
     parser.add_argument("--pal-disc", type=Path, help="PAL revision 1 extraction for non-PAL address-map verification")
     parser.add_argument("--experimental-e2", action="store_true",
                         help="Translate/build E2 with structurally checked candidate mappings, for local testing only")
+    parser.add_argument("--experimental-k", action="store_true", help="Private K native research build; mapping semantics remain unverified")
     parser.add_argument("--isa", choices=("v2", "v3"), default="v2")
     parser.add_argument("--threads", type=int, default=min(4, os.cpu_count() or 1))
     parser.add_argument("--build-dir", type=Path)
@@ -165,6 +168,12 @@ def main():
             raise ValueError("--threads must be positive")
         if args.experimental_e2 and (args.version != "E2" or args.pal_disc or args.prepare_e2 or args.import_only):
             raise ValueError("--experimental-e2 is for E2 translation/build without --pal-disc, --prepare-e2 or --import-only")
+        if args.experimental_k and (args.version != "K" or args.import_only or args.prepare_e2 or args.experimental_e2):
+            raise ValueError("--experimental-k requires K translation or private K build")
+        if args.version == "K" and not (args.import_only or args.translate_only or args.experimental_k):
+            raise ValueError("K is import/translation only; Korean native runtime is not yet verified")
+        if args.version == "K" and not args.import_only and not args.p2_disc:
+            raise ValueError("K translation requires --p2-disc for original P2 verification")
         disc = disc_root(args.disc, args.version)
         pal_dir = ROOT / "NSMBW-Decomp/original"
         pal_disc = None
@@ -197,6 +206,8 @@ def main():
             if pal_disc:
                 import_code(pal_disc, pal_dir, "P1")
             import_code(disc, destination, args.version)
+            if args.version == "K":
+                import_code(disc_root(args.p2_disc, "P2"), ROOT / "NSMBW-Versions/P2", "P2")
             if args.version == "E2":
                 validate_e2_code(destination)
                 from audit_e2_code import audit_code, candidate_map, audit_e2_bases_bss_map
@@ -221,7 +232,8 @@ def main():
             build = (args.build_dir or ROOT / f"build-linux-nsmbw-{build_version}-{args.isa}").resolve()
             experimental = "ON" if args.experimental_e2 else "OFF"
             run("bash", TOOLS / "build_nsmbw_linux.sh", build, f"-DNSMBW_GAME_VERSION={args.version}",
-                f"-DMKW_HOST_ISA={args.isa}", f"-DNSMBW_EXPERIMENTAL_E2={experimental}")
+                f"-DMKW_HOST_ISA={args.isa}", f"-DNSMBW_EXPERIMENTAL_E2={experimental}",
+                f"-DNSMBW_EXPERIMENTAL_K={'ON' if args.experimental_k else 'OFF'}")
             library = build / f"NSMBWCompiled-{args.version}{'-compat' if args.isa == 'v2' else ''}.so"
             if not (build / "NSMBWCompiled").is_file() or not library.is_file():
                 raise ValueError("Build completed but expected launcher/game library is missing")

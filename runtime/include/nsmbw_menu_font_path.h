@@ -7,7 +7,9 @@ namespace nsmbw_menu_art {
 // Japanese discs put their fonts directly under JP/Font; EU and US discs
 // use a language-specific subfolder. Keep the existing western fallback order.
 inline std::filesystem::path FindFontDirectory(const std::filesystem::path& files,
-                                                const char* prefix, bool japanese) {
+                                                const char* prefix, bool japanese, bool korean = false) {
+    // K has its own font directory. Never borrow another region for Korean.
+    if (korean) return files / "KR" / "Font";
     namespace fs = std::filesystem;
     std::error_code ec;
     const auto jp = files / "JP" / "Font";
