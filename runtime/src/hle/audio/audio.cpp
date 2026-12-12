@@ -64,6 +64,15 @@ struct AIDmaState {
 
 AIDmaState g_ai{};
 
+bool AudioBacklogLoggingEnabled() {
+    static const bool enabled = std::getenv("NSMBW_LOG_AUDIO_BACKLOG") != nullptr;
+    return enabled;
+}
+
+double DmaBlockSeconds(uint32_t length, uint32_t sampleRate) {
+    return static_cast<double>(length) / (static_cast<double>(sampleRate) * kAudioChannels * kBytesPerSample);
+}
+
 // Audio degradation is invisible to the player except as silence, so every
 // notice below reaches stderr unconditionally. The ones that sit on the
 // per-DMA-frame path keep their one-shot latch in g_ai.
@@ -392,20 +401,18 @@ namespace {
 // and not yet delivered as DMA blocks), blocks delivered vs. real time, and host time spent inside the
 // block loop (AX mix join + the guest's AI callback chain). A backlog that keeps growing means the
 // host cannot run the game's audio in real time.
-void LogAudioBacklog(int blocks, std::chrono::steady_clock::duration spent, double blockDuration)
+void LogAudioBacklog(int blocks, std::chrono::steady_clock::duration spent, double audioSeconds)
 {
-    static const bool enabled = std::getenv("NSMBW_LOG_AUDIO_BACKLOG") != nullptr;
-    if (!enabled) {
-        return;
-    }
     static auto windowStart = std::chrono::steady_clock::now();
     static uint64_t windowBlocks = 0;
     static uint64_t windowTicks = 0;
     static uint64_t windowCappedTicks = 0;
+    static double windowAudioSeconds = 0.0;
     static std::chrono::steady_clock::duration windowSpent{};
     windowBlocks += static_cast<uint64_t>(blocks);
     ++windowTicks;
     windowCappedTicks += blocks >= kMaxBlocksPerTick ? 1 : 0;
+    windowAudioSeconds += audioSeconds;
     windowSpent += spent;
     const auto now = std::chrono::steady_clock::now();
     const double elapsed = std::chrono::duration<double>(now - windowStart).count();
@@ -419,11 +426,13 @@ void LogAudioBacklog(int blocks, std::chrono::steady_clock::duration spent, doub
     }
     std::fprintf(stderr,
                  "[nsmbw][audio] backlog=%.3f s blocks=%llu (%.0f%% of real time) ticks=%llu capped=%llu "
-                 "host time in block loop=%.0f ms per %.1f s\n",
+                 "host time in block loop=%.0f ms per %.1f s t_ns=%lld\n",
                  backlog, static_cast<unsigned long long>(windowBlocks),
-                 100.0 * static_cast<double>(windowBlocks) * blockDuration / elapsed,
+                 100.0 * windowAudioSeconds / elapsed,
                  static_cast<unsigned long long>(windowTicks), static_cast<unsigned long long>(windowCappedTicks),
-                 std::chrono::duration<double, std::milli>(windowSpent).count(), elapsed);
+                 std::chrono::duration<double, std::milli>(windowSpent).count(), elapsed,
+                 static_cast<long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                     now.time_since_epoch()).count()));
     std::fprintf(stderr, "[nsmbw][audio]   stages: mix-worker join %.1f ms, SDL push %.1f ms, guest callback %.1f ms\n",
                  g_stageJoinNanos.exchange(0) / 1e6, g_stagePushNanos.exchange(0) / 1e6,
                  g_stageCallbackNanos.exchange(0) / 1e6);
@@ -434,39 +443,25 @@ void LogAudioBacklog(int blocks, std::chrono::steady_clock::duration spent, doub
                  static_cast<double>(pollNanos) / 1e6, elapsed);
     windowStart = now;
     windowBlocks = windowTicks = windowCappedTicks = 0;
+    windowAudioSeconds = 0.0;
     windowSpent = {};
 }
 } // namespace
 
 void Audio_HLE_Tick(CpuContext* ctx, uint32_t deltaMicros)
 {
-    uint32_t startAddr = 0;
-    uint32_t length = 0;
-    uint32_t callback = 0;
-    uint32_t sampleRate = kDefaultSampleRate;
-    bool enabled = false;
-
     {
         std::lock_guard<std::mutex> lock(g_ai.mutex);
-        enabled = g_ai.enabled;
-        startAddr = g_ai.startAddr;
-        length = g_ai.length;
-        callback = g_ai.callback;
-        sampleRate = g_ai.sampleRate;
-
-        if (enabled && startAddr != 0 && length != 0 && sampleRate != 0) {
-            // SoundThread can hit the idle scheduler before the outer AXOut frame finishes;
-            // retain elapsed time here rather than recursively entering the singleton AI/AX device.
-            g_ai.accumulatorSeconds += static_cast<double>(deltaMicros) / 1'000'000.0;
-            if (g_ai.tickActive) {
-                return;
-            }
-            g_ai.tickActive = true;
+        if (!g_ai.enabled || g_ai.startAddr == 0 || g_ai.length == 0 || g_ai.sampleRate == 0) {
+            return;
         }
-    }
-
-    if (!enabled || startAddr == 0 || length == 0 || sampleRate == 0) {
-        return;
+        // SoundThread can hit the idle scheduler before the outer AXOut frame finishes.
+        // Accrue the elapsed time without entering the singleton AI/AX device again.
+        g_ai.accumulatorSeconds += static_cast<double>(deltaMicros) / 1'000'000.0;
+        if (g_ai.tickActive) {
+            return;
+        }
+        g_ai.tickActive = true;
     }
 
     // Resets tickActive on early return; the normal exit path disarms this and clears the
@@ -483,22 +478,29 @@ void Audio_HLE_Tick(CpuContext* ctx, uint32_t deltaMicros)
         }
     } activeTickReset;
 
-    const double bytesPerSecond = static_cast<double>(sampleRate) * kAudioChannels * kBytesPerSample;
-    const double blockDuration = static_cast<double>(length) / bytesPerSecond;
-    if (blockDuration <= 0.0) {
-        return;
-    }
-
     CpuContext* cpu = ctx ? ctx : &GetPersistentCpuContext();
     CpuContextScope scope(cpu);
 
+    using Clock = std::chrono::steady_clock;
+    const bool timed = AudioBacklogLoggingEnabled();
     int blocksCompleted = 0;
-    const auto drainStart = std::chrono::steady_clock::now();
-    while (true) {
-        // Claim the block in one critical section; sample-then-consume separately gains
-        // nothing since the callback below (the only reentrancy point) runs mutex-released.
+    double audioSeconds = 0.0;
+    const auto drainStart = timed ? Clock::now() : Clock::time_point{};
+    while (blocksCompleted < kMaxBlocksPerTick) {
+        uint32_t startAddr, length, callback, sampleRate;
+        double blockDuration;
+        // Guest callbacks can stop DMA or reprogram its next transfer. Read
+        // the current descriptor and claim its elapsed time under one lock.
         {
             std::lock_guard<std::mutex> lock(g_ai.mutex);
+            if (!g_ai.enabled || g_ai.startAddr == 0 || g_ai.length == 0 || g_ai.sampleRate == 0) {
+                break;
+            }
+            startAddr = g_ai.startAddr;
+            length = g_ai.length;
+            callback = g_ai.callback;
+            sampleRate = g_ai.sampleRate;
+            blockDuration = DmaBlockSeconds(length, sampleRate);
             if (g_ai.accumulatorSeconds < blockDuration) {
                 break;
             }
@@ -510,10 +512,12 @@ void Audio_HLE_Tick(CpuContext* ctx, uint32_t deltaMicros)
         // that reads its PB write-back and aux buffers (__AXOutNewFrame via the AI DMA
         // callback), so the mix worker must finish first; the join also publishes its
         // aux-out shadow.
-        const auto stageJoin = std::chrono::steady_clock::now();
+        const auto stageJoin = timed ? Clock::now() : Clock::time_point{};
         AxDspHle::JoinMixWorker();
-        const auto stagePush = std::chrono::steady_clock::now();
-        g_stageJoinNanos.fetch_add(static_cast<uint64_t>((stagePush - stageJoin).count()), std::memory_order_relaxed);
+        const auto stagePush = timed ? Clock::now() : Clock::time_point{};
+        if (timed) {
+            g_stageJoinNanos.fetch_add(static_cast<uint64_t>((stagePush - stageJoin).count()), std::memory_order_relaxed);
+        }
 
         if (!EnsureAudioBackend(sampleRate)) {
             std::lock_guard<std::mutex> lock(g_ai.mutex);
@@ -523,8 +527,9 @@ void Audio_HLE_Tick(CpuContext* ctx, uint32_t deltaMicros)
             }
         } else {
             const bool pushed = PushAudioBlock(startAddr, length);
-            g_stagePushNanos.fetch_add(
-                static_cast<uint64_t>((std::chrono::steady_clock::now() - stagePush).count()), std::memory_order_relaxed);
+            if (timed) {
+                g_stagePushNanos.fetch_add(static_cast<uint64_t>((Clock::now() - stagePush).count()), std::memory_order_relaxed);
+            }
             if (!pushed) {
                 std::lock_guard<std::mutex> lock(g_ai.mutex);
                 if (!g_ai.loggedAccessFailure) {
@@ -547,42 +552,42 @@ void Audio_HLE_Tick(CpuContext* ctx, uint32_t deltaMicros)
                 }
             } else {
                 Memory::TryWrite32(kAICallbackBusyAddr, 1);
-                const auto stageCallback = std::chrono::steady_clock::now();
-                InvokeIndirectCpu(callback, cpu);
-                g_stageCallbackNanos.fetch_add(
-                    static_cast<uint64_t>((std::chrono::steady_clock::now() - stageCallback).count()),
-                    std::memory_order_relaxed);
+                const auto stageCallback = timed ? Clock::now() : Clock::time_point{};
+                try {
+                    InvokeIndirectCpu(callback, cpu);
+                } catch (...) {
+                    Memory::TryWrite32(kAICallbackBusyAddr, 0);
+                    throw;
+                }
+                if (timed) {
+                    g_stageCallbackNanos.fetch_add(static_cast<uint64_t>((Clock::now() - stageCallback).count()),
+                                                   std::memory_order_relaxed);
+                }
                 Memory::TryWrite32(kAICallbackBusyAddr, 0);
                 AxDspHle::ServiceDeferredCallbacks();
             }
         }
 
-        {
-            std::lock_guard<std::mutex> lock(g_ai.mutex);
-            startAddr = g_ai.startAddr;
-            length = g_ai.length;
-            callback = g_ai.callback;
-            sampleRate = g_ai.sampleRate;
-            g_ai.bytesLeft = g_ai.length;
-        }
-
-        if (++blocksCompleted >= kMaxBlocksPerTick) {
-            break;
+        ++blocksCompleted;
+        if (timed) {
+            audioSeconds += blockDuration;
         }
     }
 
     {
         std::lock_guard<std::mutex> lock(g_ai.mutex);
-        if (g_ai.length != 0) {
-            const double bytesRemaining = g_ai.length * (g_ai.accumulatorSeconds / blockDuration);
-            if (bytesRemaining < static_cast<double>(g_ai.length)) {
-                g_ai.bytesLeft = g_ai.length - static_cast<uint32_t>(bytesRemaining);
-            }
+        if (g_ai.enabled && g_ai.length != 0 && g_ai.sampleRate != 0) {
+            const double blockProgress = g_ai.accumulatorSeconds / DmaBlockSeconds(g_ai.length, g_ai.sampleRate);
+            g_ai.bytesLeft = blockProgress < 1.0
+                ? g_ai.length - static_cast<uint32_t>(g_ai.length * blockProgress)
+                : g_ai.length;
         }
         g_ai.tickActive = false;
         activeTickReset.armed = false;
     }
-    LogAudioBacklog(blocksCompleted, std::chrono::steady_clock::now() - drainStart, blockDuration);
+    if (timed) {
+        LogAudioBacklog(blocksCompleted, Clock::now() - drainStart, audioSeconds);
+    }
 }
 
 namespace {
@@ -619,7 +624,7 @@ std::atomic<uint64_t> g_pollNanos{0};
 
 void Audio_HLE_Poll(CpuContext* ctx)
 {
-    static const bool timed = std::getenv("NSMBW_LOG_AUDIO_BACKLOG") != nullptr;
+    const bool timed = AudioBacklogLoggingEnabled();
     const auto start = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     MusicAttenuation::TickGuest();
     Audio_HLE_Tick(ctx, static_cast<uint32_t>(ConsumeAudioPollDeltaMicros()));
