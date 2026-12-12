@@ -2517,3 +2517,41 @@ Also from LeRatierBretonnien's PR ral1009/NSMBWiicompiled#17 (see the note on th
 - `shots/rb_sheet2.png`: the window stays with Restart selected while the course timer stays at 0:03.81 (paused), the circle closes over it, and the course comes back with its timer running.
 - Not verified: that the sound un-pauses after the restart (the game paused it with the window; needs listening).
 - Later the same day the developer found the pause menu dead after a restart: the handler lock matched the new course's pause window, allocated at the old one's address. The lock is now cleared when any pause window is created; developer confirmed it works (issues.md).
+
+## 2026-12-12 — Merged PRs #25-#33 (HodgkinsStudios): other game versions, disc import, audio DMA, first-launch menu sound
+
+Contributed by HodgkinsStudios in PRs ral1009/NSMBWiicompiled#25-#33. The code, the version maps and audits, and the play-testing claims below are theirs; this entry records what was reviewed and re-checked on the developer's PC before the merge (Claude, at the developer's request).
+
+**What HodgkinsStudios did**
+- #25: Linux launcher: disc images imported into their own folders, extraction reused for the same unchanged image, cancel, typed disc path, `game_library.h` (loader with a clearer missing-export error), absolute-only XDG paths, 21 launcher tests.
+- #26: audio DMA re-reads its descriptor every block (issues.md 2026-12-12).
+- #27: the first-launch options menu plays no guest sounds and does not pause the game's sound (issues.md).
+- #28: USA rev 2 (E2) build; the same disc import for the Windows launcher, with Cancel; `--disc` / `--setup` launcher arguments; `nsmbw_disc_revision.h`; `build_nsmbw_linux.sh` (root, E2 only); translator `.S` data blobs that assemble on either OS (`#ifdef _WIN32` sections); a stricter `#embed` probe for Clang versions that sign bytes; `ctest` in the Linux CI job.
+- #29-#33: Japan rev 2, PAL rev 2, Korea, Taiwan, Japan rev 1, each with a bounded `d_basesNP` BSS correction to the community address map, checked against the original relocations by per-version audit scripts; Japanese, Korean and Traditional Chinese language and font folders; RVZ input for the Linux build driver.
+- They report 100% completion, minigames, multiplayer and saves on every version on their Windows and Linux PCs, using their integrated branch, not each PR as merged.
+
+**Checked here before merging**
+- Read every change outside the Python audit tools. Shared-code edits are no-ops for P1 and E1: the `NSMBW_VA_PAIR` sums in `nsmbw_p1_character.cpp` and the `- 0x4EF8` GX pointer collapse to the same addresses, and `gen_version_tables.py E1` run before and after the merge wrote identical address ranges and tokens (only `native_scan/` text differed, every differing address equal).
+- Merged all nine into a separate worktree in order; no conflicts. `va_codemod.py --check` 0 files; `--shared --check` reports `riivolution.cpp`, which is already on main before these PRs.
+- Translator tests 570/570. The PRs' Python tests pass on Windows except three that drive `build_from_disc_linux.py`, which stops on non-Linux hosts; those now skip there.
+- Fresh P1 translation outputs (`generate-nsmbw-data-init` with the new `.S` writer, shards 40,975 functions), P1 build: no warnings in changed code. Self-test from a portable copy, 150 s: BOOT -> RESTART_CRSIN -> CRSIN -> title -> GAME_SETUP -> MOVIE -> WORLD_MAP -> CRSIN -> level -> WORLD_MAP, no crash; screenshots show the opening movie and the W1 map. Audio 666-667 blocks per 2 s (100% of real time), backlog under 0.1 s.
+- `NSMBW_FIRST_LAUNCH_OPTIONS=1`: `[menu] opened: first launch`, closed with Escape, then the game played on to a level.
+- Launcher: `--bogus` exits 2, `--disc` on a missing path exits 1; `--disc` with the PAL `.rvz` extracted and reached the title in 10 s, and later runs reused the same folder; a Mario Kart Wii `.rvz` was refused with `dvd_root` unchanged and its staging removed.
+- E1 built from the merged tree too (fresh data init and shards from the regenerated E1 tables). `--disc` with the USA rev 1 `.rvz`: `disc: USA - revision 1`, then the same scene path to a level and back to the map, no crash.
+
+**What I changed on top**
+- `nsmbw_product.cpp`: E2's disc-ID revision byte was 1; now 2 (issues.md).
+- `discs/images` built as `"discs" / "images"` in both launchers (the saved Windows path had a lone `/`).
+- `.gitignore`: dropped the contributor's personal patterns (their zip names and test folders), kept the ones the build scripts produce.
+- Folded `docs/E2_SUPPORT.md` and `docs/REGIONAL_SUPPORT.md` into `docs/BUILDING.md` ("Experimental versions"), per the one-plan-doc rule; README, CLAUDE.md, futureplans section 3 and the credits updated.
+
+**What's not verified**
+- None of E2, P2, J1, J2, K, W was built or run here: the developer has none of those discs. Linux was not run (no Linux machine). The Windows import's Cancel button was not pressed. Audio was not listened to.
+
+**What I learned**
+- A version table can be checked without a disc of that version: regenerate the known version's tables before and after and diff them. Only an unchanged E1 output shows the new macros did not move E1.
+- The new per-version macros nest (`NSMBW_BY_J1(NSMBW_BY_W(NSMBW_BY_K(...)))`), one level per version. They work, but one table per value (P1, E1, E2, ...) would be easier to read and review as versions are added.
+
+**What's next**
+- Someone with each disc runs the merged tree before any version is packaged (futureplans section 3).
+- The developer's uncommitted work adds a RecompLauncher `--prepare` argument; the launcher now refuses unknown arguments, so that flag must go into the new parser in `nsmbw_launcher.cpp` when that work is rebased.

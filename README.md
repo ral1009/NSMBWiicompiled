@@ -36,7 +36,7 @@
 ## How to install
 1. Download the zip from the [releases page](https://github.com/ral1009/NSMBWiicompiled/releases/latest) and extract all of it into its own folder.
 2. Run `NSMBWCompiled.exe`.
-3. In the setup window, pick your disc image. It is extracted once into a `disc` folder next to the game, which takes a few seconds. You can also pick a folder you already extracted with Dolphin. The window shows which version it found (PAL or USA).
+3. In the setup window, pick your disc image. It is extracted once into your settings folder (`discs\images`), which takes a few seconds; picking the same image again reuses it. You can also pick a folder you already extracted with Dolphin. The window shows which version it found (PAL or USA).
 4. Optionally, install a Dolphin HD texture pack from the same window, then press **Play**. Hold **Shift** while starting the game to come back to this window later.
 5. The options menu opens before the title screen the first time, so you can set resolution, frame rate and controls before playing. Press **F10** to open it again at any time.
 
@@ -139,7 +139,7 @@ Next release (0.4.0):
 - Practice tools: instant restart, level timer, death counter, input display
 
 Later:
-- The other game versions (Japan, Korea, PAL and USA revision 2)
+- The other game versions (Japan, Korea, Taiwan, PAL and USA revision 2) in the download. They can already be built from source as experimental builds ([docs/BUILDING.md](docs/BUILDING.md#experimental-versions-usa-rev-2-pal-rev-2-japan-korea-taiwan), by HodgkinsStudios)
 - Full-screen 4:3 and 16:10
 - Extended levels in ultrawide (so narrow rooms show more instead of zooming in)
 - A **released** native Linux [AppImage](https://github.com/ral1009/NSMBWiicompiled/pull/7) (by RivierGrullon). The experimental launcher and AppImage can already be built from source ([docs/BUILDING.md](docs/BUILDING.md#native-linux--appimage-experimental)) and reached level 1-1 on Bazzite, but releases are Windows-only for now; use Proton in the meantime (see [FAQ](#faq))
@@ -150,7 +150,7 @@ Later:
 - **21:9 is experimental.** It shows more of each level and of the world map, with the HUD at the screen edges and the world unstretched. Rooms narrower than the 21:9 view (most bonus rooms and some pipe rooms) are zoomed in so their walls reach the screen edges; the camera scrolls up and down in them, so a little of the ceiling is off screen until you climb. Aspect ratio changes apply after a restart. 16:10 is not supported (it uses 16:9 with thin bars); 4:3 is the game's own mode, with black bars above and below.
 - **5K and 6K are not available with frame interpolation on**, because they ran badly on the hardware tested.
 - **No Wii Remote support.** Use a keyboard or gamepad.
-- Only the PAL and USA discs, revision 1, are supported.
+- Only the PAL and USA discs, revision 1, are supported by the download. Other versions build from source as experimental builds, untested by this project.
 - **v0.3.0 and earlier deleted a disc image kept inside the game's `disc` folder** when you picked it (issue #10, fixed in 0.3.1). If you used one of those versions that way, re-copy the image.
 - **With an HD texture pack, text is only in HD in English.** Each language has its own font files, and packs are made for the English ones.
 - **The USA version is newer and less tested than PAL.** Please report anything that differs from the PAL version.
@@ -162,7 +162,7 @@ Later:
 No. The game's code was translated ahead of time into a normal Windows program (static recompilation), the same approach as [WiiCompiled](https://github.com/patchzyy/Wiicompiled) for Mario Kart Wii. The game's assets still come from your disc.
 
 #### Which versions of the game work?
-The PAL release (SMNP01) and the USA release (SMNE01), both revision 1. The game's code differs slightly between versions, so each has its own translated program in the zip, and the game picks the one that matches your disc. Japanese, Korean and other revisions are not supported yet.
+The PAL release (SMNP01) and the USA release (SMNE01), both revision 1. The game's code differs slightly between versions, so each has its own translated program in the zip, and the game picks the one that matches your disc. Revision 2 of the PAL and USA discs, both Japanese revisions, and the Korean and Taiwanese releases can be built from source as experimental builds ([docs/BUILDING.md](docs/BUILDING.md#experimental-versions-usa-rev-2-pal-rev-2-japan-korea-taiwan)); their contributor reports playing each one through, but they are not in the download.
 
 #### Where are my saves and settings?
 In `%LOCALAPPDATA%\WiiCompiled\`: settings in `Config.toml`, controls in `nsmbw_controls.ini`, and the save in `NAND\title\00010004\534d4e50\wiimj2d.sav` (PAL) or `...\534d4e45\wiimj2d.sav` (USA); the two versions keep separate saves. To keep everything inside the game folder instead, put an empty file named `portable.txt` next to `NSMBWCompiled.exe`. Saves and settings then go to a `UserData` folder there.
@@ -184,7 +184,7 @@ You don't need to build anything to play. To build the port yourself or work on 
 - [aurora](https://github.com/encounter/aurora), which draws the game's graphics on modern GPUs
 - [Dolphin](https://github.com/dolphin-emu/dolphin)'s `DolphinTool`, which extracts your disc image (GPLv2+)
 - Button prompt art: [Kenney's Input Prompts](https://kenney.nl/assets/input-prompts) (CC0)
-- Contributors: RivierGrullon (native Linux launcher, [#7](https://github.com/ral1009/NSMBWiicompiled/pull/7)), ElAmine01 (language option, [#11](https://github.com/ral1009/NSMBWiicompiled/pull/11)), LeRatierBretonnien (Linux config check, smoke-test script and boot crash fix, [#17](https://github.com/ral1009/NSMBWiicompiled/pull/17))
+- Contributors: RivierGrullon (native Linux launcher, [#7](https://github.com/ral1009/NSMBWiicompiled/pull/7)), ElAmine01 (language option, [#11](https://github.com/ral1009/NSMBWiicompiled/pull/11)), LeRatierBretonnien (Linux config check, smoke-test script and boot crash fix, [#17](https://github.com/ral1009/NSMBWiicompiled/pull/17)), HodgkinsStudios (experimental USA/PAL rev 2, Japan, Korea and Taiwan builds, disc import that never replaces your disc, Linux launcher improvements, audio DMA and first-launch menu sound fixes, [#25](https://github.com/ral1009/NSMBWiicompiled/pull/25)-[#33](https://github.com/ral1009/NSMBWiicompiled/pull/33))
 - Repository art (Will be added to game): [POOTERMAN](https://www.deviantart.com/pooterman)
 
 This is a student project, made with AI assistance. Licensed under [GPL-3.0](LICENSE); third-party licenses are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

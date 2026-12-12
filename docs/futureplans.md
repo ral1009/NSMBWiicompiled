@@ -123,6 +123,8 @@ Left to do:
 
 **Goal:** stop requiring the PAL revision 1 disc (SMNP01). Others: PAL revision 0, NTSC-U (SMNE), NTSC-J (SMNJ), Korean (SMNK). Several people said a PAL rev 1 dump is hard to find.
 
+**Status (2026-12-12):** USA rev 1 ships. HodgkinsStudios contributed experimental builds for USA rev 2, PAL rev 2, Japan rev 2, and research builds for Japan rev 1, Korea and Taiwan (PRs #28-#33; docs/BUILDING.md "Experimental versions"). They build from source only and are not packaged. Left before any of them ships: a run of each by someone other than the contributor on the merged tree, a decision on which to package (zip size: two more DLLs per version), and PAL revision 0, which no PR covers.
+
 **Why it is big:** every version has different code. Every entry in `projects/nsmbw/function_map.txt`, every `PPC_NATIVE_OVERRIDE` address, every guest-memory constant and every shader or texture-name hash that depends on an address is specific to one version.
 
 **How:**

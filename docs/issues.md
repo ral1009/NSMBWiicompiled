@@ -1231,6 +1231,41 @@ the affected translations and shard manifest. Both map to the same USA addresses
 - **Fix:** the lock is cleared in the pause window's `create` override (0x8015A750), so every new window starts unlocked. Developer confirmed in play (2026-12-02).
 - **Scope:** NSMBW-specific (our Restart). The class is general: an object identified only by its heap address can be a new object at the same address.
 
+## 2026-12-12 - A failed or second disc import replaced the disc already in use
+
+- **Credit:** found and fixed by HodgkinsStudios (Linux: PR ral1009/NSMBWiicompiled#25; Windows: #28).
+- **Symptom:** picking a disc image extracted it over the previous one: on Linux into `discs/<version>`, on Windows into `disc\` next to the exe. A second image of the same revision replaced the first, and an import that failed partway could leave the old disc gone.
+- **Root cause:** both launchers had one fixed destination per version (Linux) or per install (Windows), so every import competed for it.
+- **Fix:** `runtime/include/nsmbw_disc_import.h` (`NsmbwImageImport`): each image gets `discs/images/<hash>/data-<random>/` in the user-data folder, extracted into a `.import-*` staging folder and renamed into place only after the disc check passes. A receipt (`source`: size, modification time, path) lets the same unchanged image reuse its extraction. Both launchers can cancel an import. Linux also ignores a relative `XDG_DATA_HOME` / `HOME`, as the XDG spec requires.
+- **Verified (developer's PC, Windows, 2026-12-12):** `--disc` with the PAL `.rvz` extracted and reached the title; a second run reused the same `data-*` folder and reached a level. A Mario Kart Wii `.rvz` was refused ("not New Super Mario Bros. Wii"), its staging folder removed and `dvd_root` left as it was. Cancel was not tried. Linux: contributor's 21/21 launcher tests, not re-run here (no Linux machine).
+- **Scope:** General (any launcher that imports a disc image).
+
+## 2026-12-12 - Audio DMA kept a stale block length after the guest's callback
+
+- **Credit:** found and fixed by HodgkinsStudios (PR ral1009/NSMBWiicompiled#26).
+- **Symptom:** none seen in NSMBW. The contributor describes inconsistent audio timing when a guest callback stops or reprograms DMA.
+- **Root cause:** `Audio_HLE_Tick` (`runtime/src/hle/audio/audio.cpp`) computed the block length in seconds once, before its loop, from the descriptor as it was then. The guest's AI callback (run between blocks) can change the length, sample rate or stop DMA; the loop went on consuming the time accumulator at the old block length, kept pushing blocks after a stop, and the final `bytesLeft` used the old length too.
+- **Fix:** each block re-reads the descriptor under the lock (stopping if DMA is off), recomputes the block length, and `bytesLeft` uses the current descriptor. The callback-busy flag is cleared if the callback throws. Timing work is skipped unless `NSMBW_LOG_AUDIO_BACKLOG` is set.
+- **Verified:** P1 smoke run after the merge, 150 s with `NSMBW_LOG_AUDIO_BACKLOG=1`: 76 two-second windows, from the second one on 666-667 blocks (100% of real time), backlog 0.000-0.09 s. Not listened to.
+- **Scope:** General (shared audio HLE). Whether NSMBW ever changes the DMA length mid-stream was not checked.
+
+## 2026-12-12 - First-launch options menu could call guest sound code too early
+
+- **Credit:** HodgkinsStudios (PR ral1009/NSMBWiicompiled#27).
+- **Symptom:** contributor report of possible startup instability; not reproduced here.
+- **Root cause (reported, not confirmed):** the options menu opens on first launch before the game's sound archive and players exist, and treated that like the in-game menu: menu sounds and the sound pause go to guest code that may not be initialised.
+- **Fix:** `nsmbw_options_menu.cpp` marks the first-launch menu `MenuAudio::Startup`: it plays no menu sounds and does not pause the game's sound; any other open is unchanged.
+- **Verified:** `NSMBW_FIRST_LAUNCH_OPTIONS=1` run: `[menu] opened: first launch`, closed with Escape, then boot, title, map and a level with no crash. The old code was not run the same way for comparison.
+- **Scope:** Unconfirmed (cause not reproduced; NSMBW-specific menu).
+
+## 2026-12-12 - Experimental USA rev 2 build reported itself as revision 1
+
+- **Symptom:** none observed; found reading PR ral1009/NSMBWiicompiled#28-#33 before merging.
+- **Root cause:** `SeedLowMemDefaults` (`runtime/src/product/nsmbw_product.cpp`) writes the disc ID's maker / disc / version word at 0x80000004. Its version-chain gave P2 and J2 revision 2 but left E2 at 1.
+- **Fix:** E2 now gets `0x30310002` through `NSMBW_BY_REVISION`.
+- **Verified:** P1 build unchanged in behaviour (same run as above). Not built or run for E2: the developer has no USA rev 2 disc.
+- **Scope:** Unconfirmed (no E2 run; NSMBW-specific constant).
+
 ## Open / unconfirmed items
 
 Not fixed, or fixed by a guess. Listed so the scope split later does not miss them.
@@ -1280,4 +1315,5 @@ Not fixed, or fixed by a guess. Listed so the scope split later does not miss th
 - Animated tiles at 528p (2026-11-15): ? blocks and coins copied into the tileset atlas at the render scale can't show HD-pack art at native resolution (32x32 copy). By design; HD at any higher scale.
 - Presenter creep on the world map (2026-11-15): the presenter's GPU wait climbs 0.02 -> ~1.8 ms and Present 0.2 -> ~3.8 ms over ~30 s, then stays until a scene change. Not the refresh mismatch (it ramps with Match display too), not textures/caches, GPU work, GPU clock or present mode. With fixed 180 FPS it makes groups late (11 one-period slides in 240 s); with Match display there were none. Cause unknown.
 - Options menu (2026-10-29): the map window's final position, the lighter outlines, the prompts inside the window and the X / Z key migration are built but not yet seen on screen.
+- Experimental versions E2, P2, J1, J2, K, W (2026-12-12, PRs #28-#33 by HodgkinsStudios): contributor-reported as fully playable on their integrated branch; none built or run by this project (no discs). Their address maps rest on the community map plus bounded `d_basesNP` BSS corrections and per-version audits; the IPC wrapper override is left out for J/K/W on audit evidence only.
 - Player 1 character (2026-11-15): not yet seen - a file saved with a non-Mario player 1 started from the title, the other players' map models in multiplayer (0x808EB7D0), the custom-TPL Mario portrait in the selector, and USA with the selector overrides. The selector voices (0x80771090, 0x807A1B60) are checked by log only, not by ear; Free Mode / Coin Battle with the "1" voice skip are untested.
