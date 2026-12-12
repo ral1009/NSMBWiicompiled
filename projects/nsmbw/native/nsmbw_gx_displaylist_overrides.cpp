@@ -48,7 +48,7 @@ extern "C" void GxHle_BeginDisplayListRecording(uint32_t listAddr, uint32_t size
 extern "C" void GxHle_EndDisplayListRecording();
 
 namespace {
-constexpr uint32_t kGxDataPtrAddr = NSMBW_VA(0x80433360u) - 0x4EF8u;
+constexpr uint32_t kGxDataPtrAddr = NSMBW_VA(0x8042E468u);
 constexpr uint32_t kSetDirtyStateAddr = NSMBW_VA(0x801C5430u);
 constexpr uint32_t kDlFifoObjAddr = NSMBW_VA(0x803907D0u);   // GXFifoObj DisplayListFifo
 constexpr uint32_t kDlStateSaveAddr = NSMBW_VA(0x80390850u); // 0x600-byte __GXData save area

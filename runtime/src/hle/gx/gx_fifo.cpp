@@ -143,7 +143,7 @@ void FifoDesyncDumpOnUnknown(const uint8_t* data, uint32_t avail) {
     if (g_fifoDesyncUnknownLogged >= 10) return;
     ++g_fifoDesyncUnknownLogged;
     uint32_t liveVcdLo = 0, liveVcdHi = 0, liveDirty = 0, gd = 0;
-    if (Memory::TryRead32(NSMBW_VA(0x80433360u) - 0x4EF8u, gd) && gd != 0) {
+    if (Memory::TryRead32(NSMBW_VA(0x8042E468u), gd) && gd != 0) {
         Memory::TryRead32(gd + 0x14u, liveVcdLo);
         Memory::TryRead32(gd + 0x18u, liveVcdHi);
         Memory::TryRead32(gd + 0x5FCu, liveDirty);
