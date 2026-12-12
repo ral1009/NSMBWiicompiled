@@ -48,6 +48,13 @@ if (-not $Version) {
     $Version = $m.Matches[0].Groups[1].Value
 }
 $B = Join-Path $root $(if ($Private) { "build_nsmbw" } else { "build_release" })
+if ($CompatBuildDir -eq "") { $CompatBuildDir = Join-Path $root $(if ($Private) { "build_compat" } else { "build_release_compat" }) }
+if ($UsaBuildDir -eq "") { $UsaBuildDir = Join-Path $root $(if ($Private) { "build_nsmbw-E1" } else { "build_release-E1" }) }
+foreach ($build in @($B, $CompatBuildDir, $UsaBuildDir, ($CompatBuildDir + '-E1'))) {
+    if ((Test-Path (Join-Path $build 'NSMBW_EXPERIMENTAL_E2.txt')) -or (Test-Path (Join-Path $build 'NSMBW_EXPERIMENTAL_J2.txt')) -or (Test-Path (Join-Path $build 'NSMBW_EXPERIMENTAL_P2.txt'))) {
+        throw "Experimental E2/J2/P2 outputs in $build require the separate local testing package."
+    }
+}
 $dolphin = Join-Path $root "dolphin_tool"
 if (-not $Private -and -not (Test-Path (Join-Path $dolphin 'DolphinTool.exe'))) {
     throw "dolphin_tool\DolphinTool.exe is missing - the release needs it to extract the player's disc."
@@ -77,7 +84,6 @@ Get-ChildItem $B -Filter *.dll | Copy-Item -Destination $pkg
 # Optional: without it the package still works on AVX2 CPUs; older ones get the "unsupported
 # processor" box. Since 2026-11-14 the game is a DLL: the compat build (-DMKW_HOST_ISA=v2) makes
 # NSMBWCompiled-P1-compat.dll, and the launcher loads it on such a CPU. It shares every other file.
-if ($CompatBuildDir -eq "") { $CompatBuildDir = Join-Path $root $(if ($Private) { "build_compat" } else { "build_release_compat" }) }
 $compatDll = Join-Path $CompatBuildDir 'NSMBWCompiled-P1-compat.dll'
 if (Test-Path $compatDll) {
     $gap = [Math]::Abs(((Get-Item $compatDll).LastWriteTime - (Get-Item (Join-Path $B 'NSMBWCompiled-P1.dll')).LastWriteTime).TotalMinutes)
@@ -89,7 +95,6 @@ if (Test-Path $compatDll) {
     Write-Warning "no compat DLL at $compatDll - CPUs without AVX2 will not run this package"
 }
 # The USA game (optional): without it, a USA disc gets "this package has no game file for it".
-if ($UsaBuildDir -eq "") { $UsaBuildDir = Join-Path $root $(if ($Private) { "build_nsmbw-E1" } else { "build_release-E1" }) }
 $usaDll = Join-Path $UsaBuildDir 'NSMBWCompiled-E1.dll'
 if (Test-Path $usaDll) {
     $gap = [Math]::Abs(((Get-Item $usaDll).LastWriteTime - (Get-Item (Join-Path $B 'NSMBWCompiled-P1.dll')).LastWriteTime).TotalMinutes)

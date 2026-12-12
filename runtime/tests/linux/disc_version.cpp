@@ -1,0 +1,68 @@
+#include "disc_version.h"
+#include "nsmbw_va.h"
+#include <iostream>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <cstdlib>
+int main() {
+    char p[8] = {'S','M','N','P','0','1',0,1};
+    char e[8] = {'S','M','N','E','0','1',0,1};
+    if (NsmbwLinuxDiscVersion(p) != "P1" || NsmbwLinuxDiscVersion(e) != "E1") return 1;
+    e[7] = 2;
+    if (NsmbwLinuxDiscVersion(e) != "E2" || std::strstr(NsmbwLinuxDiscLabel("E2"), "revision 2") == nullptr) return 2;
+    char j[8] = {'S','M','N','J','0','1',0,2};
+    if (NsmbwLinuxDiscVersion(j) != "J2") return 13;
+    j[7] = 1;
+    try { NsmbwLinuxDiscVersion(j); return 14; } catch (const std::runtime_error&) {}
+    #if defined(NSMBW_VERSION_J2)
+    static_assert(NSMBW_BY_J2(1,2) == 2);
+    #else
+    static_assert(NSMBW_BY_J2(1,2) == 1);
+    #endif
+    p[7] = 2;
+    if (NsmbwLinuxDiscVersion(p) != "P2") return 3;
+    p[7] = 3;
+    try { NsmbwLinuxDiscVersion(p); return 17; } catch (const std::runtime_error&) {}
+    #if defined(NSMBW_VERSION_P2)
+    static_assert(NSMBW_BY_P2(1,2) == 2);
+    #else
+    static_assert(NSMBW_BY_P2(1,2) == 1);
+    #endif
+    e[7] = 3;
+    try { NsmbwLinuxDiscVersion(e); return 4; } catch (const std::runtime_error&) {}
+    #if defined(NSMBW_VERSION_E2)
+    static_assert(NSMBW_BY_VERSION(2,1) == 1);
+    static_assert(NSMBW_BY_REVISION(10,20,30) == 30);
+    #elif defined(NSMBW_VERSION_E1)
+    static_assert(NSMBW_BY_VERSION(2,1) == 1);
+    static_assert(NSMBW_BY_REVISION(10,20,30) == 20);
+    #else
+    static_assert(NSMBW_BY_VERSION(2,1) == 2);
+    static_assert(NSMBW_BY_REVISION(10,20,30) == 10);
+    #endif
+    namespace fs = std::filesystem;
+    auto temp = (fs::temp_directory_path() / "nsmbw-versions-XXXXXX").string();
+    if (!mkdtemp(temp.data())) return 5;
+    const fs::path dir(temp);
+    struct Cleanup { fs::path dir; ~Cleanup() { std::error_code ec; fs::remove_all(dir, ec); } } cleanup{dir};
+    auto touch = [&](const char* filename) { std::ofstream(dir / filename).put('x'); };
+    touch("NSMBWCompiled-P1-compat.so");
+    touch("NSMBWCompiled-E1-compat.so");
+    if (NsmbwLinuxGameLibrary(dir, "P1", false).filename() != "NSMBWCompiled-P1-compat.so") return 6;
+    if (NsmbwLinuxGameLibrary(dir, "E1", true).filename() != "NSMBWCompiled-E1-compat.so") return 7;
+    try { NsmbwLinuxGameLibrary(dir, "E2", true); return 8; } catch (const std::runtime_error&) {}
+    touch("NSMBWCompiled-E2.so");
+    try { NsmbwLinuxGameLibrary(dir, "E2", false); return 9; } catch (const std::runtime_error&) {}
+    if (NsmbwLinuxGameLibrary(dir, "E2", true).filename() != "NSMBWCompiled-E2.so") return 10;
+    touch("NSMBWCompiled-E2-compat.so");
+    if (NsmbwLinuxGameLibrary(dir, "E2", false).filename() != "NSMBWCompiled-E2-compat.so") return 11;
+    if (NsmbwLinuxGameLibrary(dir, "E2", true).filename() != "NSMBWCompiled-E2.so") return 12;
+    try { NsmbwLinuxGameLibrary(dir, "J2", true); return 15; } catch (const std::runtime_error&) {}
+    touch("NSMBWCompiled-J2-compat.so");
+    if (NsmbwLinuxGameLibrary(dir, "J2", false).filename() != "NSMBWCompiled-J2-compat.so") return 16;
+    try { NsmbwLinuxGameLibrary(dir, "P2", true); return 18; } catch (const std::runtime_error&) {}
+    touch("NSMBWCompiled-P2-compat.so");
+    if (NsmbwLinuxGameLibrary(dir, "P2", false).filename() != "NSMBWCompiled-P2-compat.so") return 19;
+    return 0;
+}
