@@ -499,7 +499,7 @@ PPC_NATIVE_OVERRIDE(80193010, IPCReadReg_80193010, uint32_t, (uint32_t index), (
 // pointer, or function-map seed to the mapped address. Its MKW small-data
 // operand has no J2 or K counterpart. Do not invent an address or register
 // this wrapper over unrelated instructions. Leave other versions unchanged.
-#if !defined(NSMBW_VERSION_J2) && !defined(NSMBW_VERSION_K)
+#if !defined(NSMBW_VERSION_J2) && !defined(NSMBW_VERSION_K) && !defined(NSMBW_VERSION_W)
 // ----------------------------------------------------------------------------
 // IPCCltInit (0x80193478): hardware parts (interrupt handler, MMIO) are stubbed, but we still
 // call translated IPCInit (0x80192F7C) to init the IPC buffer globals; skip it and

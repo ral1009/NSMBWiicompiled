@@ -117,6 +117,23 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("revision 1", result.stderr)
 
+    def test_taiwan_revision_zero_requires_its_own_library(self):
+        disc = self.disc(b"SMNW01", revision=0)
+        self.library("NSMBWCompiled-K-compat.so")
+        result = self.run_game("--disc", disc)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("NSMBWCompiled-W.so", result.stderr)
+        self.library("NSMBWCompiled-W-compat.so")
+        self.assertEqual(self.run_game("--disc", disc).returncode, 37)
+        self.assertEqual(self.run_game().returncode, 37)
+
+    def test_taiwan_unknown_revision_rejected(self):
+        disc = self.disc(b"SMNW01", revision=1)
+        self.library("NSMBWCompiled-W-compat.so")
+        result = self.run_game("--disc", disc)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("revision 1", result.stderr)
+
     def test_wrong_revision_does_not_replace_a_saved_disc(self):
         disc = self.disc(revision=3)
         result = self.run_game("--disc", disc)

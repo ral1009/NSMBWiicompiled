@@ -775,6 +775,7 @@ inline constexpr uint8_t kLanguageGerman = 2;
 inline constexpr uint8_t kLanguageFrench = 3;
 inline constexpr uint8_t kLanguageSpanish = 4;
 inline constexpr uint8_t kLanguageItalian = 5;
+inline constexpr uint8_t kLanguageTraditionalChinese = 8; // Wii SDK SCLanguage
 inline constexpr uint8_t kLanguageKorean = 9; // original Korean SDK language selector
 
 // The English name (what the F10 menu shows) and the Config.toml spelling of a language code.
@@ -785,6 +786,7 @@ inline const char* LanguageName(uint8_t code) {
     case kLanguageFrench: return "French";
     case kLanguageSpanish: return "Spanish";
     case kLanguageItalian: return "Italian";
+    case kLanguageTraditionalChinese: return "Traditional Chinese";
     case kLanguageKorean: return "Korean";
     default: return "English";
     }
@@ -796,6 +798,7 @@ inline const char* LanguageTag(uint8_t code) {
     case kLanguageFrench: return "fr";
     case kLanguageSpanish: return "es";
     case kLanguageItalian: return "it";
+    case kLanguageTraditionalChinese: return "zh-TW";
     case kLanguageKorean: return "ko";
     default: return "en";
     }
@@ -833,6 +836,7 @@ inline uint8_t ParseLanguageCode(std::string_view text) {
         {"espanol", kLanguageSpanish},
         {"it", kLanguageItalian}, {"ita", kLanguageItalian}, {"italian", kLanguageItalian},
         {"italiano", kLanguageItalian},
+        {"zh", kLanguageTraditionalChinese}, {"traditional chinese", kLanguageTraditionalChinese},
         {"ko", kLanguageKorean}, {"kor", kLanguageKorean}, {"korean", kLanguageKorean},
     };
     for (const Name& name : kNames) {
@@ -1189,6 +1193,8 @@ inline std::vector<uint8_t> ScanDiscLanguages(const std::filesystem::path& dvdRo
         found.push_back(kLanguageJapanese);
     if (std::filesystem::is_regular_file(dvdRoot / "files/KR/Message/Message.arc", ec))
         found.push_back(kLanguageKorean);
+    if (std::filesystem::is_regular_file(dvdRoot / "files/TW/Message/Message.arc", ec))
+        found.push_back(kLanguageTraditionalChinese);
     for (const char* region : {"EU", "US"}) {
         for (const Folder& folder : kFolders) {
             const std::filesystem::path message = dvdRoot / "files" / region /

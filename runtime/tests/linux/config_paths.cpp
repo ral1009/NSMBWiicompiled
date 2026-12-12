@@ -68,6 +68,18 @@ int main(int argc, char** argv) {
         Check(nsmbw_menu_art::FindFontDirectory(kfiles, "Kor", false, true) == kfiles / "KR/Font", "No foreign Korean fallback");
         fs::create_directories(kfiles / "KR/Font");
         Check(nsmbw_menu_art::FindFontDirectory(kfiles, "Kor", false, true) == kfiles / "KR/Font", "Korean font path");
+        Check(Config::ParseLanguageCode("zh-TW") == 8, "Traditional Chinese SDK code");
+        Check(Config::ParseLanguageCode("Traditional Chinese") == Config::kLanguageTraditionalChinese, "Traditional Chinese name");
+        Check(std::string(Config::LanguageTag(8)) == "zh-TW", "Taiwan language tag");
+        const auto wdisc = base / "taiwan disc";
+        fs::create_directories(wdisc / "files/TW/Message");
+        std::ofstream(wdisc / "files/TW/Message/Message.arc").put('x');
+        Check(Config::ScanDiscLanguages(wdisc) == std::vector<uint8_t>{8}, "Taiwan-only disc language");
+        const auto wfiles = wdisc / "files";
+        fs::create_directories(wfiles / "KR/Font");
+        Check(nsmbw_menu_art::FindFontDirectory(wfiles, "TW", false, false, true) == wfiles / "TW/Font", "No Korean fallback");
+        fs::create_directories(wfiles / "TW/Font");
+        Check(nsmbw_menu_art::FindFontDirectory(wfiles, "TW", false, false, true) == wfiles / "TW/Font", "Taiwan font path");
         std::cout << "Linux XDG and disc configuration paths passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

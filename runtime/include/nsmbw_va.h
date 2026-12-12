@@ -114,6 +114,13 @@ constexpr uint32_t MapOrSelf(uint32_t address) {
 #define NSMBW_BY_K(other, k) (other)
 #endif
 
+// Taiwanese release: independent identity, geometry and verified profile operands.
+#if defined(NSMBW_VERSION_W)
+#define NSMBW_BY_W(other, w) (w)
+#else
+#define NSMBW_BY_W(other, w) (other)
+#endif
+
 // Copied translated code builds an address in two steps, as the PowerPC does (lis + a signed low
 // half): `r3 = 0x80430000u; ... r3 + -23776`. Mapping the top half alone is only right when the
 // map shifts both by the same amount, which is not true near a range boundary. So the codemod

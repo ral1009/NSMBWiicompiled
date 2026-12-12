@@ -87,7 +87,7 @@ def load_image(code_dir, dol_name, rel_loads, *, section_only=False):
 # Small-data base registers per version (r13 = _SDA_BASE_, r2 = _SDA2_BASE_), from each main.dol's
 # __init_registers. P1 matches projects/nsmbw/nsmbw.yml; checked against the DOL in main().
 SDA = {"P1": (0x8042F980, 0x80433360), "E1": (0x8042F680, 0x80433080),
-       "E2": (0x8042F680, 0x80433080), "J2": (0x8042F400, 0x80432DA0), "P2": (0x8042F980, 0x80433360), "K": (0x8043C380, 0x8043FD20)}  # E2 confirmed from its DOL __init_registers
+       "E2": (0x8042F680, 0x80433080), "J2": (0x8042F400, 0x80432DA0), "P2": (0x8042F980, 0x80433360), "K": (0x8043C380, 0x8043FD20), "W": (0x8043A780, 0x8043E120)}  # E2 confirmed from its DOL __init_registers
 
 
 def read_init_registers(img, entry=0x80004050):
@@ -227,11 +227,14 @@ def main():
     if version == "K":
         from k_address_map import verified_k_map
         amap = verified_k_map(ROOT / "NSMBW-Decomp/original", ROOT / "NSMBW-Versions/P2", code_dir, ROOT / "NSMBW-Maps/address-map.txt")
+    if version == "W":
+        from w_address_map import verified_w_map
+        amap = verified_w_map(ROOT / "NSMBW-Decomp/original", ROOT / "NSMBW-Versions/P2", ROOT / "NSMBW-Versions/K", code_dir, ROOT / "NSMBW-Maps/address-map.txt")
     rel_loads = {n: amap.convert(a, "P1", version) for n, a in REL_LOAD_P1.items()}
     if any(a is None for a in rel_loads.values()):
         sys.exit("Missing REL load address in map for %s" % version)
-    src = load_image(ROOT / "NSMBW-Decomp" / "original", "wiimj2d.dol", REL_LOAD_P1, section_only=(version in ("E2", "J2", "P2", "K")))
-    dst = load_image(code_dir, "main.dol", rel_loads, section_only=(version in ("E2", "J2", "P2", "K")))
+    src = load_image(ROOT / "NSMBW-Decomp" / "original", "wiimj2d.dol", REL_LOAD_P1, section_only=(version in ("E2", "J2", "P2", "K", "W")))
+    dst = load_image(code_dir, "main.dol", rel_loads, section_only=(version in ("E2", "J2", "P2", "K", "W")))
     for v, img in (("P1", src), (version, dst)):
         got = read_init_registers(img)
         if got != SDA[v]:
@@ -247,7 +250,7 @@ def main():
     e2_counts = {"raw-identical": 0, "changed": 0, "incomplete": 0}
     e2_incomplete = []
     from audit_reference_revisions import fast_map
-    raw_lookup = fast_map(amap, version) if version in ("E2", "J2", "P2", "K") else None
+    raw_lookup = fast_map(amap, version) if version in ("E2", "J2", "P2", "K", "W") else None
     for addr, parts in entries:
         raw = " ".join(parts)
         new = amap.convert(addr, "P1", version)
@@ -255,7 +258,7 @@ def main():
             unmapped.append(raw)
             continue
         length = min(next_start.get(addr, addr + 4) - addr, 0x10000) if do_prove else 4
-        if version in ("E2", "J2", "P2", "K"):
+        if version in ("E2", "J2", "P2", "K", "W"):
             status, equal, changed, absent, first = compare_e2_raw(src, dst, addr, length, amap, version, raw_lookup)
             e2_counts[status] += 1
             if changed or absent:
@@ -273,10 +276,11 @@ def main():
         else:
             counts["identical" if identical else "equivalent"] += 1
         lines.append(" ".join(["%08X" % new] + parts[1:]))
-    if version == "K":
+    if version in ("K", "W"):
         from audit_k_code import validate_k_layout
+        from w_address_map import validate_w_layout
         from audit_e2_code import section_at, require
-        km, kw, ks = validate_k_layout(code_dir, amap)
+        km, kw, ks = (validate_k_layout if version == "K" else validate_w_layout)(code_dir, amap)
         dol = (code_dir / "main.dol").read_bytes()
         tables = [(next(s for s in ks if s.label == 'DOL:9'),dol)] + [(m.sections[2],m.data) for m in km]
         present = {int(line.split()[0],16) for line in lines}
@@ -284,18 +288,19 @@ def main():
         for sec,data in tables:
             for off in range(0,sec.size,4):
                 reloc = kw.get(sec.address+off)
-                if reloc is not None: require(reloc[0] == 1, 'K constructor relocation kind')
+                if reloc is not None: require(reloc[0] == 1, 'Regional constructor relocation kind')
                 target = reloc[1] if reloc is not None else struct.unpack_from('>I',data,sec.file_offset+off)[0]
                 if target in (0,0xffffffff): continue
                 dest = section_at(ks,target,4)
-                require(dest is not None and dest.executable and target % 4 == 0,'Invalid K constructor target')
+                require(dest is not None and dest.executable and target % 4 == 0,'Invalid regional constructor target')
                 if target not in present:
                     added.add(target);present.add(target);lines.append(f'{target:08X}')
-        require(added == {0x8079F890,0x807A1070}, 'Unexpected new K constructor seed set')
-        print('Added two original K constructor seeds (not inferred from P1)')
+        if version == "K":
+            require(added == {0x8079F890,0x807A1070}, 'Unexpected new K constructor seed set')
+        print(f'Added {version} original constructor seeds (not inferred from P1): ' + ', '.join(f'{a:08X}' for a in sorted(added)))
     out_path.write_text("\n".join(lines) + "\n")
     print("REL load addresses for %s: %s" % (version, ", ".join("%s %08X" % kv for kv in rel_loads.items())))
-    if version in ("E2", "J2", "P2", "K"):
+    if version in ("E2", "J2", "P2", "K", "W"):
         print("%s %s: %d raw-identical, %d changed, %d incomplete, %d unmapped (of %d)" % (
             version, "bounded symbol spans" if do_prove else "first word only", e2_counts["raw-identical"],
             e2_counts["changed"], e2_counts["incomplete"], len(unmapped), len(entries)))

@@ -10,6 +10,7 @@ The source supports local native builds from the listed original disc revisions.
 | J2 | SMNJ01 | 2 | Native Linux gameplay, save/reload |
 | P2 | SMNP01 | 2 | Native Linux gameplay and save creation/update |
 | K | SMNK01 | 0 | Native Linux gameplay and save creation/update |
+| W | SMNW01 | 0 | Native Linux gameplay, save/reload |
 
 The contributor reports 100% game completion, all minigames, multiplayer, working saves and reloads, correct audio/graphics and smooth gameplay for each listed revision on real Windows and Linux hardware using the integrated implementation. This is a contributor report, not independent verification of the individual contribution commits. Hardware specifications, exact tested build hashes and quantitative benchmark data have not been supplied. The independent development smoke tests used software rendering and muted/dummy audio.
 
