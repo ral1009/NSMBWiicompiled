@@ -10,11 +10,14 @@ ROOT = Path(__file__).resolve().parents[3]
 GAME_LIBRARIES = (
     "NSMBWCompiled-P1.so", "NSMBWCompiled-P1-compat.so",
     "NSMBWCompiled-E1.so", "NSMBWCompiled-E1-compat.so",
+    "NSMBWCompiled-E2.so", "NSMBWCompiled-E2-compat.so",
 )
 RUNTIME_FILES = ("dsp_coef.bin", "initial_pipeline_cache.db", "initial_texture_preload.txt")
 
 
 def stage(build, appdir):
+    if (build / "NSMBW_EXPERIMENTAL_E2.txt").exists():
+        raise ValueError("Experimental E2 builds are for local testing only")
     required = [build / "NSMBWCompiled", build / "nodtool", build / "nodtool-LICENSE", *(build / name for name in RUNTIME_FILES),
                 build / "wii_bootstrap/shared2/wc24"]
     for path in required:
