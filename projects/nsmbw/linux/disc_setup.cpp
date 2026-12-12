@@ -1,4 +1,5 @@
 #include "disc_setup.h"
+#include "disc_version.h"
 #include "nsmbw_disc_import.h"
 #include "runtime_config.h"
 
@@ -60,19 +61,8 @@ LinuxGame CheckLinuxDisc(const fs::path& input, bool fastCpu) {
     std::ifstream boot(root / "sys/boot.bin", std::ios::binary);
     char header[8]{};
     if (!boot.read(header, sizeof(header))) throw std::runtime_error("Could not read the disc header.");
-    const std::string id(header, 6);
-    const unsigned rev = static_cast<unsigned char>(header[7]);
-    if ((id != "SMNE01" && id != "SMNP01") || rev != 1)
-        throw std::runtime_error("Unsupported disc: " + id + " revision " + std::to_string(rev) +
-                                 ". Use NSMB Wii USA or PAL, revision 1.");
-    const std::string version = id == "SMNE01" ? "E1" : "P1";
-    const auto stem = LauncherDirectory() / ("NSMBWCompiled-" + version);
-    const fs::path fast = stem.string() + ".so";
-    const fs::path compat = stem.string() + "-compat.so";
-    if (fastCpu && fs::is_regular_file(fast)) return {fs::absolute(root), fast, version};
-    if (fs::is_regular_file(compat)) return {fs::absolute(root), compat, version};
-    if (fs::is_regular_file(fast)) throw std::runtime_error("This CPU needs the compat game library: " + compat.filename().string());
-    throw std::runtime_error("Game library missing for this disc: " + fast.filename().string());
+    const std::string version = NsmbwLinuxDiscVersion(header);
+    return {fs::absolute(root), NsmbwLinuxGameLibrary(LauncherDirectory(), version, fastCpu), version};
 }
 
 LinuxGame ImportLinuxDisc(const fs::path& input, bool fastCpu, std::stop_token cancel) {

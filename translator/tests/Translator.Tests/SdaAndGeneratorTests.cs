@@ -133,6 +133,11 @@ public class SdaAndGeneratorTests
 
             var assembly = File.ReadAllText(Path.Combine(stagedDirectory, "data_sections_init_blobs.S"));
             var expectedReference = Path.GetFullPath(Path.Combine(finalBlobDirectory, "_data.bin")).Replace('\\', '/');
+            var lines = assembly.Replace("\r\n", "\n", StringComparison.Ordinal);
+            Assert.Contains("#ifdef _WIN32\n.section .rdata,\"dr\"\n#else\n.section .rodata,\"a\",@progbits\n#endif",
+                lines, StringComparison.Ordinal);
+            Assert.Contains("#ifndef _WIN32\n.section .note.GNU-stack,\"\",@progbits\n#endif",
+                lines, StringComparison.Ordinal);
             Assert.Contains($".incbin \"{expectedReference}\"", assembly, StringComparison.Ordinal);
             Assert.True(File.Exists(Path.Combine(stagedDirectory, "data_sections_init_blobs", "_data.bin")));
             Assert.False(File.Exists(Path.Combine(finalBlobDirectory, "_data.bin")));

@@ -62,6 +62,15 @@ class LauncherTests(unittest.TestCase):
         self.assertTrue((self.root / "home/.local/share/WiiCompiled/Config.toml").is_file())
         self.assertFalse((self.root / "relative-data").exists())
 
+    def test_usa_revision_two_requires_its_own_library(self):
+        disc = self.disc(b"SMNE01", revision=2)
+        self.library("NSMBWCompiled-E1-compat.so")
+        result = self.run_game("--disc", disc)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("NSMBWCompiled-E2.so", result.stderr)
+        self.library("NSMBWCompiled-E2-compat.so")
+        self.assertEqual(self.run_game("--disc", disc).returncode, 37)
+
     def test_wrong_revision_does_not_replace_a_saved_disc(self):
         disc = self.disc(revision=2)
         result = self.run_game("--disc", disc)
@@ -135,7 +144,7 @@ class LauncherTests(unittest.TestCase):
         (disc / "sys/boot.bin").write_bytes(b"SMNE01\x00\x02")
         result = self.run_game("--disc", image)
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn("revision 2", result.stderr)
+        self.assertIn("NSMBWCompiled-E2.so", result.stderr)
         self.assertEqual((destination / "sys/boot.bin").read_bytes(), b"SMNE01\x00\x01")
         self.assertEqual((self.root / "data/WiiCompiled/Config.toml").read_bytes(), saved)
         self.assertEqual(list(images.glob("*/.import-*")), [])
@@ -149,6 +158,24 @@ class LauncherTests(unittest.TestCase):
         import shlex
         disc = self.disc(b"SMNE01")
         self.library("NSMBWCompiled-E1-compat.so")
+        tool = self.bin / "nodtool"
+        tool.write_text(f'#!/bin/sh\ncp -R {shlex.quote(str(disc))} "$4"\n')
+        tool.chmod(0o755)
+        source_file = disc / "files/fixture"
+        for name, content in (("A sample.wbfs", b"one"), ("B sample.iso", b"two")):
+            image = self.root / name
+            image.write_bytes(content)
+            source_file.write_bytes(content)
+            result = self.run_game("--disc", image)
+            self.assertEqual(result.returncode, 37, result.stderr)
+        images = self.root / "data/WiiCompiled/discs/images"
+        contents = sorted(path.read_bytes() for path in images.glob("*/data-*/disc/files/fixture"))
+        self.assertEqual(contents, [b"one", b"two"])
+
+    def test_importing_another_e2_revision_does_not_overwrite_the_first(self):
+        import shlex
+        disc = self.disc(b"SMNE01", revision=2)
+        self.library("NSMBWCompiled-E2-compat.so")
         tool = self.bin / "nodtool"
         tool.write_text(f'#!/bin/sh\ncp -R {shlex.quote(str(disc))} "$4"\n')
         tool.chmod(0o755)

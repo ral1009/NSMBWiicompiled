@@ -18,6 +18,15 @@ import re
 from pathlib import Path
 
 DEFAULT_PATH = Path(__file__).resolve().parents[3] / "NSMBW-Maps" / "address-map.txt"
+# The existing P1/E1 resident image sizes and 0x12484-byte BSS give these
+# inclusive bounds. E2's actual section 6 is checked against its REL at build
+# time. The community E1->E2 rule adds an extra 0x10 within this BSS, but
+# the following REL load addresses need the original +0x20 rule.
+BASES_BSS_P1 = (0x8098FF18, 0x809A239B)
+BASES_BSS_E1 = (0x8098FF38, 0x809A23BB)
+BASES_BSS_E2 = (0x8098FF48, 0x809A23CB)
+BASES_BSS_WRONG_START_E1 = 0x80990820
+
 _RANGE = re.compile(r"^([0-9A-Fa-f]{8})-([0-9A-Fa-f]{8}|\*):\s*([+-])0x([0-9A-Fa-f]+)")
 
 
@@ -50,6 +59,53 @@ class AddressMap:
                 ranges[current].append((start, end, offset))
         return cls(parents, ranges)
 
+    def with_e2_bases_bss_correction(self):
+        """Return an E2-only overlay; never modify the supplied community map.
+
+        Split the wrong E1->E2 rule at the end of d_basesNP BSS. Accept an
+        already corrected map, but fail on unexpected layouts rather than
+        silently overwriting an upstream change. The original E2 REL audit
+        checks section geometry and representative original relocation operands.
+        """
+        if self.parents.get("E1") != "P1" or self.parents.get("E2") != "E1":
+            raise ValueError("E2 d_basesNP correction requires P1 -> E1 -> E2")
+
+        def check_coverage(version, start, end, allowed):
+            cursor = start
+            for lo, hi, offset in sorted(self.ranges[version]):
+                lo, hi = max(lo, start), min(hi, end)
+                if lo > hi:
+                    continue
+                if lo != cursor or offset not in allowed:
+                    raise ValueError(f"Unexpected {version} d_basesNP BSS mapping at {lo:08X}")
+                cursor = hi + 1
+            if cursor != end + 1:
+                raise ValueError(f"Incomplete {version} d_basesNP BSS mapping")
+
+        check_coverage("E1", *BASES_BSS_P1, {0x20})
+        start, end = BASES_BSS_E1
+        check_coverage("E2", start, BASES_BSS_WRONG_START_E1 - 1, {0x10})
+        check_coverage("E2", BASES_BSS_WRONG_START_E1, end, {0x10, 0x20})
+        corrected = []
+        for lo, hi, offset in self.ranges["E2"]:
+            first, last = max(lo, start), min(hi, end)
+            if first > last:
+                corrected.append((lo, hi, offset))
+                continue
+            if lo < first:
+                corrected.append((lo, first - 1, offset))
+            corrected.append((first, last, 0x10))
+            if last < hi:
+                corrected.append((last + 1, hi, offset))
+        # Coalesce only contiguous ranges with identical offsets.
+        merged = []
+        for lo, hi, offset in corrected:
+            if merged and merged[-1][1] + 1 == lo and merged[-1][2] == offset:
+                merged[-1] = (merged[-1][0], hi, offset)
+            else:
+                merged.append((lo, hi, offset))
+        return AddressMap(dict(self.parents), {**self.ranges, "E2": merged})
+
     def _down(self, addr, version):
         """Parent-version address -> `version` address, or None."""
         for start, end, offset in self.ranges[version]:
@@ -67,6 +123,29 @@ class AddressMap:
         while self.parents[chain[-1]] is not None:
             chain.append(self.parents[chain[-1]])
         return chain  # version, parent, ..., root
+
+    def ranges_from_root(self, version, root="P1"):
+        """Compose parent-relative ranges into root-relative ranges, preserving gaps.
+
+        A range may split at a child boundary or move by a negative offset. Never
+        fill gaps by assuming identity: an absent counterpart must stay absent.
+        """
+        chain = self._chain(version)
+        if chain[-1] != root:
+            raise ValueError(f"{version} does not descend from {root}")
+        if version == root:
+            return list(self.ranges[root])
+        current = list(self.ranges[chain[-2]])
+        for child in reversed(chain[:-2]):
+            composed = []
+            for start, end, offset in current:
+                for cstart, cend, coffset in self.ranges[child]:
+                    lo = max(start, cstart - offset)
+                    hi = min(end, cend - offset)
+                    if lo <= hi:
+                        composed.append((lo, hi, offset + coffset))
+            current = composed
+        return current
 
     def convert(self, addr, src, dst):
         if src == dst:
