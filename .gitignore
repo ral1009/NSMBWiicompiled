@@ -98,16 +98,9 @@ __pycache__/
 # Exe icon: Nintendo artwork, kept out of the public repo (embedded at build time if present)
 /projects/nsmbw/branding/
 
-# Private NSMBW build caches, extracted disc data, SDKs, saves and test packages
+# Linux build helper caches (build_nsmbw_linux.sh, build_from_disc_linux.py), and disc data,
+# saves and user settings a local test run can leave in the repository root
 /.nsmbw-local/
-/private-builds/
-/NSMBWRecomp_*_PRIVATE_BUILD*.zip*
-
-# Local testing outputs and private handoffs (never commit)
-/NSMBWRecomp_*.zip*
-/NSMBWRecomp_*_Testing/
-/NSMBWRecomp_*_FULL_SOURCE/
-/.e2-test-data/
 /UserData/
 /discs/
 /disc/
@@ -117,7 +110,6 @@ __pycache__/
 /Config.toml
 /nsmbw_controls.ini
 /portable.txt
-/launch_cp*_linux.sh
 *.so
 *.so.*
 *.dll

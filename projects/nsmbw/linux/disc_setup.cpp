@@ -68,7 +68,7 @@ LinuxGame CheckLinuxDisc(const fs::path& input, bool fastCpu) {
 LinuxGame ImportLinuxDisc(const fs::path& input, bool fastCpu, std::stop_token cancel) {
     LinuxGame result;
     if (fs::is_regular_file(input)) {
-        NsmbwImageImport import(RuntimeConfigFile::ApplicationDataDirectory() / "discs/images", input);
+        NsmbwImageImport import(RuntimeConfigFile::ApplicationDataDirectory() / "discs" / "images", input);
         const auto cached = import.CachedDisc();
         if (!cached.empty()) {
             result = CheckLinuxDisc(cached, fastCpu);

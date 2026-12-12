@@ -284,7 +284,7 @@ bool UseExtractedFolder(const fs::path& picked) {
 
 bool ExtractDiscImage(const fs::path& image) {
     try {
-        NsmbwImageImport import(RuntimeConfigFile::ApplicationDataDirectory() / "discs/images", image);
+        NsmbwImageImport import(RuntimeConfigFile::ApplicationDataDirectory() / "discs" / "images", image);
         const auto cached = import.CachedDisc();
         if (!cached.empty()) return UseExtractedFolder(cached);
 

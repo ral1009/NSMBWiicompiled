@@ -64,10 +64,12 @@ class KoreanAuditTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 p=Path(tmp); (p/name).touch()
                 with self.assertRaisesRegex(ValueError,"K research outputs"): stage(p,p/"app")
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'build_from_disc_linux.py stops on non-Linux hosts before its gates')
     def test_k_translation_gate(self):
         result = subprocess.run([sys.executable,str(Path(__file__).with_name('build_from_disc_linux.py')),'unused','--version','K'],capture_output=True,text=True)
         self.assertNotEqual(result.returncode,0)
         self.assertIn('K is import/translation only',result.stderr)
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'build_from_disc_linux.py stops on non-Linux hosts before its gates')
     def test_private_k_gate_requires_reference(self):
         driver=str(Path(__file__).with_name("build_from_disc_linux.py"))
         for args, msg in [(["--version","K","--experimental-k"],"requires --p2-disc"),(["--version","P2","--experimental-k"],"requires K translation")]:

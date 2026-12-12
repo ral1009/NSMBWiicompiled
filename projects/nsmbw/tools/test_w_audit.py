@@ -22,6 +22,7 @@ class WTests(unittest.TestCase):
         self.assertEqual(tuple(int(x,16) for x in ENTRIES['W']),tuple(x[2] for x in W_LAYOUT))
         self.assertEqual(W_SDA,(0x8043A780,0x8043E120))
         for a,b in zip(W_LAYOUT,W_LAYOUT[1:]): self.assertLessEqual(a[1]+a[4],b[1])
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'build_from_disc_linux.py stops on non-Linux hosts before its gates')
     def test_w_gate(self):
         driver=str(Path(__file__).with_name('build_from_disc_linux.py'))
         for args,msg in [(['--version','W'],'W is import/translation only'),(['--version','W','--experimental-w'],'requires --p2-disc and --k-disc'),(['--version','K','--experimental-w'],'requires W translation')]:
