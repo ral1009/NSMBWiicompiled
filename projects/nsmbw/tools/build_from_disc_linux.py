@@ -20,9 +20,10 @@ MODULES = ("d_profileNP", "d_basesNP", "d_enemiesNP", "d_en_bossNP")
 ENTRIES = {"P1": ("0x807684C0", "0x8076D680", "0x809A2CA0", "0x80B1C920"),
            "E1": ("0x807684C0", "0x8076D680", "0x809A2CC0", "0x80B1C940"),
            "E2": ("0x807685E0", "0x8076D7B0", "0x809A2DD0", "0x80B1CA50"),
-           "J2": ("0x807685E0", "0x8076D7B0", "0x809A26B0", "0x80B1C330")}
-IDS = {"P1": b"SMNP01", "E1": b"SMNE01", "E2": b"SMNE01", "J2": b"SMNJ01"}
-REVISIONS = {"P1": 1, "E1": 1, "E2": 2, "J2": 2}
+           "J2": ("0x807685E0", "0x8076D7B0", "0x809A26B0", "0x80B1C330"),
+           "P2": ("0x807685E0", "0x8076D7B0", "0x809A2DB0", "0x80B1CA30")}
+IDS = {"P1": b"SMNP01", "E1": b"SMNE01", "E2": b"SMNE01", "J2": b"SMNJ01", "P2": b"SMNP01"}
+REVISIONS = {"P1": 1, "E1": 1, "E2": 2, "J2": 2, "P2": 2}
 # E2 evidence: (file load, prolog section file offset, fixed heap bytes, BSS,
 # aligned resident image bytes). Unlike the REL file base, the prolog is code.
 E2_LAYOUT = (

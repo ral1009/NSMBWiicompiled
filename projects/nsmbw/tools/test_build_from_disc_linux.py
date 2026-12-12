@@ -104,6 +104,18 @@ class BuildDriverTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Expected E2"):
             build.disc_root(disc, "E2")
 
+    def test_p2_translation_graph(self):
+        self.check_translation("P2")
+
+    def test_pal_revisions_are_distinct(self):
+        disc = self.fixture("P2", revision=2)
+        self.assertEqual(build.disc_root(disc, "P2"), disc)
+        with self.assertRaisesRegex(ValueError, "Expected P1"):
+            build.disc_root(disc, "P1")
+        self.fixture("P1", revision=1)
+        with self.assertRaisesRegex(ValueError, "Expected P2"):
+            build.disc_root(disc, "P2")
+
     def test_j2_translation_graph(self):
         self.check_translation("J2")
 

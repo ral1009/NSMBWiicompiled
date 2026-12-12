@@ -59,7 +59,7 @@ struct RelImage {
 void RestoreRelImages()
 {
     static const RelImage kImages[] = {
-        {NSMBW_VA(0x8076D680u), NSMBW_BY_J2(NSMBW_BY_REVISION(2313500u, 2313500u, 2313484u), 2311668u), kData_d_basesNP},
+        {NSMBW_VA(0x8076D680u), NSMBW_BY_P2(NSMBW_BY_J2(NSMBW_BY_REVISION(2313500u, 2313500u, 2313484u), 2311668u), 2313452u), kData_d_basesNP},
         {NSMBW_VA(0x80B1C920u), 463140u, kData_d_en_bossNP},
         {NSMBW_VA(0x809A2CA0u), 1546520u, kData_d_enemiesNP},
         {NSMBW_VA(0x807684C0u), 14992u, kData_d_profileNP},

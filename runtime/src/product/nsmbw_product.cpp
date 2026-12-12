@@ -226,7 +226,7 @@ void SeedLowMemDefaults() {
     // "SMNP" (PAL) / "SMNE" (USA), from each disc header. The runtime derives the NAND title from
     // this word (RuntimeHle::CurrentGameCode, esp.cpp), so it also picks the save folder.
     constexpr uint32_t kGameCode = NSMBW_BY_J2(NSMBW_BY_VERSION(0x534D4E50u, 0x534D4E45u), 0x534D4E4Au);
-    constexpr uint32_t kMakerDiscVersion = NSMBW_BY_J2(0x30310001u, 0x30310002u); // maker, disc and revision
+    constexpr uint32_t kMakerDiscVersion = NSMBW_BY_P2(NSMBW_BY_J2(0x30310001u, 0x30310002u), 0x30310002u); // maker, disc and revision
     // Same retail-vs-NDEV test as OS__GetConsoleType_8019f33c (os_init.cpp) - kept in sync so a
     // guest read of this field and a guest call to OSGetConsoleType() never disagree.
     constexpr uint32_t kRetailMem2Size = 64u * 1024u * 1024u;

@@ -22,7 +22,7 @@ Reported, and left out of the output:
   different  - some differing word is not explained; listed (still written to the output, since
                the function exists in both; its translated body is simply the other version's)
 
-E2 uses a conservative raw-word comparison instead. Missing words and address-map gaps are
+E2, J2 and P2 use a conservative raw-word comparison instead. Missing words and address-map gaps are
 reported, and changed words are never labeled equivalent. This is not semantic proof.
 """
 import struct
@@ -87,7 +87,7 @@ def load_image(code_dir, dol_name, rel_loads, *, section_only=False):
 # Small-data base registers per version (r13 = _SDA_BASE_, r2 = _SDA2_BASE_), from each main.dol's
 # __init_registers. P1 matches projects/nsmbw/nsmbw.yml; checked against the DOL in main().
 SDA = {"P1": (0x8042F980, 0x80433360), "E1": (0x8042F680, 0x80433080),
-       "E2": (0x8042F680, 0x80433080), "J2": (0x8042F400, 0x80432DA0)}  # E2 confirmed from its DOL __init_registers
+       "E2": (0x8042F680, 0x80433080), "J2": (0x8042F400, 0x80432DA0), "P2": (0x8042F980, 0x80433360)}  # E2 confirmed from its DOL __init_registers
 
 
 def read_init_registers(img, entry=0x80004050):
@@ -220,11 +220,15 @@ def main():
         amap = amap.with_j2_bases_bss_correction()
         from audit_j2_code import audit_j2_reference
         audit_j2_reference(ROOT / "NSMBW-Decomp/original", code_dir, amap)
+    if version == "P2":
+        amap = amap.with_p2_bases_bss_correction()
+        from audit_p2_code import audit_p2_reference
+        audit_p2_reference(ROOT / "NSMBW-Decomp/original", code_dir, amap)
     rel_loads = {n: amap.convert(a, "P1", version) for n, a in REL_LOAD_P1.items()}
     if any(a is None for a in rel_loads.values()):
         sys.exit("Missing REL load address in map for %s" % version)
-    src = load_image(ROOT / "NSMBW-Decomp" / "original", "wiimj2d.dol", REL_LOAD_P1, section_only=(version in ("E2", "J2")))
-    dst = load_image(code_dir, "main.dol", rel_loads, section_only=(version in ("E2", "J2")))
+    src = load_image(ROOT / "NSMBW-Decomp" / "original", "wiimj2d.dol", REL_LOAD_P1, section_only=(version in ("E2", "J2", "P2")))
+    dst = load_image(code_dir, "main.dol", rel_loads, section_only=(version in ("E2", "J2", "P2")))
     for v, img in (("P1", src), (version, dst)):
         got = read_init_registers(img)
         if got != SDA[v]:
@@ -240,7 +244,7 @@ def main():
     e2_counts = {"raw-identical": 0, "changed": 0, "incomplete": 0}
     e2_incomplete = []
     from audit_reference_revisions import fast_map
-    raw_lookup = fast_map(amap, version) if version in ("E2", "J2") else None
+    raw_lookup = fast_map(amap, version) if version in ("E2", "J2", "P2") else None
     for addr, parts in entries:
         raw = " ".join(parts)
         new = amap.convert(addr, "P1", version)
@@ -248,7 +252,7 @@ def main():
             unmapped.append(raw)
             continue
         length = min(next_start.get(addr, addr + 4) - addr, 0x10000) if do_prove else 4
-        if version in ("E2", "J2"):
+        if version in ("E2", "J2", "P2"):
             status, equal, changed, absent, first = compare_e2_raw(src, dst, addr, length, amap, version, raw_lookup)
             e2_counts[status] += 1
             if changed or absent:
@@ -268,7 +272,7 @@ def main():
         lines.append(" ".join(["%08X" % new] + parts[1:]))
     out_path.write_text("\n".join(lines) + "\n")
     print("REL load addresses for %s: %s" % (version, ", ".join("%s %08X" % kv for kv in rel_loads.items())))
-    if version in ("E2", "J2"):
+    if version in ("E2", "J2", "P2"):
         print("%s %s: %d raw-identical, %d changed, %d incomplete, %d unmapped (of %d)" % (
             version, "bounded symbol spans" if do_prove else "first word only", e2_counts["raw-identical"],
             e2_counts["changed"], e2_counts["incomplete"], len(unmapped), len(entries)))
