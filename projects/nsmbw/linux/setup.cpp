@@ -1,4 +1,5 @@
 #include "disc_setup.h"
+#include "disc_version.h"
 #include "runtime_config.h"
 
 #include <SDL3/SDL.h>
@@ -212,7 +213,7 @@ LinuxGame SetupWindow(LinuxGame game, bool fastCpu, bool force, std::string mess
         ImGui::SeparatorText("Game files");
         if (game.disc.empty()) ImGui::TextWrapped("Select your Wii disc image or an extracted disc folder.");
         else {
-            ImGui::TextUnformatted(game.version == "E1" ? "USA - revision 1" : "PAL - revision 1");
+            ImGui::TextUnformatted(NsmbwLinuxDiscLabel(game.version));
             ImGui::TextUnformatted(game.disc.c_str());
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", game.disc.c_str());
         }
@@ -286,7 +287,7 @@ LinuxGame PrepareLinuxGame(const fs::path& input, bool showSetup, bool unattende
         }
         if (game.disc.empty()) {
             const auto discs = RuntimeConfigFile::ApplicationDataDirectory() / "discs";
-            for (auto version : {"E1", "P1"}) {
+            for (auto version : {"E1", "P1", "E2"}) {
                 if (!fs::is_directory(discs / version)) continue;
                 try { game = ImportLinuxDisc(discs / version, fastCpu); break; }
                 catch (const std::exception& error) { message = error.what(); }

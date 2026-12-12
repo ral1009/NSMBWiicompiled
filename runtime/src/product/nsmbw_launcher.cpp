@@ -47,6 +47,7 @@ bool FileExists(const std::wstring& path) {
 }  // namespace
 
 int main() {
+#if !defined(NSMBW_EXPERIMENTAL_E2)
     // Finishes or cleans up after an update install (nsmbw_launcher_update_install.cpp): deletes the
     // previous version's .old files, or completes an install that was cut off. Before anything else
     // reads files from this folder.
@@ -55,6 +56,7 @@ int main() {
     // The GitHub release check runs on its own thread while the CPU check and setup happen, and is
     // collected just before the game DLL loads (nsmbw_launcher_update.cpp; logs only, for now).
     nsmbw_launcher::StartUpdateCheck();
+#endif
 
     // The CPU check comes first, so nobody extracts a disc only to learn their processor is too old.
     // MKW_FORCE_UNSUPPORTED_CPU=1 (the existing test hook) makes this machine count as pre-AVX2.
@@ -97,8 +99,10 @@ int main() {
     // Last moment the result could still change what gets loaded. Waits at most 1.5 s, usually 0:
     // the check has had the whole CPU check and setup to finish. After setup, so a first launch
     // still gets its disc set up; before the DLL loads, because a loaded DLL can't be replaced.
+#if !defined(NSMBW_EXPERIMENTAL_E2)
     const nsmbw_launcher::UpdateInfo update = nsmbw_launcher::FinishUpdateCheck(1500);
     if (nsmbw_launcher::OfferUpdate(update) == nsmbw_launcher::UpdateChoice::Quit) return 0;
+#endif
 
     // The DLL's own dependencies (aurora, SDL3, Dawn, libc++) sit in the same folder, which the
     // default search order already covers (the application directory).
