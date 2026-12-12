@@ -21,7 +21,14 @@ int main() {
     static_assert(NSMBW_BY_J2(1,2) == 1);
     #endif
     p[7] = 2;
-    try { NsmbwLinuxDiscVersion(p); return 3; } catch (const std::runtime_error&) {}
+    if (NsmbwLinuxDiscVersion(p) != "P2") return 3;
+    p[7] = 3;
+    try { NsmbwLinuxDiscVersion(p); return 17; } catch (const std::runtime_error&) {}
+    #if defined(NSMBW_VERSION_P2)
+    static_assert(NSMBW_BY_P2(1,2) == 2);
+    #else
+    static_assert(NSMBW_BY_P2(1,2) == 1);
+    #endif
     e[7] = 3;
     try { NsmbwLinuxDiscVersion(e); return 4; } catch (const std::runtime_error&) {}
     #if defined(NSMBW_VERSION_E2)
@@ -54,5 +61,8 @@ int main() {
     try { NsmbwLinuxGameLibrary(dir, "J2", true); return 15; } catch (const std::runtime_error&) {}
     touch("NSMBWCompiled-J2-compat.so");
     if (NsmbwLinuxGameLibrary(dir, "J2", false).filename() != "NSMBWCompiled-J2-compat.so") return 16;
+    try { NsmbwLinuxGameLibrary(dir, "P2", true); return 18; } catch (const std::runtime_error&) {}
+    touch("NSMBWCompiled-P2-compat.so");
+    if (NsmbwLinuxGameLibrary(dir, "P2", false).filename() != "NSMBWCompiled-P2-compat.so") return 19;
     return 0;
 }

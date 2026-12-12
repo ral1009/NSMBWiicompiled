@@ -13,7 +13,7 @@ inline std::string NsmbwLinuxDiscVersion(const char (&header)[8]) {
     const std::string id(header, 6);
     const unsigned rev = static_cast<unsigned char>(header[7]);
     throw std::runtime_error("Unsupported disc: " + id + " revision " + std::to_string(rev) +
-                             ". Use NSMB Wii PAL revision 1, USA revision 1 or 2, or Japan revision 2.");
+                             ". Use NSMB Wii PAL revision 1 or 2, USA revision 1 or 2, or Japan revision 2.");
 }
 
 inline const char* NsmbwLinuxDiscLabel(const std::string& version) {
