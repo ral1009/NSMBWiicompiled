@@ -45,7 +45,7 @@ const wchar_t* RegionName(char regionLetter) {
     case 'E': return L"USA";
     case 'J': return L"Japan";
     case 'K': return L"Korea";
-    case 'W': return L"Taiwan";
+    case 'W': return L"Asia (Taiwan)";
     case 'C': return L"China";
     default: return L"unknown region";
     }

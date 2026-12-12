@@ -18,6 +18,8 @@ RUNTIME_FILES = ("dsp_coef.bin", "initial_pipeline_cache.db", "initial_texture_p
 def stage(build, appdir):
     if any((build / name).exists() for name in ("K_TRANSLATION_RESEARCH.txt", "NSMBW_EXPERIMENTAL_K.txt", "NSMBWCompiled-K.so", "NSMBWCompiled-K-compat.so")):
         raise ValueError("K research outputs are not for packaging")
+    if any((build / name).exists() for name in ("W_TRANSLATION_RESEARCH.txt", "NSMBW_EXPERIMENTAL_W.txt", "NSMBWCompiled-W.so", "NSMBWCompiled-W-compat.so")):
+        raise ValueError("W research outputs are not for packaging")
     if (build / "NSMBW_EXPERIMENTAL_E2.txt").exists() or (build / "NSMBW_EXPERIMENTAL_J2.txt").exists() or (build / "NSMBW_EXPERIMENTAL_P2.txt").exists():
         raise ValueError("Experimental E2/J2/P2 builds are for local testing only")
     required = [build / "NSMBWCompiled", build / "nodtool", build / "nodtool-LICENSE", *(build / name for name in RUNTIME_FILES),

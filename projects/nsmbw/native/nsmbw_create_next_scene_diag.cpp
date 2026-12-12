@@ -66,7 +66,7 @@ constexpr uint32_t kNextSceneAddr = NSMBW_VA(0x80428A40u);
 constexpr uint32_t kNowSceneAddr = NSMBW_VA(0x80428A42u);
 constexpr uint32_t kOldSceneAddr = NSMBW_VA(0x80428A44u);
 constexpr uint32_t kParaAddr = NSMBW_VA(0x8042A328u);
-constexpr uint32_t kSceneInvalid = NSMBW_BY_K(0x2EEu, 0x2F0u);
+constexpr uint32_t kSceneInvalid = NSMBW_BY_W(NSMBW_BY_K(0x2EEu, 0x2F0u), 0x2F0u);
 constexpr uint32_t kDBaseCreateRootAddr = NSMBW_VA(0x8006C6C0u);
 constexpr uint32_t kGroupTypeScene = 1u;
 // dInfo_c::m_startGameInfo (NSMBW-Decomp syms.txt); StartGameInfo_s has mGameMode at +8 (u32),

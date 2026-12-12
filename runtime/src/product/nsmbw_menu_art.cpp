@@ -325,7 +325,8 @@ fs::path FindFontDir(const fs::path& files) {
     const auto language = RuntimeConfigFile::RunningLanguage();
     return FindFontDirectory(files, nsmbw_menu_text::LanguageFolderPrefix(language),
                              language == RuntimeConfigFile::kLanguageJapanese,
-                             language == RuntimeConfigFile::kLanguageKorean);
+                             language == RuntimeConfigFile::kLanguageKorean,
+                             language == RuntimeConfigFile::kLanguageTraditionalChinese);
 }
 
 bool LoadFont(const fs::path& path, Font& font) {

@@ -16,6 +16,7 @@ inline constexpr NsmbwDiscRevision kNsmbwDiscRevisions[] = {
     {"SMNE01", 2, "E2", "USA - revision 2 (experimental)"},
     {"SMNJ01", 2, "J2", "Japan - revision 2 (experimental)"},
     {"SMNK01", 0, "K", "Korea - revision 0 (research only)"},
+    {"SMNW01", 0, "W", "Asia (Taiwan) - revision 0 (research only)"},
 };
 
 inline const NsmbwDiscRevision* FindNsmbwDiscRevision(const char (&header)[8]) {

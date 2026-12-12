@@ -54,6 +54,9 @@ foreach ($build in @($B, $CompatBuildDir, $UsaBuildDir, ($CompatBuildDir + '-E1'
     foreach ($kOutput in @('K_TRANSLATION_RESEARCH.txt', 'NSMBW_EXPERIMENTAL_K.txt', 'NSMBWCompiled-K.dll', 'NSMBWCompiled-K-compat.dll')) {
         if (Test-Path (Join-Path $build $kOutput)) { throw "K research outputs are not for packaging." }
     }
+    foreach ($wOutput in @('W_TRANSLATION_RESEARCH.txt', 'NSMBW_EXPERIMENTAL_W.txt', 'NSMBWCompiled-W.dll', 'NSMBWCompiled-W-compat.dll')) {
+        if (Test-Path (Join-Path $build $wOutput)) { throw "W research outputs are not for packaging." }
+    }
     if ((Test-Path (Join-Path $build 'NSMBW_EXPERIMENTAL_E2.txt')) -or (Test-Path (Join-Path $build 'NSMBW_EXPERIMENTAL_J2.txt')) -or (Test-Path (Join-Path $build 'NSMBW_EXPERIMENTAL_P2.txt'))) {
         throw "Experimental E2/J2/P2 outputs in $build require the separate local testing package."
     }

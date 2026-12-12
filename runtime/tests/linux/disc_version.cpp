@@ -38,6 +38,16 @@ int main() {
     #else
     static_assert(NSMBW_BY_K(1,2) == 1);
     #endif
+    char w[8] = {'S','M','N','W','0','1',0,0};
+    if (NsmbwLinuxDiscVersion(w) != "W") return 26;
+    w[7] = 1;
+    try { NsmbwLinuxDiscVersion(w); return 27; } catch (const std::runtime_error&) {}
+    #if defined(NSMBW_VERSION_W)
+    static_assert(NSMBW_BY_W(1,2) == 2);
+    static_assert(NSMBW_BY_K(1,2) == 1);
+    #else
+    static_assert(NSMBW_BY_W(1,2) == 1);
+    #endif
     e[7] = 3;
     try { NsmbwLinuxDiscVersion(e); return 4; } catch (const std::runtime_error&) {}
     #if defined(NSMBW_VERSION_E2)
@@ -79,5 +89,11 @@ int main() {
     if (NsmbwLinuxGameLibrary(dir, "K", true).filename() != "NSMBWCompiled-K.so") return 24;
     touch("NSMBWCompiled-K-compat.so");
     if (NsmbwLinuxGameLibrary(dir, "K", false).filename() != "NSMBWCompiled-K-compat.so") return 25;
+    try { NsmbwLinuxGameLibrary(dir, "W", true); return 28; } catch (const std::runtime_error&) {}
+    touch("NSMBWCompiled-W.so");
+    try { NsmbwLinuxGameLibrary(dir, "W", false); return 29; } catch (const std::runtime_error&) {}
+    if (NsmbwLinuxGameLibrary(dir, "W", true).filename() != "NSMBWCompiled-W.so") return 30;
+    touch("NSMBWCompiled-W-compat.so");
+    if (NsmbwLinuxGameLibrary(dir, "W", false).filename() != "NSMBWCompiled-W-compat.so") return 31;
     return 0;
 }
