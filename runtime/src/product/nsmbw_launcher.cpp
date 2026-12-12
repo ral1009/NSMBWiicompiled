@@ -70,7 +70,7 @@ int main() {
     }
     ::LocalFree(argv);
 
-#if !defined(NSMBW_EXPERIMENTAL_E2) && !defined(NSMBW_EXPERIMENTAL_J2) && !defined(NSMBW_EXPERIMENTAL_P2) && !defined(NSMBW_EXPERIMENTAL_K) && !defined(NSMBW_EXPERIMENTAL_W)
+#if !defined(NSMBW_EXPERIMENTAL_E2) && !defined(NSMBW_EXPERIMENTAL_J1) && !defined(NSMBW_EXPERIMENTAL_J2) && !defined(NSMBW_EXPERIMENTAL_P2) && !defined(NSMBW_EXPERIMENTAL_K) && !defined(NSMBW_EXPERIMENTAL_W)
     // Finishes or cleans up after an update install (nsmbw_launcher_update_install.cpp): deletes the
     // previous version's .old files, or completes an install that was cut off. Before anything else
     // reads files from this folder.
@@ -122,7 +122,7 @@ int main() {
     // Last moment the result could still change what gets loaded. Waits at most 1.5 s, usually 0:
     // the check has had the whole CPU check and setup to finish. After setup, so a first launch
     // still gets its disc set up; before the DLL loads, because a loaded DLL can't be replaced.
-#if !defined(NSMBW_EXPERIMENTAL_E2) && !defined(NSMBW_EXPERIMENTAL_J2) && !defined(NSMBW_EXPERIMENTAL_P2) && !defined(NSMBW_EXPERIMENTAL_K) && !defined(NSMBW_EXPERIMENTAL_W)
+#if !defined(NSMBW_EXPERIMENTAL_E2) && !defined(NSMBW_EXPERIMENTAL_J1) && !defined(NSMBW_EXPERIMENTAL_J2) && !defined(NSMBW_EXPERIMENTAL_P2) && !defined(NSMBW_EXPERIMENTAL_K) && !defined(NSMBW_EXPERIMENTAL_W)
     const nsmbw_launcher::UpdateInfo update = nsmbw_launcher::FinishUpdateCheck(1500);
     if (nsmbw_launcher::OfferUpdate(update) == nsmbw_launcher::UpdateChoice::Quit) return 0;
 #endif

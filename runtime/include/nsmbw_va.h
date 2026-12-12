@@ -93,6 +93,12 @@ constexpr uint32_t MapOrSelf(uint32_t address) {
 #define NSMBW_BY_REVISION(p1, e1, e2) NSMBW_BY_VERSION(p1, e1)
 #endif
 
+// Japanese revisions share only individually verified region facts.
+#if defined(NSMBW_VERSION_J1)
+#define NSMBW_BY_J1(other, j1) (j1)
+#else
+#define NSMBW_BY_J1(other, j1) (other)
+#endif
 // Explicit Japanese revision values: do not infer J1 from J2.
 #if defined(NSMBW_VERSION_J2)
 #define NSMBW_BY_J2(other, j2) (j2)

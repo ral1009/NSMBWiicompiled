@@ -225,7 +225,7 @@ void SeedLowMemDefaults() {
     g_dvdFstReservedBase = ipcBufLo - kDvdFstReserveSize;
     // "SMNP" (PAL) / "SMNE" (USA), from each disc header. The runtime derives the NAND title from
     // this word (RuntimeHle::CurrentGameCode, esp.cpp), so it also picks the save folder.
-    constexpr uint32_t kGameCode = NSMBW_BY_W(NSMBW_BY_K(NSMBW_BY_J2(NSMBW_BY_VERSION(0x534D4E50u, 0x534D4E45u), 0x534D4E4Au), 0x534D4E4Bu), 0x534D4E57u);
+    constexpr uint32_t kGameCode = NSMBW_BY_W(NSMBW_BY_K(NSMBW_BY_J1(NSMBW_BY_J2(NSMBW_BY_VERSION(0x534D4E50u, 0x534D4E45u), 0x534D4E4Au), 0x534D4E4Au), 0x534D4E4Bu), 0x534D4E57u);
     constexpr uint32_t kMakerDiscVersion = NSMBW_BY_W(NSMBW_BY_K(NSMBW_BY_P2(NSMBW_BY_J2(0x30310001u, 0x30310002u), 0x30310002u), 0x30310000u), 0x30310000u); // maker, disc and revision
     // Same retail-vs-NDEV test as OS__GetConsoleType_8019f33c (os_init.cpp) - kept in sync so a
     // guest read of this field and a guest call to OSGetConsoleType() never disagree.
@@ -423,7 +423,7 @@ void RunAuroraLogCallback(AuroraLogLevel level, const char* module, const char* 
 }
 
 // The game's NAND save folder: its title ID's low word as hex text (the game code, "SMNP" / "SMNE").
-constexpr const char* kSaveTitleDir = NSMBW_BY_W(NSMBW_BY_K(NSMBW_BY_J2(NSMBW_BY_VERSION("534d4e50", "534d4e45"), "534d4e4a"), "534d4e4b"), "534d4e57");
+constexpr const char* kSaveTitleDir = NSMBW_BY_W(NSMBW_BY_K(NSMBW_BY_J1(NSMBW_BY_J2(NSMBW_BY_VERSION("534d4e50", "534d4e45"), "534d4e4a"), "534d4e4a"), "534d4e4b"), "534d4e57");
 
 std::filesystem::path NsmbwDataDir() {
 #if !defined(_WIN32)

@@ -291,7 +291,7 @@ LinuxGame PrepareLinuxGame(const fs::path& input, bool showSetup, bool unattende
         }
         if (game.disc.empty()) {
             const auto discs = RuntimeConfigFile::ApplicationDataDirectory() / "discs";
-            for (auto version : {"E1", "P1", "E2", "J2", "P2", "K", "W"}) {
+            for (auto version : {"E1", "P1", "E2", "J1", "J2", "P2", "K", "W"}) {
                 if (!fs::is_directory(discs / version)) continue;
                 try { game = ImportLinuxDisc(discs / version, fastCpu); break; }
                 catch (const std::exception& error) { message = error.what(); }

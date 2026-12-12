@@ -87,6 +87,9 @@ case "$*" in *MKW_HOST_ISA=v2*) touch "$1/NSMBWCompiled-E2-compat.so";; *) touch
         for args in (('--isa','bad'),('--isa','v2',str(self.root/'missing')),('--isa','v2','--unexpected')):
             p=self.run_builder(*args); self.assertNotEqual(p.returncode,0,p.stdout)
         self.assertFalse(self.trace.exists())
+    def test_bad_rvz_header(self):
+        self.write('bad.rvz','wrong')
+        p=self.run_builder('--isa','v2',str(self.root/'bad.rvz')); self.assertNotEqual(p.returncode,0); self.assertIn('Invalid RVZ header',p.stdout)
     def test_bad_wbfs_header(self):
         self.write('bad.wbfs','wrong')
         p=self.run_builder('--isa','v2',str(self.root/'bad.wbfs')); self.assertNotEqual(p.returncode,0); self.assertIn('Invalid WBFS header',p.stdout)

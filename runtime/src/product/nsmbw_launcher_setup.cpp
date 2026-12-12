@@ -293,7 +293,7 @@ bool ExtractDiscImage(const fs::path& image) {
         const auto dolphin = exeDir / "DolphinTool.exe";
         auto extension = image.extension().wstring();
         for (auto& c : extension) c = static_cast<wchar_t>(std::towlower(c));
-        const bool useNod = (extension == L".iso" || extension == L".wbfs") && fs::is_regular_file(nod);
+        const bool useNod = (extension == L".iso" || extension == L".wbfs" || extension == L".rvz") && fs::is_regular_file(nod);
         if (!useNod && !fs::is_regular_file(dolphin)) {
             Tell(L"The disc extractor is missing. Re-extract the application package or choose an extracted disc folder.",
                  MB_ICONERROR);

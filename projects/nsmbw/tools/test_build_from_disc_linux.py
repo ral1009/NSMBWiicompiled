@@ -128,6 +128,35 @@ class BuildDriverTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "revision 2"):
             build.disc_root(disc, "J2")
 
+    def test_j1_translation_graph_and_identity(self):
+        self.check_translation("J1")
+        disc = self.fixture("J1", revision=1)
+        self.assertEqual(build.disc_root(disc, "J1"), disc)
+        with self.assertRaisesRegex(ValueError, "Expected J2"):
+            build.disc_root(disc, "J2")
+
+    def test_rvz_import_uses_pinned_tool_and_validates_identity(self):
+        import hashlib
+        image = self.root / "disc with spaces.RVZ"
+        image.write_bytes(b"RVZ\x01fixture")
+        tool = self.root / "nodtool"
+        tool.write_bytes(b"fixture tool"); tool.chmod(0o755)
+        disc = self.fixture("J1", revision=1)
+        def extract(*args):
+            import shutil
+            self.assertEqual(args[:4], (tool, "extract", "-q", image))
+            shutil.copytree(disc, args[4], dirs_exist_ok=True)
+        with patch.object(build, "NODTOOL_SHA256", hashlib.sha256(tool.read_bytes()).hexdigest()), patch.object(build, "run", extract):
+            result = build.resolve_disc(image, "J1", self.root, tool)
+            self.assertEqual((result / "sys/boot.bin").read_bytes(), b"SMNJ01\x00\x01")
+            with self.assertRaisesRegex(ValueError, "Expected J2"):
+                build.resolve_disc(image, "J2", self.root, tool)
+        with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
+            build.resolve_disc(image, "J1", self.root, tool)
+        image.write_bytes(b"bad header")
+        with self.assertRaisesRegex(ValueError, "Invalid RVZ header"):
+            build.resolve_disc(image, "J1", self.root, tool)
+
     def test_failed_translation_stops_pipeline(self):
         import subprocess
         with patch.object(build, "ROOT", self.root), patch.object(build, "run", side_effect=subprocess.CalledProcessError(1, "dotnet")) as runner:
