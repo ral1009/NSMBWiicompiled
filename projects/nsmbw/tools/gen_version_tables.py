@@ -56,12 +56,14 @@ def main():
     candidate = len(sys.argv) == 3
     output_version = v + ("-candidate" if candidate else "")
     amap = AddressMap.load()
-    if v != "E2" and amap.parents.get(v) != "P1":
-        sys.exit("%s does not extend P1 directly; only E2 has chained-map support" % v)
+    if v not in ("E2", "J2") and amap.parents.get(v) != "P1":
+        sys.exit("%s does not extend P1 directly; only E2 and J2 have chained-map support" % v)
     if v not in amap.parents or "P1" not in amap._chain(v):
         sys.exit("%s has no P1 address-map chain" % v)
     if v == "E2":
         amap = amap.with_e2_bases_bss_correction()
+    if v == "J2":
+        amap = amap.with_j2_bases_bss_correction()
     ranges = amap.ranges_from_root(v)
     out = ROOT / ("generated_nsmbw-" + v + ("-candidate" if candidate else ""))
     (out / "version").mkdir(parents=True, exist_ok=True)
@@ -73,6 +75,10 @@ def main():
     if v == "E2":
         from audit_e2_code import audit_e2_bases_bss_map
         audit_e2_bases_bss_map(amap, code)
+
+    if v == "J2":
+        from audit_j2_code import audit_j2_reference
+        audit_j2_reference(ROOT / "NSMBW-Decomp/original", code, amap)
 
     # -- ranges
     rows = ["    {0x%08Xu, 0x%08Xu, %d}," % (s, e, o) for s, e, o in ranges]

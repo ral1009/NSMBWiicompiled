@@ -26,6 +26,7 @@ BASES_BSS_P1 = (0x8098FF18, 0x809A239B)
 BASES_BSS_E1 = (0x8098FF38, 0x809A23BB)
 BASES_BSS_E2 = (0x8098FF48, 0x809A23CB)
 BASES_BSS_WRONG_START_E1 = 0x80990820
+BASES_BSS_J2 = (0x8098F830, 0x809A1CB3)
 
 _RANGE = re.compile(r"^([0-9A-Fa-f]{8})-([0-9A-Fa-f]{8}|\*):\s*([+-])0x([0-9A-Fa-f]+)")
 
@@ -105,6 +106,32 @@ class AddressMap:
             else:
                 merged.append((lo, hi, offset))
         return AddressMap(dict(self.parents), {**self.ranges, "E2": merged})
+
+    def with_j2_bases_bss_correction(self):
+        """J2-only P1-relative overlay from original REL section geometry.
+
+        J1 is deliberately left unchanged until its own dump is audited. The
+        pinned map has an 8-byte hole and an 8-byte excess offset inside J2 BSS.
+        Fail on unexpected source rules, and preserve all non-BSS gaps.
+        """
+        if self._chain("J2") not in (["J2", "J1", "P1"], ["J2", "P1"]):
+            raise ValueError("Unexpected J2 map ancestry")
+        lo, hi = BASES_BSS_P1
+        delta = BASES_BSS_J2[0] - lo
+        ranges = sorted(self.ranges_from_root("J2"))
+        covered = [(max(a, lo), min(b, hi), d) for a,b,d in ranges if a <= hi and b >= lo]
+        expected = [(lo, 0x809907F7, -0x6E8), (0x80990800, hi, -0x6E0)]
+        if covered != expected and covered != [(lo, hi, delta)]:
+            raise ValueError("Unexpected J2 d_basesNP BSS rules; inspect original RELs")
+        out = []
+        for a,b,d in ranges:
+            if b < lo or a > hi:
+                out.append((a,b,d))
+            else:
+                if a < lo: out.append((a,lo-1,d))
+                if b > hi: out.append((hi+1,b,d))
+        out.append((lo,hi,delta))
+        return AddressMap({**self.parents, "J2": "P1"}, {**self.ranges, "J2": sorted(out)})
 
     def _down(self, addr, version):
         """Parent-version address -> `version` address, or None."""

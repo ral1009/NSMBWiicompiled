@@ -19,9 +19,10 @@ TOOLS = ROOT / "projects/nsmbw/tools"
 MODULES = ("d_profileNP", "d_basesNP", "d_enemiesNP", "d_en_bossNP")
 ENTRIES = {"P1": ("0x807684C0", "0x8076D680", "0x809A2CA0", "0x80B1C920"),
            "E1": ("0x807684C0", "0x8076D680", "0x809A2CC0", "0x80B1C940"),
-           "E2": ("0x807685E0", "0x8076D7B0", "0x809A2DD0", "0x80B1CA50")}
-IDS = {"P1": b"SMNP01", "E1": b"SMNE01", "E2": b"SMNE01"}
-REVISIONS = {"P1": 1, "E1": 1, "E2": 2}
+           "E2": ("0x807685E0", "0x8076D7B0", "0x809A2DD0", "0x80B1CA50"),
+           "J2": ("0x807685E0", "0x8076D7B0", "0x809A26B0", "0x80B1C330")}
+IDS = {"P1": b"SMNP01", "E1": b"SMNE01", "E2": b"SMNE01", "J2": b"SMNJ01"}
+REVISIONS = {"P1": 1, "E1": 1, "E2": 2, "J2": 2}
 # E2 evidence: (file load, prolog section file offset, fixed heap bytes, BSS,
 # aligned resident image bytes). Unlike the REL file base, the prolog is code.
 E2_LAYOUT = (
@@ -145,7 +146,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("disc", type=Path, help="Extracted data partition (sys/ and files/)")
     parser.add_argument("--version", choices=IDS, default="P1")
-    parser.add_argument("--pal-disc", type=Path, help="PAL revision 1 extraction for USA address-map verification")
+    parser.add_argument("--pal-disc", type=Path, help="PAL revision 1 extraction for non-PAL address-map verification")
     parser.add_argument("--experimental-e2", action="store_true",
                         help="Translate/build E2 with structurally checked candidate mappings, for local testing only")
     parser.add_argument("--isa", choices=("v2", "v3"), default="v2")
@@ -177,12 +178,12 @@ def main():
             return
         if args.version != "P1":
             if not (ROOT / "NSMBW-Maps/address-map.txt").is_file():
-                raise ValueError("USA build requires the community NSMBW-Maps/address-map.txt (see docs/BUILDING.md)")
+                raise ValueError("Non-PAL build requires the community NSMBW-Maps/address-map.txt (see docs/BUILDING.md)")
             if args.pal_disc:
                 pal_disc = disc_root(args.pal_disc, "P1")
             elif not (args.prepare_e2 or args.experimental_e2) and not all(
                     (pal_dir / file).is_file() for file in ("wiimj2d.dol", *(n + ".rel" for n in MODULES))):
-                raise ValueError("USA build requires --pal-disc or existing PAL reference game code")
+                raise ValueError("Non-PAL build requires --pal-disc or existing PAL reference game code")
         tools = [] if args.prepare_e2 else ["dotnet"]
         if not (args.prepare_e2 or args.translate_only):
             tools.extend(("clang", "clang++", "cmake", "ninja", "bash"))

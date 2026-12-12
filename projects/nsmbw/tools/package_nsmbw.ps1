@@ -51,7 +51,7 @@ $B = Join-Path $root $(if ($Private) { "build_nsmbw" } else { "build_release" })
 if ($CompatBuildDir -eq "") { $CompatBuildDir = Join-Path $root $(if ($Private) { "build_compat" } else { "build_release_compat" }) }
 if ($UsaBuildDir -eq "") { $UsaBuildDir = Join-Path $root $(if ($Private) { "build_nsmbw-E1" } else { "build_release-E1" }) }
 foreach ($build in @($B, $CompatBuildDir, $UsaBuildDir, ($CompatBuildDir + '-E1'))) {
-    if (Test-Path (Join-Path $build 'NSMBW_EXPERIMENTAL_E2.txt')) {
+    if ((Test-Path (Join-Path $build 'NSMBW_EXPERIMENTAL_E2.txt')) -or (Test-Path (Join-Path $build 'NSMBW_EXPERIMENTAL_J2.txt'))) {
         throw "Experimental E2 outputs in $build require the separate local testing package."
     }
 }
