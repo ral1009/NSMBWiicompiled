@@ -1,7 +1,7 @@
 #include "setup.h"
+#include "game_library.h"
 
 #include <SDL3/SDL.h>
-#include <dlfcn.h>
 #include <sys/resource.h>
 
 #include <cstdio>
@@ -70,12 +70,7 @@ int Run(int argc, char** argv, bool& unattended) {
     if (selected.disc.empty()) return 0;
     const auto& library = selected.library;
     EnsureStackSize();
-    void* game = dlopen(library.c_str(), RTLD_NOW | RTLD_LOCAL);
-    if (!game) throw std::runtime_error("Could not load " + library.string() + ": " + dlerror());
-    auto entry = reinterpret_cast<int (*)()>(dlsym(game, "NsmbwGameMain"));
-    if (!entry) throw std::runtime_error("Missing NsmbwGameMain export in " + library.string());
-    // The runtime owns background threads and exit handlers; keep it loaded until process exit.
-    return entry();
+    return NsmbwLinuxRunGameLibrary(library);
 }
 
 }  // namespace
