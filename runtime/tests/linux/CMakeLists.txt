@@ -36,13 +36,15 @@ add_test(NAME k_audit COMMAND Python3::Interpreter
     "${runtime}/../projects/nsmbw/tools/test_k_audit.py")
 add_test(NAME w_audit COMMAND Python3::Interpreter
     "${runtime}/../projects/nsmbw/tools/test_w_audit.py")
+add_test(NAME j1_mapping COMMAND Python3::Interpreter
+    "${runtime}/../projects/nsmbw/tools/test_j1_mapping.py")
 add_test(NAME j2_mapping COMMAND Python3::Interpreter
     "${runtime}/../projects/nsmbw/tools/test_j2_mapping.py")
 add_test(NAME p2_mapping COMMAND Python3::Interpreter
     "${runtime}/../projects/nsmbw/tools/test_p2_mapping.py")
 add_test(NAME version_mapping COMMAND Python3::Interpreter
     "${runtime}/../projects/nsmbw/tools/test_version_mapping.py")
-foreach(version IN ITEMS P1 E1 E2 J2 P2 K W)
+foreach(version IN ITEMS P1 E1 E2 J1 J2 P2 K W)
     add_executable(disc_version_${version} disc_version.cpp)
     target_include_directories(disc_version_${version} PRIVATE "${runtime}/include" "${runtime}/../projects/nsmbw/linux")
     target_compile_definitions(disc_version_${version} PRIVATE NSMBW_VERSION_${version})

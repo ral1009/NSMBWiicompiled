@@ -51,6 +51,9 @@ $B = Join-Path $root $(if ($Private) { "build_nsmbw" } else { "build_release" })
 if ($CompatBuildDir -eq "") { $CompatBuildDir = Join-Path $root $(if ($Private) { "build_compat" } else { "build_release_compat" }) }
 if ($UsaBuildDir -eq "") { $UsaBuildDir = Join-Path $root $(if ($Private) { "build_nsmbw-E1" } else { "build_release-E1" }) }
 foreach ($build in @($B, $CompatBuildDir, $UsaBuildDir, ($CompatBuildDir + '-E1'))) {
+    foreach ($j1Output in @('J1_TRANSLATION_RESEARCH.txt', 'NSMBW_EXPERIMENTAL_J1.txt', 'NSMBWCompiled-J1.dll', 'NSMBWCompiled-J1-compat.dll')) {
+        if (Test-Path (Join-Path $build $j1Output)) { throw "J1 research outputs are not for packaging." }
+    }
     foreach ($kOutput in @('K_TRANSLATION_RESEARCH.txt', 'NSMBW_EXPERIMENTAL_K.txt', 'NSMBWCompiled-K.dll', 'NSMBWCompiled-K-compat.dll')) {
         if (Test-Path (Join-Path $build $kOutput)) { throw "K research outputs are not for packaging." }
     }

@@ -7,7 +7,7 @@ fail() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 info() { printf '\n==> %s\n' "$*"; }
 usage() {
     cat <<'HELP'
-Usage: bash build_nsmbw_linux.sh [--isa v2|v3|both] [--reuse-translated] [--use-installed-tools] [--no-launch] [WBFS-or-ISO-or-DATA-directory]
+Usage: bash build_nsmbw_linux.sh [--isa v2|v3|both] [--reuse-translated] [--use-installed-tools] [--no-launch] [WBFS-or-ISO-or-RVZ-or-DATA-directory]
 Without --isa, prompts for the CPU target; without a path, prompts for the disc.
   v2: non-AVX2 compatibility (default); v3: AVX2/FMA; both: separate builds.
   --reuse-translated: reuse existing E2 generated files. Only for runtime/build
@@ -55,7 +55,7 @@ if [[ -z $isa ]]; then
 fi
 case "$isa" in both) targets=(v2 v3);; *) targets=("$isa");; esac
 if [[ -z $input ]]; then
-    printf 'Enter the path to your USA Rev 2 WBFS, ISO or extracted DATA directory: '
+    printf 'Enter the path to your USA Rev 2 WBFS, ISO, RVZ or extracted DATA directory: '
     IFS= read -r input || fail 'No path entered.'
 fi
 # Prefer a literal existing path; otherwise strip drag-and-drop whitespace and
@@ -87,7 +87,8 @@ elif [[ -f $input && -r $input ]]; then
     case "${input,,}" in
         *.wbfs) kind=wbfs; [[ $(head -c 4 -- "$input") == WBFS ]] || fail 'Invalid WBFS header.';;
         *.iso) kind=iso;;
-        *) fail 'Expected WBFS, ISO or extracted DATA directory (extract any .7z archive first).';;
+        *.rvz) kind=rvz; [[ $(od -An -tx1 -N4 -- "$input" | tr -d " \n") == 52565a01 ]] || fail 'Invalid RVZ header.';;
+        *) fail 'Expected WBFS, ISO, RVZ or extracted DATA directory (extract any .7z archive first).';;
     esac
 else fail "Cannot read disc input: $input"; fi
 

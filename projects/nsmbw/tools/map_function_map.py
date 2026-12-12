@@ -87,7 +87,7 @@ def load_image(code_dir, dol_name, rel_loads, *, section_only=False):
 # Small-data base registers per version (r13 = _SDA_BASE_, r2 = _SDA2_BASE_), from each main.dol's
 # __init_registers. P1 matches projects/nsmbw/nsmbw.yml; checked against the DOL in main().
 SDA = {"P1": (0x8042F980, 0x80433360), "E1": (0x8042F680, 0x80433080),
-       "E2": (0x8042F680, 0x80433080), "J2": (0x8042F400, 0x80432DA0), "P2": (0x8042F980, 0x80433360), "K": (0x8043C380, 0x8043FD20), "W": (0x8043A780, 0x8043E120)}  # E2 confirmed from its DOL __init_registers
+       "E2": (0x8042F680, 0x80433080), "J1": (0x8042F400, 0x80432DA0), "J2": (0x8042F400, 0x80432DA0), "P2": (0x8042F980, 0x80433360), "K": (0x8043C380, 0x8043FD20), "W": (0x8043A780, 0x8043E120)}  # E2 confirmed from its DOL __init_registers
 
 
 def read_init_registers(img, entry=0x80004050):
@@ -216,6 +216,13 @@ def main():
         amap = amap.with_e2_bases_bss_correction()
         from audit_e2_code import audit_e2_bases_bss_map
         audit_e2_bases_bss_map(amap, code_dir)
+    if version == "J1":
+        import hashlib
+        raw = (ROOT / "NSMBW-Maps/address-map.txt").read_bytes()
+        if hashlib.sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest() != "e93c976f9d99ee213f64d2f271aa28d7579fccac":
+            sys.exit("J1 requires the pinned community map blob")
+        from audit_j1_code import audit_j1_reference
+        amap = audit_j1_reference(ROOT / "NSMBW-Decomp/original", code_dir, amap)
     if version == "J2":
         amap = amap.with_j2_bases_bss_correction()
         from audit_j2_code import audit_j2_reference
@@ -233,8 +240,8 @@ def main():
     rel_loads = {n: amap.convert(a, "P1", version) for n, a in REL_LOAD_P1.items()}
     if any(a is None for a in rel_loads.values()):
         sys.exit("Missing REL load address in map for %s" % version)
-    src = load_image(ROOT / "NSMBW-Decomp" / "original", "wiimj2d.dol", REL_LOAD_P1, section_only=(version in ("E2", "J2", "P2", "K", "W")))
-    dst = load_image(code_dir, "main.dol", rel_loads, section_only=(version in ("E2", "J2", "P2", "K", "W")))
+    src = load_image(ROOT / "NSMBW-Decomp" / "original", "wiimj2d.dol", REL_LOAD_P1, section_only=(version in ("E2", "J1", "J2", "P2", "K", "W")))
+    dst = load_image(code_dir, "main.dol", rel_loads, section_only=(version in ("E2", "J1", "J2", "P2", "K", "W")))
     for v, img in (("P1", src), (version, dst)):
         got = read_init_registers(img)
         if got != SDA[v]:
@@ -250,7 +257,7 @@ def main():
     e2_counts = {"raw-identical": 0, "changed": 0, "incomplete": 0}
     e2_incomplete = []
     from audit_reference_revisions import fast_map
-    raw_lookup = fast_map(amap, version) if version in ("E2", "J2", "P2", "K", "W") else None
+    raw_lookup = fast_map(amap, version) if version in ("E2", "J1", "J2", "P2", "K", "W") else None
     for addr, parts in entries:
         raw = " ".join(parts)
         new = amap.convert(addr, "P1", version)
@@ -258,7 +265,7 @@ def main():
             unmapped.append(raw)
             continue
         length = min(next_start.get(addr, addr + 4) - addr, 0x10000) if do_prove else 4
-        if version in ("E2", "J2", "P2", "K", "W"):
+        if version in ("E2", "J1", "J2", "P2", "K", "W"):
             status, equal, changed, absent, first = compare_e2_raw(src, dst, addr, length, amap, version, raw_lookup)
             e2_counts[status] += 1
             if changed or absent:
@@ -300,7 +307,7 @@ def main():
         print(f'Added {version} original constructor seeds (not inferred from P1): ' + ', '.join(f'{a:08X}' for a in sorted(added)))
     out_path.write_text("\n".join(lines) + "\n")
     print("REL load addresses for %s: %s" % (version, ", ".join("%s %08X" % kv for kv in rel_loads.items())))
-    if version in ("E2", "J2", "P2", "K", "W"):
+    if version in ("E2", "J1", "J2", "P2", "K", "W"):
         print("%s %s: %d raw-identical, %d changed, %d incomplete, %d unmapped (of %d)" % (
             version, "bounded symbol spans" if do_prove else "first word only", e2_counts["raw-identical"],
             e2_counts["changed"], e2_counts["incomplete"], len(unmapped), len(entries)))

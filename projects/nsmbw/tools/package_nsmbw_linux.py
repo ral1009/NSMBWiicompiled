@@ -16,6 +16,8 @@ RUNTIME_FILES = ("dsp_coef.bin", "initial_pipeline_cache.db", "initial_texture_p
 
 
 def stage(build, appdir):
+    if any((build / name).exists() for name in ("J1_TRANSLATION_RESEARCH.txt", "NSMBW_EXPERIMENTAL_J1.txt", "NSMBWCompiled-J1.so", "NSMBWCompiled-J1-compat.so")):
+        raise ValueError("J1 research outputs are not for packaging")
     if any((build / name).exists() for name in ("K_TRANSLATION_RESEARCH.txt", "NSMBW_EXPERIMENTAL_K.txt", "NSMBWCompiled-K.so", "NSMBWCompiled-K-compat.so")):
         raise ValueError("K research outputs are not for packaging")
     if any((build / name).exists() for name in ("W_TRANSLATION_RESEARCH.txt", "NSMBW_EXPERIMENTAL_W.txt", "NSMBWCompiled-W.so", "NSMBWCompiled-W-compat.so")):
