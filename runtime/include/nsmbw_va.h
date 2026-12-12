@@ -79,11 +79,52 @@ constexpr uint32_t MapOrSelf(uint32_t address) {
 #define NSMBW_FUNC(tok) NSMBW_PP_CAT(func_, NSMBW_TOKEN(tok))
 
 // A per-version fact that is not an address (a REL's size, say): NSMBW_BY_VERSION(pal, usa).
-// CMake defines NSMBW_VERSION_E1 for the USA rev 1 build. Add a parameter per new version.
-#if defined(NSMBW_VERSION_E1)
+// USA revisions share region facts (language, disc/save ID). For revision-specific
+// constants use NSMBW_BY_REVISION instead.
+#if defined(NSMBW_VERSION_E1) || defined(NSMBW_VERSION_E2)
 #define NSMBW_BY_VERSION(p1, e1) (e1)
 #else
 #define NSMBW_BY_VERSION(p1, e1) (p1)
+#endif
+
+#if defined(NSMBW_VERSION_E2)
+#define NSMBW_BY_REVISION(p1, e1, e2) (e2)
+#else
+#define NSMBW_BY_REVISION(p1, e1, e2) NSMBW_BY_VERSION(p1, e1)
+#endif
+
+// Japanese revisions share only individually verified region facts.
+#if defined(NSMBW_VERSION_J1)
+#define NSMBW_BY_J1(other, j1) (j1)
+#else
+#define NSMBW_BY_J1(other, j1) (other)
+#endif
+// Explicit Japanese revision values: do not infer J1 from J2.
+#if defined(NSMBW_VERSION_J2)
+#define NSMBW_BY_J2(other, j2) (j2)
+#else
+#define NSMBW_BY_J2(other, j2) (other)
+#endif
+
+// PAL revision 2 uses the PAL region but has distinct REL geometry.
+#if defined(NSMBW_VERSION_P2)
+#define NSMBW_BY_P2(other, p2) (p2)
+#else
+#define NSMBW_BY_P2(other, p2) (other)
+#endif
+
+// Korean release has independent disc identity and REL geometry.
+#if defined(NSMBW_VERSION_K)
+#define NSMBW_BY_K(other, k) (k)
+#else
+#define NSMBW_BY_K(other, k) (other)
+#endif
+
+// Taiwanese release: independent identity, geometry and verified profile operands.
+#if defined(NSMBW_VERSION_W)
+#define NSMBW_BY_W(other, w) (w)
+#else
+#define NSMBW_BY_W(other, w) (other)
 #endif
 
 // Copied translated code builds an address in two steps, as the PowerPC does (lis + a signed low

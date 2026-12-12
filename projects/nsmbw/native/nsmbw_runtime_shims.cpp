@@ -100,7 +100,6 @@ extern "C" bool g_dynamicAspectRatioEnabled = false;
 // These are Mario Kart Wii addresses named by shared runtime code that is not version-mapped, so
 // they keep their raw names in every NSMBW version (the codemod skips lines marked like this).
 extern "C" void func_801AADE0(CpuContext*) {}  // nsmbw-va: not an address
-extern "C" void func_801A0620(CpuContext*) {}  // nsmbw-va: not an address
 extern "C" void func_801A961C(CpuContext*) {}  // nsmbw-va: not an address
 extern "C" void func_8055531C(CpuContext*) {}  // nsmbw-va: not an address
 extern "C" void func_801A1ED8(CpuContext*) {}  // nsmbw-va: not an address

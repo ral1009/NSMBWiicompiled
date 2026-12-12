@@ -1,7 +1,7 @@
 // Reads the options menu's art straight from the extracted disc ([paths] dvd_root/files):
 //   Layout/pauseMenu/pauseMenu.arc        window frame and button frame textures
 //   Layout/select_cursor/select_cursor.arc the yellow corner cursor
-//   EU/<lang>/Font/*.brfnt                the message font and the Mario font
+//   EU/<lang>/Font, US/<lang>/Font, JP/Font  the message font and the Mario font
 // The formats, all big-endian:
 //   .arc   U8 archive: a node table (directories and files) plus a string table. Some discs wrap
 //          archives in Yaz0 compression; NSMBW's layout archives are plain U8, but both are handled.
@@ -15,6 +15,7 @@
 // screenshot of the real one (2026-10-26).
 #include "nsmbw_menu_art.h"
 #include "nsmbw_menu_text.h"
+#include "nsmbw_menu_font_path.h"
 
 #include "runtime_config.h"
 
@@ -319,24 +320,13 @@ bool LoadArchiveImage(const fs::path& arc, const char* name, Art art) {
 // The running language's folder first: each language's fonts hold only its own accents (the menu's
 // text is translated, nsmbw_menu_text.cpp; until 2026-11-29 this comment said the fonts were
 // byte-identical and English was always used, which drew no accents at all). Then English, else any.
-// The region folder is EU on the PAL disc (EngEU, FraEU, ...) and US on the USA disc (EngUS, ...).
+// Japan stores both fonts directly under JP/Font.
 fs::path FindFontDir(const fs::path& files) {
-    const char* prefix = nsmbw_menu_text::LanguageFolderPrefix(RuntimeConfigFile::RunningLanguage());
-    for (const char* region : {"EU", "US"}) {
-        const fs::path own = files / region / (std::string(prefix) + region) / "Font";
-        if (fs::exists(own)) return own;
-    }
-    for (const char* region : {"EU", "US"}) {
-        const fs::path english = files / region / (std::string("Eng") + region) / "Font";
-        if (fs::exists(english)) return english;
-    }
-    std::error_code ec;
-    for (const char* region : {"EU", "US"}) {
-        for (const auto& entry : fs::directory_iterator(files / region, ec)) {
-            if (fs::exists(entry.path() / "Font")) return entry.path() / "Font";
-        }
-    }
-    return files / "EU" / "EngEU" / "Font";
+    const auto language = RuntimeConfigFile::RunningLanguage();
+    return FindFontDirectory(files, nsmbw_menu_text::LanguageFolderPrefix(language),
+                             language == RuntimeConfigFile::kLanguageJapanese,
+                             language == RuntimeConfigFile::kLanguageKorean,
+                             language == RuntimeConfigFile::kLanguageTraditionalChinese);
 }
 
 bool LoadFont(const fs::path& path, Font& font) {

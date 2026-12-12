@@ -15,7 +15,10 @@ namespace {
 
 // The console's region for SCGetProductArea / SCGetProductGameRegion: EUR/EU = 2 for the PAL game,
 // USA/US = 1 for the USA one (the SDK tables noted below use the same numbers for both).
-constexpr uint32_t kPalProductRegion = NSMBW_BY_VERSION(2, 1);
+constexpr uint32_t kPalProductRegion = NSMBW_BY_J1(NSMBW_BY_J2(NSMBW_BY_VERSION(2, 1), 0), 0);
+// K original SDK tables distinguish AREA=KOR (6) from GAME=KR (4).
+constexpr uint32_t kProductArea = NSMBW_BY_K(kPalProductRegion, 6);
+constexpr uint32_t kProductGameRegion = NSMBW_BY_K(kPalProductRegion, 4);
 
 } // namespace
 
@@ -84,7 +87,7 @@ extern "C" uint32_t SCGetProductArea_HLE()
 {
     // The PAL setting.txt AREA value is "EUR". The SDK's lookup table at
     // 0x8029CEB0 maps JPN=0, USA=1, EUR=2.
-    return kPalProductRegion;
+    return kProductArea;
 }
 
 PPC_NATIVE_OVERRIDE(801B23A0, SCGetProductArea_HLE, uint32_t, (), ());
@@ -121,7 +124,7 @@ extern "C" uint32_t SCGetProductGameRegion_HLE()
 {
     // The PAL setting.txt GAME value is "EU". The SDK's own lookup table at
     // 0x8029CEF8 maps JP=0, US=1, EU=2.
-    return kPalProductRegion;
+    return kProductGameRegion;
 }
 
 PPC_NATIVE_OVERRIDE(801B24C8, SCGetProductGameRegion_HLE, uint32_t, (), ());

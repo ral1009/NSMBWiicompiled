@@ -18,6 +18,7 @@
 #include "nsmbw_launcher_update.h"
 
 #include <windows.h>
+#include <shellapi.h>
 
 #include <cstdio>
 #include <string>
@@ -47,6 +48,29 @@ bool FileExists(const std::wstring& path) {
 }  // namespace
 
 int main() {
+    std::filesystem::path disc;
+    bool showSetup = false;
+    int argc = 0;
+    wchar_t** argv = ::CommandLineToArgvW(::GetCommandLineW(), &argc);
+    if (!argv) return 2;
+    for (int i = 1; i < argc; ++i) {
+        const std::wstring_view argument = argv[i];
+        if (argument == L"--help") {
+            std::puts("Usage: NSMBWCompiled [--disc <image or folder>] [--setup]");
+            ::LocalFree(argv);
+            return 0;
+        }
+        if (argument == L"--setup") showSetup = true;
+        else if (argument == L"--disc" && disc.empty() && i + 1 < argc && argv[i + 1][0] != L'\0') disc = argv[++i];
+        else {
+            std::fwprintf(stderr, L"[launcher] Unknown or incomplete option: %ls\n", argv[i]);
+            ::LocalFree(argv);
+            return 2;
+        }
+    }
+    ::LocalFree(argv);
+
+#if !defined(NSMBW_EXPERIMENTAL_E2) && !defined(NSMBW_EXPERIMENTAL_J1) && !defined(NSMBW_EXPERIMENTAL_J2) && !defined(NSMBW_EXPERIMENTAL_P2) && !defined(NSMBW_EXPERIMENTAL_K) && !defined(NSMBW_EXPERIMENTAL_W)
     // Finishes or cleans up after an update install (nsmbw_launcher_update_install.cpp): deletes the
     // previous version's .old files, or completes an install that was cut off. Before anything else
     // reads files from this folder.
@@ -55,6 +79,7 @@ int main() {
     // The GitHub release check runs on its own thread while the CPU check and setup happen, and is
     // collected just before the game DLL loads (nsmbw_launcher_update.cpp; logs only, for now).
     nsmbw_launcher::StartUpdateCheck();
+#endif
 
     // The CPU check comes first, so nobody extracts a disc only to learn their processor is too old.
     // MKW_FORCE_UNSUPPORTED_CPU=1 (the existing test hook) makes this machine count as pre-AVX2.
@@ -75,8 +100,8 @@ int main() {
 
     // Shift held while starting reopens the setup screen even when everything is set up.
     const bool shiftHeld = (::GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-    const std::wstring version = nsmbw_launcher::EnsureSetup(shiftHeld);
-    if (version.empty()) return 0;  // the player quit setup
+    const std::wstring version = nsmbw_launcher::EnsureSetup(showSetup || shiftHeld, disc);
+    if (version.empty()) return disc.empty() ? 0 : 1;
 
     const std::wstring stem = ExeDirectory() + L"NSMBWCompiled-" + version;
     const std::wstring fast = stem + L".dll";
@@ -97,8 +122,10 @@ int main() {
     // Last moment the result could still change what gets loaded. Waits at most 1.5 s, usually 0:
     // the check has had the whole CPU check and setup to finish. After setup, so a first launch
     // still gets its disc set up; before the DLL loads, because a loaded DLL can't be replaced.
+#if !defined(NSMBW_EXPERIMENTAL_E2) && !defined(NSMBW_EXPERIMENTAL_J1) && !defined(NSMBW_EXPERIMENTAL_J2) && !defined(NSMBW_EXPERIMENTAL_P2) && !defined(NSMBW_EXPERIMENTAL_K) && !defined(NSMBW_EXPERIMENTAL_W)
     const nsmbw_launcher::UpdateInfo update = nsmbw_launcher::FinishUpdateCheck(1500);
     if (nsmbw_launcher::OfferUpdate(update) == nsmbw_launcher::UpdateChoice::Quit) return 0;
+#endif
 
     // The DLL's own dependencies (aurora, SDL3, Dawn, libc++) sit in the same folder, which the
     // default search order already covers (the application directory).

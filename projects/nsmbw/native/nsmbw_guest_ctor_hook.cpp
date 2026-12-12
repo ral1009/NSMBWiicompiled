@@ -59,10 +59,10 @@ struct RelImage {
 void RestoreRelImages()
 {
     static const RelImage kImages[] = {
-        {NSMBW_VA(0x8076D680u), 2313500u, kData_d_basesNP},
-        {NSMBW_VA(0x80B1C920u), 463140u, kData_d_en_bossNP},
-        {NSMBW_VA(0x809A2CA0u), 1546520u, kData_d_enemiesNP},
-        {NSMBW_VA(0x807684C0u), 14992u, kData_d_profileNP},
+        {NSMBW_VA(0x8076D680u), NSMBW_BY_J1(NSMBW_BY_W(NSMBW_BY_K(NSMBW_BY_P2(NSMBW_BY_J2(NSMBW_BY_REVISION(2313500u, 2313500u, 2313484u), 2311668u), 2313452u), 2335260u), 2335116u), 2311716u), kData_d_basesNP},
+        {NSMBW_VA(0x80B1C920u), NSMBW_BY_W(NSMBW_BY_K(463140u, 463156u), 463156u), kData_d_en_bossNP},
+        {NSMBW_VA(0x809A2CA0u), NSMBW_BY_W(NSMBW_BY_K(1546520u, 1546728u), 1546728u), kData_d_enemiesNP},
+        {NSMBW_VA(0x807684C0u), NSMBW_BY_W(NSMBW_BY_K(14992u, 15000u), 15000u), kData_d_profileNP},
     };
     for (const RelImage& image : kImages) {
         if (!Memory::Contains(image.address, image.size)) {

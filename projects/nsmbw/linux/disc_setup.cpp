@@ -1,4 +1,6 @@
 #include "disc_setup.h"
+#include "disc_version.h"
+#include "nsmbw_disc_import.h"
 #include "runtime_config.h"
 
 #include <SDL3/SDL.h>
@@ -22,10 +24,6 @@ fs::path LauncherDirectory() {
     auto dir = RuntimeConfigFile::ExecutableDirectory();
     if (!dir) throw std::runtime_error("Could not locate the launcher.");
     return *dir;
-}
-
-bool HasDiscFiles(const fs::path& path) {
-    return !path.empty() && fs::is_directory(path / "files") && fs::is_regular_file(path / "sys/fst.bin");
 }
 
 // Work beside the final directory so a validated import can be published in a single rename.
@@ -57,56 +55,54 @@ struct ImportDirectory {
 } // namespace
 
 LinuxGame CheckLinuxDisc(const fs::path& input, bool fastCpu) {
-    fs::path root = input;
-    if (!HasDiscFiles(root)) {
-        std::error_code ec;
-        for (const auto& entry : fs::directory_iterator(input, ec)) {
-            if (HasDiscFiles(entry.path())) { root = entry.path(); break; }
-        }
-        if (!HasDiscFiles(root))
-            throw std::runtime_error("Select a disc image or the extracted folder containing sys and files.");
-    }
+    const auto root = FindNsmbwDiscRoot(input);
+    if (root.empty())
+        throw std::runtime_error("Select a disc image or the extracted folder containing sys and files.");
     std::ifstream boot(root / "sys/boot.bin", std::ios::binary);
     char header[8]{};
     if (!boot.read(header, sizeof(header))) throw std::runtime_error("Could not read the disc header.");
-    const std::string id(header, 6);
-    const unsigned rev = static_cast<unsigned char>(header[7]);
-    if ((id != "SMNE01" && id != "SMNP01") || rev != 1)
-        throw std::runtime_error("Unsupported disc: " + id + " revision " + std::to_string(rev) +
-                                 ". Use NSMB Wii USA or PAL, revision 1.");
-    const std::string version = id == "SMNE01" ? "E1" : "P1";
-    const auto stem = LauncherDirectory() / ("NSMBWCompiled-" + version);
-    const fs::path fast = stem.string() + ".so";
-    const fs::path compat = stem.string() + "-compat.so";
-    if (fastCpu && fs::is_regular_file(fast)) return {fs::absolute(root), fast, version};
-    if (fs::is_regular_file(compat)) return {fs::absolute(root), compat, version};
-    if (fs::is_regular_file(fast)) throw std::runtime_error("This CPU needs the compat game library: " + compat.filename().string());
-    throw std::runtime_error("Game library missing for this disc: " + fast.filename().string());
+    const std::string version = NsmbwLinuxDiscVersion(header);
+    return {fs::absolute(root), NsmbwLinuxGameLibrary(LauncherDirectory(), version, fastCpu), version};
 }
 
-LinuxGame ImportLinuxDisc(const fs::path& input, bool fastCpu) {
+LinuxGame ImportLinuxDisc(const fs::path& input, bool fastCpu, std::stop_token cancel) {
     LinuxGame result;
     if (fs::is_regular_file(input)) {
-        ImportDirectory staging(RuntimeConfigFile::ApplicationDataDirectory() / "discs");
-        const auto tool = LauncherDirectory() / "nodtool";
-        const auto image = fs::absolute(input);
-        const auto output = staging.path / "disc";
-        const char* args[] = {tool.c_str(), "extract", "-q", image.c_str(), output.c_str(), nullptr};
-        auto* process = SDL_CreateProcess(args, false);
-        if (!process) throw std::runtime_error(std::string("Cannot start the bundled disc extractor: ") + SDL_GetError());
-        int status = -1;
-        bool finished = SDL_WaitProcess(process, true, &status);
-        SDL_DestroyProcess(process);
-        if (!finished || status != 0)
-            throw std::runtime_error("Could not extract the Wii disc. Check the image and available disk space.");
-        result = CheckLinuxDisc(output, fastCpu);
-        const auto destination = staging.path.parent_path() / result.version;
-        staging.lockDestination();
-        staging.publish(result.disc, destination);
-        result.disc = destination;
+        NsmbwImageImport import(RuntimeConfigFile::ApplicationDataDirectory() / "discs/images", input);
+        const auto cached = import.CachedDisc();
+        if (!cached.empty()) {
+            result = CheckLinuxDisc(cached, fastCpu);
+        } else {
+            const auto tool = LauncherDirectory() / "nodtool";
+            const auto image = fs::absolute(input);
+            const auto output = import.Stage();
+            const char* args[] = {tool.c_str(), "extract", "-q", image.c_str(), output.c_str(), nullptr};
+            auto* process = SDL_CreateProcess(args, false);
+            if (!process)
+                throw std::runtime_error(std::string("Cannot start the bundled disc extractor: ") + SDL_GetError());
+            int status = -1;
+            bool finished = false;
+            while (!cancel.stop_requested() && !(finished = SDL_WaitProcess(process, !cancel.stop_possible(), &status))) {
+                if (!cancel.stop_possible()) break;
+                SDL_Delay(20);
+            }
+            const bool cancelled = cancel.stop_requested();
+            if (cancelled && !finished) {
+                SDL_KillProcess(process, true);
+                SDL_WaitProcess(process, true, nullptr);
+            }
+            SDL_DestroyProcess(process);
+            if (cancelled) throw std::runtime_error("Disc import cancelled.");
+            if (!finished || status != 0)
+                throw std::runtime_error("Could not extract the Wii disc. Check the image and available disk space.");
+            result = CheckLinuxDisc(output, fastCpu);
+            if (cancel.stop_requested()) throw std::runtime_error("Disc import cancelled.");
+            result.disc = import.Publish(result.disc);
+        }
     } else {
         result = CheckLinuxDisc(input, fastCpu);
     }
+    if (cancel.stop_requested()) throw std::runtime_error("Disc import cancelled.");
     RuntimeConfigFile::EnsureConfigFile();
     if (!RuntimeConfigFile::WriteSetting("paths", "dvd_root",
             RuntimeConfigFile::FormatString(RuntimeConfigFile::PathToUtf8(result.disc))))

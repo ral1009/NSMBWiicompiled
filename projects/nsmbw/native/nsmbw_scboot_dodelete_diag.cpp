@@ -55,8 +55,8 @@ constexpr uint32_t kSetFadeInFrameAddr = NSMBW_VA(0x800E2040u);
 constexpr uint32_t kSetFadeOutFrameAddr = NSMBW_VA(0x800E2050u);
 constexpr uint32_t kDylUnlinkAddr = NSMBW_VA(0x8008F610u);
 constexpr uint32_t kCreateEffectManagerPhase2Addr = NSMBW_VA(0x800E5170u);
-constexpr uint32_t kYesNoWindowProfile = 0x2C0u;
-constexpr uint32_t kControllerInfoProfile = 0x2E5u;
+constexpr uint32_t kYesNoWindowProfile = NSMBW_BY_W(NSMBW_BY_K(0x2C0u, 0x2C2u), 0x2C2u);
+constexpr uint32_t kControllerInfoProfile = NSMBW_BY_W(NSMBW_BY_K(0x2E5u, 0x2E7u), 0x2E7u);
 
 void CallNoArgs(uint32_t addr)
 {

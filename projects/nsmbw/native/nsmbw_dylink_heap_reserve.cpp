@@ -50,11 +50,11 @@ struct RelRange {
     uint32_t size; // fixSize + bssSize
 };
 constexpr RelRange kRels[] = {
-    {"d_profileNP", NSMBW_VA(0x807684C0u), 0x4F84u + 0x208u},
-    // fixSize is version-specific: USA rev 1's d_basesNP is 0x20 bytes longer (its REL header).
-    {"d_basesNP", NSMBW_VA(0x8076D680u), NSMBW_BY_VERSION(0x223178u, 0x223198u) + 0x12484u},
-    {"d_enemiesNP", NSMBW_VA(0x809A2CA0u), 0x16E780u + 0xB4E0u},
-    {"d_en_bossNP", NSMBW_VA(0x80B1C920u), 0x6D170u + 0x487Cu},
+    {"d_profileNP", NSMBW_VA(0x807684C0u), NSMBW_BY_W(NSMBW_BY_K(0x4F84u, 0x4F9Cu), 0x4F9Cu) + 0x208u},
+    // fixSize is version-specific, read from each REL header (+0x48). E2: 0x223168.
+    {"d_basesNP", NSMBW_VA(0x8076D680u), NSMBW_BY_J1(NSMBW_BY_W(NSMBW_BY_K(NSMBW_BY_P2(NSMBW_BY_J2(NSMBW_BY_REVISION(0x223178u, 0x223198u, 0x223168u), 0x222A50u), 0x223148u) + 0x12484u, 0x228160u + 0x129A4u), 0x2280D0u + 0x129A4u), 0x222A80u + 0x12484u)},
+    {"d_enemiesNP", NSMBW_VA(0x809A2CA0u), NSMBW_BY_W(NSMBW_BY_K(0x16E780u, 0x16E850u), 0x16E850u) + 0xB4E0u},
+    {"d_en_bossNP", NSMBW_VA(0x80B1C920u), NSMBW_BY_W(NSMBW_BY_K(0x6D170u, 0x6D180u), 0x6D180u) + 0x487Cu},
 };
 
 // First free block's header address: EGG::Heap::mHeapHandle (+0x10) -> MEMiHeapHead, whose

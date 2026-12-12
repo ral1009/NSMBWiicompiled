@@ -53,8 +53,92 @@ class LauncherTests(unittest.TestCase):
         result = self.run_game("--disc", self.root / "disc with spaces")
         self.assertEqual(result.returncode, 37, result.stderr)
 
+    def test_relative_xdg_data_home_uses_absolute_home(self):
+        self.env["HOME"] = str(self.root / "home")
+        self.env["XDG_DATA_HOME"] = "relative-data"
+        self.library("NSMBWCompiled-P1-compat.so")
+        result = self.run_game("--disc", self.disc())
+        self.assertEqual(result.returncode, 37, result.stderr)
+        self.assertTrue((self.root / "home/.local/share/WiiCompiled/Config.toml").is_file())
+        self.assertFalse((self.root / "relative-data").exists())
+
+    def test_usa_revision_two_requires_its_own_library(self):
+        disc = self.disc(b"SMNE01", revision=2)
+        self.library("NSMBWCompiled-E1-compat.so")
+        result = self.run_game("--disc", disc)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("NSMBWCompiled-E2.so", result.stderr)
+        self.library("NSMBWCompiled-E2-compat.so")
+        self.assertEqual(self.run_game("--disc", disc).returncode, 37)
+
+    def test_japan_revision_two_requires_its_own_library(self):
+        disc = self.disc(b"SMNJ01", revision=2)
+        self.library("NSMBWCompiled-E2-compat.so")
+        result = self.run_game("--disc", disc)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("NSMBWCompiled-J2.so", result.stderr)
+        self.library("NSMBWCompiled-J2-compat.so")
+        self.assertEqual(self.run_game("--disc", disc).returncode, 37)
+        self.assertEqual(self.run_game().returncode, 37)
+
+    def test_japan_revision_one_requires_its_own_library(self):
+        disc = self.disc(b"SMNJ01", revision=1)
+        self.library("NSMBWCompiled-J2-compat.so")
+        result = self.run_game("--disc", disc)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("NSMBWCompiled-J1.so", result.stderr)
+        config = self.root / "data/WiiCompiled/Config.toml"
+        self.assertTrue(not config.exists() or str(disc) not in config.read_text())
+        self.library("NSMBWCompiled-J1-compat.so")
+        self.assertEqual(self.run_game("--disc", disc).returncode, 37)
+        self.assertEqual(self.run_game().returncode, 37)
+
+    def test_pal_revision_two_requires_its_own_library(self):
+        disc = self.disc(b"SMNP01", revision=2)
+        self.library("NSMBWCompiled-P1-compat.so")
+        result = self.run_game("--disc", disc)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("NSMBWCompiled-P2.so", result.stderr)
+        self.library("NSMBWCompiled-P2-compat.so")
+        self.assertEqual(self.run_game("--disc", disc).returncode, 37)
+        self.assertEqual(self.run_game().returncode, 37)
+
+    def test_korea_revision_zero_requires_its_own_library(self):
+        disc = self.disc(b"SMNK01", revision=0)
+        self.library("NSMBWCompiled-P2-compat.so")
+        result = self.run_game("--disc", disc)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("NSMBWCompiled-K.so", result.stderr)
+        self.library("NSMBWCompiled-K-compat.so")
+        self.assertEqual(self.run_game("--disc", disc).returncode, 37)
+        self.assertEqual(self.run_game().returncode, 37)
+
+    def test_korea_unknown_revision_rejected(self):
+        disc = self.disc(b"SMNK01", revision=1)
+        self.library("NSMBWCompiled-K-compat.so")
+        result = self.run_game("--disc", disc)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("revision 1", result.stderr)
+
+    def test_taiwan_revision_zero_requires_its_own_library(self):
+        disc = self.disc(b"SMNW01", revision=0)
+        self.library("NSMBWCompiled-K-compat.so")
+        result = self.run_game("--disc", disc)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("NSMBWCompiled-W.so", result.stderr)
+        self.library("NSMBWCompiled-W-compat.so")
+        self.assertEqual(self.run_game("--disc", disc).returncode, 37)
+        self.assertEqual(self.run_game().returncode, 37)
+
+    def test_taiwan_unknown_revision_rejected(self):
+        disc = self.disc(b"SMNW01", revision=1)
+        self.library("NSMBWCompiled-W-compat.so")
+        result = self.run_game("--disc", disc)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("revision 1", result.stderr)
+
     def test_wrong_revision_does_not_replace_a_saved_disc(self):
-        disc = self.disc(revision=2)
+        disc = self.disc(revision=3)
         result = self.run_game("--disc", disc)
         self.assertEqual(result.returncode, 1)
         self.assertIn("revision", result.stderr)
@@ -99,8 +183,8 @@ class LauncherTests(unittest.TestCase):
         import shlex
         disc = self.disc(b"SMNE01")
         self.library("NSMBWCompiled-E1-compat.so")
-        image = self.root / "Mario's game ($1).wbfs"
-        image.touch()
+        image = self.root / "Mario's game ($1) Québec.wbfs"
+        image.write_bytes(b"first import")
         tool = self.bin / "nodtool"
         tool.write_text("#!/bin/sh\nset -eu\n"
                         'test "$1" = extract && test "$2" = -q\n'
@@ -110,23 +194,89 @@ class LauncherTests(unittest.TestCase):
         self.env["NSMBW_SETUP_IMAGE"] = str(image)
         result = self.run_game()
         self.assertEqual(result.returncode, 37, result.stderr)
-        destination = self.root / "data/WiiCompiled/discs/E1"
+        images = self.root / "data/WiiCompiled/discs/images"
+        (destination,) = images.glob("*/data-*/disc")
         self.assertEqual((destination / "sys/boot.bin").read_bytes(), b"SMNE01\x00\x01")
         saved = (self.root / "data/WiiCompiled/Config.toml").read_bytes()
         self.assertIn(os.fsencode(destination), saved)
 
+        # A second selection of the same image must use the validated result
+        # even if the extractor is temporarily unavailable.
+        tool.rename(tool.with_suffix(".saved"))
+        self.assertEqual(self.run_game("--disc", image).returncode, 37)
+        tool.with_suffix(".saved").rename(tool)
+
+        image.write_bytes(b"changed image")
         (disc / "sys/boot.bin").write_bytes(b"SMNE01\x00\x02")
         result = self.run_game("--disc", image)
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn("revision 2", result.stderr)
+        self.assertIn("NSMBWCompiled-E2.so", result.stderr)
         self.assertEqual((destination / "sys/boot.bin").read_bytes(), b"SMNE01\x00\x01")
         self.assertEqual((self.root / "data/WiiCompiled/Config.toml").read_bytes(), saved)
-        self.assertEqual(list(destination.parent.glob(".import-*")), [])
+        self.assertEqual(list(images.glob("*/.import-*")), [])
         tool.write_text("#!/bin/sh\nexit 1\n")
         self.assertIn("Could not extract", self.run_game("--disc", image).stderr)
         del self.env["NSMBW_SETUP_IMAGE"]
         image.unlink()
         self.assertEqual(self.run_game().returncode, 37)
+
+    def test_rvz_image_import_requires_exact_j1_library_and_is_cached(self):
+        import shlex
+        disc = self.disc(b"SMNJ01", revision=1)
+        self.library("NSMBWCompiled-J2-compat.so")
+        image = self.root / "Japanese game ($1) Québec.RVZ"
+        image.write_bytes(b"RVZ\x01fixture")
+        tool = self.bin / "nodtool"
+        tool.write_text("#!/bin/sh\nset -eu\n"
+                        'test "$1" = extract && test "$2" = -q\n'
+                        f'test "$3" = {shlex.quote(str(image))}\n'
+                        f'cp -R {shlex.quote(str(disc))} "$4"\n')
+        tool.chmod(0o755)
+        result = self.run_game("--disc", image)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("NSMBWCompiled-J1.so", result.stderr)
+        self.library("NSMBWCompiled-J1-compat.so")
+        self.assertEqual(self.run_game("--disc", image).returncode, 37)
+        (destination,) = (self.root / "data/WiiCompiled/discs/images").glob("*/data-*/disc")
+        self.assertEqual((destination / "sys/boot.bin").read_bytes(), b"SMNJ01\x00\x01")
+        tool.unlink()
+        self.assertEqual(self.run_game("--disc", image).returncode, 37)
+
+    def test_importing_another_same_revision_does_not_overwrite_the_first(self):
+        import shlex
+        disc = self.disc(b"SMNE01")
+        self.library("NSMBWCompiled-E1-compat.so")
+        tool = self.bin / "nodtool"
+        tool.write_text(f'#!/bin/sh\ncp -R {shlex.quote(str(disc))} "$4"\n')
+        tool.chmod(0o755)
+        source_file = disc / "files/fixture"
+        for name, content in (("A sample.wbfs", b"one"), ("B sample.iso", b"two")):
+            image = self.root / name
+            image.write_bytes(content)
+            source_file.write_bytes(content)
+            result = self.run_game("--disc", image)
+            self.assertEqual(result.returncode, 37, result.stderr)
+        images = self.root / "data/WiiCompiled/discs/images"
+        contents = sorted(path.read_bytes() for path in images.glob("*/data-*/disc/files/fixture"))
+        self.assertEqual(contents, [b"one", b"two"])
+
+    def test_importing_another_e2_revision_does_not_overwrite_the_first(self):
+        import shlex
+        disc = self.disc(b"SMNE01", revision=2)
+        self.library("NSMBWCompiled-E2-compat.so")
+        tool = self.bin / "nodtool"
+        tool.write_text(f'#!/bin/sh\ncp -R {shlex.quote(str(disc))} "$4"\n')
+        tool.chmod(0o755)
+        source_file = disc / "files/fixture"
+        for name, content in (("A sample.wbfs", b"one"), ("B sample.iso", b"two")):
+            image = self.root / name
+            image.write_bytes(content)
+            source_file.write_bytes(content)
+            result = self.run_game("--disc", image)
+            self.assertEqual(result.returncode, 37, result.stderr)
+        images = self.root / "data/WiiCompiled/discs/images"
+        contents = sorted(path.read_bytes() for path in images.glob("*/data-*/disc/files/fixture"))
+        self.assertEqual(contents, [b"one", b"two"])
 
     def test_texture_pack_is_copied_and_enabled(self):
         disc = self.disc()
@@ -154,6 +304,12 @@ class LauncherTests(unittest.TestCase):
         result = self.run_game("--disc", self.disc())
         self.assertEqual(result.returncode, 1)
         self.assertIn("Could not load", result.stderr)
+
+    def test_missing_entry_export_reports_a_load_error(self):
+        shutil.copy2(BUILD / "test_no_entry.so", self.bin / "NSMBWCompiled-P1-compat.so")
+        result = self.run_game("--disc", self.disc())
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Missing NsmbwGameMain export", result.stderr)
 
     def test_packaged_launcher_runs_without_copying_disc_or_user_data(self):
         self.library("NSMBWCompiled-P1-compat.so")

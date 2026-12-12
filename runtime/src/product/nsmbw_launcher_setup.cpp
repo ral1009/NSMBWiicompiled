@@ -18,6 +18,8 @@
 #include "nsmbw_launcher_setup.h"
 #include "nsmbw_launcher_mods.h"
 
+#include "nsmbw_disc_revision.h"
+#include "nsmbw_disc_import.h"
 #include "runtime_config.h"
 
 #include <windows.h>
@@ -25,6 +27,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cwctype>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -36,51 +39,27 @@ namespace {
 
 // ---- Game versions -------------------------------------------------------------------------------
 
-struct GameVersion {
-    const char* gameId;    // sys\boot.bin bytes 0-5
-    int revision;          // sys\boot.bin byte 7
-    const wchar_t* tag;    // NSMBWCompiled-<tag>.dll; the address-map names (NSMBW-Maps/address-map.txt)
-    const wchar_t* name;
-};
-
-// The versions this launcher knows a DLL for (built with -DNSMBW_GAME_VERSION=<tag>). A package
-// without a version's DLL says so when that disc is picked (nsmbw_launcher.cpp).
-constexpr GameVersion kSupportedVersions[] = {
-    {"SMNP01", 1, L"P1", L"Europe (PAL), revision 1"},
-    {"SMNE01", 1, L"E1", L"USA, revision 1"},
-};
-
 const wchar_t* RegionName(char regionLetter) {
     switch (regionLetter) {
     case 'P': return L"Europe (PAL)";
     case 'E': return L"USA";
     case 'J': return L"Japan";
     case 'K': return L"Korea";
-    case 'W': return L"Taiwan";
+    case 'W': return L"Asia (Taiwan)";
     case 'C': return L"China";
     default: return L"unknown region";
     }
 }
 
-std::wstring Widen(const std::string& s) { return std::wstring(s.begin(), s.end()); }
+std::wstring Widen(std::string_view s) { return std::wstring(s.begin(), s.end()); }
 
 bool IsExtractedDisc(const fs::path& p) {
     std::error_code ec;
     return !p.empty() && fs::is_directory(p / "files", ec) && fs::is_regular_file(p / "sys" / "fst.bin", ec);
 }
 
-// Dolphin may put the partition directly in the output folder or in a subfolder (DATA\ etc.).
-fs::path FindExtractedRoot(const fs::path& out) {
-    if (IsExtractedDisc(out)) return out;
-    std::error_code ec;
-    for (const auto& e : fs::directory_iterator(out, ec)) {
-        if (e.is_directory() && IsExtractedDisc(e.path())) return e.path();
-    }
-    return {};
-}
-
 struct DiscStatus {
-    const GameVersion* version = nullptr;  // non-null when this build can play it
+    const NsmbwDiscRevision* version = nullptr;
     std::wstring text;                     // shown in the window
 };
 
@@ -95,12 +74,11 @@ DiscStatus CheckDisc(const fs::path& root) {
     if (id.compare(0, 3, "SMN") != 0) {
         return {nullptr, L"This is not New Super Mario Bros. Wii (game ID " + Widen(id) + L")."};
     }
-    for (const GameVersion& v : kSupportedVersions) {
-        if (id == v.gameId && revision == v.revision) return {&v, v.name};
-    }
+    if (const auto* version = FindNsmbwDiscRevision(header)) return {version, Widen(version->label)};
     std::wstring supported;
-    for (const GameVersion& v : kSupportedVersions) {
-        supported += (supported.empty() ? L"" : L", ") + Widen(v.gameId) + L" revision " + std::to_wstring(v.revision);
+    for (const auto& version : kNsmbwDiscRevisions) {
+        supported += (supported.empty() ? L"" : L", ") + Widen(version.id) + L" revision " +
+                     std::to_wstring(version.revision);
     }
     return {nullptr, L"This disc (" + Widen(id) + L" revision " + std::to_wstring(revision) + L", " + RegionName(id[3]) +
                          L") is not supported yet. Supported: " + supported + L"."};
@@ -120,8 +98,9 @@ bool TexturePackInstalled() {
 
 bool SaveDvdRoot(const fs::path& root) {
     const std::string value = RuntimeConfigFile::PathToUtf8(fs::absolute(root));
+    if (!RuntimeConfigFile::WriteSetting("paths", "dvd_root", RuntimeConfigFile::FormatString(value))) return false;
     RuntimeConfigFile::Mutable().dvdRoot = value;
-    return RuntimeConfigFile::WriteSetting("paths", "dvd_root", RuntimeConfigFile::FormatString(value));
+    return true;
 }
 
 const char* Env(const char* name) {
@@ -132,10 +111,12 @@ const char* Env(const char* name) {
 // ---- Small Win32 helpers -------------------------------------------------------------------------
 
 HWND g_window = nullptr;
+bool g_unattendedDisc = false;
 
 void Tell(const std::wstring& text, UINT icon) {
     std::fwprintf(stderr, L"[launcher] %ls\n", text.c_str());
-    MessageBoxW(g_window, text.c_str(), L"NSMBWCompiled setup", MB_OK | icon | MB_SETFOREGROUND);
+    if (!g_unattendedDisc)
+        MessageBoxW(g_window, text.c_str(), L"NSMBWCompiled setup", MB_OK | icon | MB_SETFOREGROUND);
 }
 
 std::wstring WidenUtf8(const std::string& text) {
@@ -189,9 +170,11 @@ fs::path PickPath(bool folder, const wchar_t* title) {
     dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | (folder ? FOS_PICKFOLDERS : 0));
     dlg->SetTitle(title);
     if (!folder) {
-        const COMDLG_FILTERSPEC filters[] = {{L"Wii disc images", L"*.rvz;*.iso;*.wbfs;*.gcz;*.wia;*.ciso"},
+        const COMDLG_FILTERSPEC filters[] = {{L"Wii disc images (WBFS, ISO, RVZ and others)", L"*.rvz;*.iso;*.wbfs;*.gcz;*.wia;*.ciso"},
+                                             {L"WBFS images", L"*.wbfs"},
+                                             {L"ISO images", L"*.iso"},
                                              {L"All files", L"*.*"}};
-        dlg->SetFileTypes(2, filters);
+        dlg->SetFileTypes(4, filters);
     }
     IShellItem* item = nullptr;
     if (SUCCEEDED(dlg->Show(g_window)) && SUCCEEDED(dlg->GetResult(&item))) {
@@ -206,22 +189,59 @@ fs::path PickPath(bool folder, const wchar_t* title) {
     return result;
 }
 
+LRESULT CALLBACK ImportWaitWindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+    if (message == WM_NCCREATE) {
+        const auto* create = reinterpret_cast<CREATESTRUCTW*>(lparam);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(create->lpCreateParams));
+    }
+    if (message == WM_CLOSE || (message == WM_COMMAND && LOWORD(wparam) == IDCANCEL)) {
+        const auto process = reinterpret_cast<HANDLE>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        if (process && TerminateProcess(process, ERROR_CANCELLED)) {
+            EnableWindow(GetDlgItem(hwnd, IDCANCEL), FALSE);
+        }
+        return 0;
+    }
+    return DefWindowProcW(hwnd, message, wparam, lparam);
+}
+
 }  // namespace
 
 // Runs a command line hidden, with a small "please wait" window, and returns its exit code (-1 if
 // it can't start). The setup window is disabled meanwhile so it can't start a second job.
 // Outside the anonymous namespace because the update install (nsmbw_launcher_update_install.cpp)
 // uses it too, to unpack the downloaded zip.
-int RunWithWaitWindow(std::wstring cmd, const wchar_t* text) {
+int RunWithWaitWindow(std::wstring cmd, const wchar_t* text, bool cancellable) {
     STARTUPINFOW si{sizeof(si)};
     PROCESS_INFORMATION pi{};
     if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
         return -1;
     }
     if (g_window) EnableWindow(g_window, FALSE);
-    HWND wait = CreateWindowExW(WS_EX_TOPMOST, L"STATIC", text, WS_POPUP | WS_BORDER | WS_VISIBLE,
-                                (GetSystemMetrics(SM_CXSCREEN) - 460) / 2, (GetSystemMetrics(SM_CYSCREEN) - 80) / 2,
-                                460, 80, g_window, nullptr, nullptr, nullptr);
+    HWND wait = nullptr;
+    if (!g_unattendedDisc) {
+        const int x = (GetSystemMetrics(SM_CXSCREEN) - 460) / 2;
+        const int y = (GetSystemMetrics(SM_CYSCREEN) - 110) / 2;
+        if (cancellable) {
+            const HINSTANCE instance = GetModuleHandleW(nullptr);
+            WNDCLASSW windowClass{};
+            windowClass.lpfnWndProc = ImportWaitWindowProc;
+            windowClass.hInstance = instance;
+            windowClass.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
+            windowClass.lpszClassName = L"NSMBWDiscImport";
+            RegisterClassW(&windowClass);
+            wait = CreateWindowExW(WS_EX_TOPMOST, windowClass.lpszClassName, L"Importing disc",
+                                   WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+                                   x, y, 460, 125, g_window, nullptr, instance, pi.hProcess);
+            if (wait) {
+                CreateWindowW(L"STATIC", text, WS_CHILD | WS_VISIBLE, 12, 2, 425, 45, wait, nullptr, instance, nullptr);
+                CreateWindowW(L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                              350, 52, 82, 28, wait, reinterpret_cast<HMENU>(IDCANCEL), instance, nullptr);
+            }
+        } else {
+            wait = CreateWindowExW(WS_EX_TOPMOST, L"STATIC", text, WS_POPUP | WS_BORDER | WS_VISIBLE,
+                                   x, y, 460, 80, g_window, nullptr, nullptr, nullptr);
+        }
+    }
     while (MsgWaitForMultipleObjects(1, &pi.hProcess, FALSE, INFINITE, QS_ALLINPUT) != WAIT_OBJECT_0) {
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
@@ -244,7 +264,7 @@ namespace {
 
 // Uses an already-extracted folder. Returns true when it is a supported disc and was saved.
 bool UseExtractedFolder(const fs::path& picked) {
-    const fs::path root = FindExtractedRoot(picked);
+    const fs::path root = FindNsmbwDiscRoot(picked);
     if (root.empty()) {
         Tell(L"That folder has no sys and files folders inside. Pick the folder Dolphin extracted the "
              L"Data Partition into.", MB_ICONWARNING);
@@ -262,68 +282,50 @@ bool UseExtractedFolder(const fs::path& picked) {
     return true;
 }
 
-// Extracts a disc image into disc\ next to the exe with DolphinTool.exe (shipped next to the exe;
-// Dolphin, GPLv2+). Returns true when the result is a supported disc and was saved.
 bool ExtractDiscImage(const fs::path& image) {
-    const fs::path exeDir = ExeDir();
-    const fs::path tool = exeDir / "DolphinTool.exe";
-    const fs::path tmp = exeDir / "disc_extracting";
-    const fs::path disc = exeDir / "disc";
-    std::error_code ec;
-    if (!fs::is_regular_file(tool, ec)) {
-        Tell(L"DolphinTool.exe is missing from the game folder, so disc images can't be extracted. "
-             L"Re-extract the whole zip, or pick a folder you already extracted with Dolphin.", MB_ICONERROR);
-        return false;
-    }
-    fs::remove_all(tmp, ec);
-    const int code = RunWithWaitWindow(L"\"" + tool.wstring() + L"\" extract -i \"" + image.wstring() + L"\" -o \"" +
-                                           tmp.wstring() + L"\" -g -q",  // -g: DATA partition only (DolphinTool 2609a)
-                                       L"\r\n  Extracting your disc - this takes a few seconds.");
-    fs::path root = FindExtractedRoot(tmp);
-    if (code != 0 || root.empty()) {
-        fs::remove_all(tmp, ec);
-        Tell(L"The disc image could not be extracted. Check that it is a complete Wii disc image and that "
-             L"the drive has about 1 GB free.", MB_ICONERROR);
-        return false;
-    }
-    const DiscStatus status = CheckDisc(root);
-    if (status.version == nullptr) {
-        fs::remove_all(tmp, ec);
-        Tell(status.text, MB_ICONWARNING);
-        return false;
-    }
-    // The picked image may itself live inside disc\ (issue #10: remove_all(disc) deleted the user's
-    // only copy of the image). So never wipe disc\ wholesale: remove its entries one by one, skip the
-    // image, and move the extracted entries in beside it.
-    std::error_code ecs;
-    const fs::path imageCanon = fs::weakly_canonical(image, ecs);
-    fs::create_directories(disc, ec);
-    for (const auto& e : fs::directory_iterator(disc, ec)) {
-        std::error_code ec2;
-        if (fs::equivalent(e.path(), image, ec2) || (!ecs && fs::weakly_canonical(e.path(), ec2) == imageCanon)) continue;
-        std::error_code ecr;
-        fs::remove_all(e.path(), ecr);
-        if (ecr) {
-            fs::remove_all(tmp, ec2);
-            Tell(L"Could not clear the old files in " + disc.wstring() + L". Your disc image was not touched.",
+    try {
+        NsmbwImageImport import(RuntimeConfigFile::ApplicationDataDirectory() / "discs/images", image);
+        const auto cached = import.CachedDisc();
+        if (!cached.empty()) return UseExtractedFolder(cached);
+
+        const auto exeDir = ExeDir();
+        const auto nod = exeDir / "nodtool.exe";
+        const auto dolphin = exeDir / "DolphinTool.exe";
+        auto extension = image.extension().wstring();
+        for (auto& c : extension) c = static_cast<wchar_t>(std::towlower(c));
+        const bool useNod = (extension == L".iso" || extension == L".wbfs" || extension == L".rvz") && fs::is_regular_file(nod);
+        if (!useNod && !fs::is_regular_file(dolphin)) {
+            Tell(L"The disc extractor is missing. Re-extract the application package or choose an extracted disc folder.",
                  MB_ICONERROR);
             return false;
         }
-    }
-    for (const auto& e : fs::directory_iterator(root, ec)) {
-        std::error_code ecm;
-        fs::rename(e.path(), disc / e.path().filename(), ecm);
-        if (ecm) {
-            Tell(L"Could not move the extracted disc into the game folder.", MB_ICONERROR);
+        const auto output = import.Stage();
+        const auto quoted = [](const fs::path& path) { return L"\"" + path.wstring() + L"\""; };
+        const auto source = quoted(fs::absolute(image));
+        const auto target = quoted(output);
+        const int code = RunWithWaitWindow(
+            useNod ? quoted(nod) + L" extract -q " + source + L" " + target
+                   : quoted(dolphin) + L" extract -i " + source + L" -o " + target + L" -g -q",
+            L"\r\n  Extracting your disc. This can take a minute.", true);
+        if (code == ERROR_CANCELLED) {
+            std::fwprintf(stderr, L"[launcher] Disc import cancelled.\n");
             return false;
         }
-    }
-    fs::remove_all(tmp, ec);
-    if (!SaveDvdRoot(disc)) {
-        Tell(L"Could not save the disc location to Config.toml.", MB_ICONERROR);
+        const auto root = FindNsmbwDiscRoot(output);
+        if (code != 0 || root.empty()) {
+            Tell(L"The disc image could not be extracted. Check the image and available disk space.", MB_ICONERROR);
+            return false;
+        }
+        const DiscStatus status = CheckDisc(root);
+        if (status.version == nullptr) {
+            Tell(status.text, MB_ICONWARNING);
+            return false;
+        }
+        return UseExtractedFolder(import.Publish(root));
+    } catch (const std::exception& error) {
+        Tell(L"Could not import the disc. " + WidenUtf8(error.what()), MB_ICONERROR);
         return false;
     }
-    return true;
 }
 
 // Dolphin HD texture pack: the renderer reads nsmbw_data\texture_replacements\SMN next to the exe
@@ -531,7 +533,7 @@ bool RunSetupWindow() {
 
 }  // namespace
 
-std::wstring EnsureSetup(bool showWindow) {
+std::wstring EnsureSetup(bool showWindow, const fs::path& input) {
     RuntimeConfigFile::EnsureConfigFile();
     if (!CheckConfigReadable()) return {};
     if (Env("NSMBW_SETUP_SHOW")) showWindow = true;
@@ -540,10 +542,23 @@ std::wstring EnsureSetup(bool showWindow) {
     // with COM as it did before the launcher existed.
     const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
 
-    const bool scripted = Env("NSMBW_SETUP_IMAGE") || Env("NSMBW_SETUP_FOLDER") || Env("NSMBW_SETUP_TEXTURES") ||
-                          Env("NSMBW_SETUP_MOD");
+    const bool scripted = !input.empty() || Env("NSMBW_SETUP_IMAGE") || Env("NSMBW_SETUP_FOLDER") ||
+                          Env("NSMBW_SETUP_TEXTURES") || Env("NSMBW_SETUP_MOD");
     if (const char* image = Env("NSMBW_SETUP_IMAGE")) ExtractDiscImage(RuntimeConfigFile::PathFromUtf8(image));
     if (const char* folder = Env("NSMBW_SETUP_FOLDER")) UseExtractedFolder(RuntimeConfigFile::PathFromUtf8(folder));
+    if (!input.empty()) {
+        std::error_code ec;
+        g_unattendedDisc = !showWindow;
+        bool imported = false;
+        if (fs::is_directory(input, ec)) imported = UseExtractedFolder(input);
+        else if (fs::is_regular_file(input, ec)) imported = ExtractDiscImage(input);
+        else Tell(L"Cannot read the disc image or folder: " + input.wstring(), MB_ICONERROR);
+        g_unattendedDisc = false;
+        if (!imported) {
+            if (SUCCEEDED(com)) CoUninitialize();
+            return {};
+        }
+    }
     if (const char* pack = Env("NSMBW_SETUP_TEXTURES")) InstallTexturePack(RuntimeConfigFile::PathFromUtf8(pack));
     if (const char* mod = Env("NSMBW_SETUP_MOD")) AddModScripted(RuntimeConfigFile::PathFromUtf8(mod));
 
@@ -572,7 +587,7 @@ std::wstring EnsureSetup(bool showWindow) {
     if (SUCCEEDED(com)) CoUninitialize();
     if (!play) return {};
     std::fwprintf(stderr, L"[launcher] disc: %ls\n", disc.text.c_str());
-    return disc.version->tag;
+    return Widen(disc.version->tag);
 }
 
 }  // namespace nsmbw_launcher

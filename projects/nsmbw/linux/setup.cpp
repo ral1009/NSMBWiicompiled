@@ -1,4 +1,5 @@
 #include "disc_setup.h"
+#include "disc_version.h"
 #include "runtime_config.h"
 
 #include <SDL3/SDL.h>
@@ -6,6 +7,7 @@
 #include <backends/imgui_impl_sdl3.h>
 #include <backends/imgui_impl_sdlrenderer3.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -38,9 +40,14 @@ struct Selection {
             else if (*paths) self.path = *paths;
             self.ready.store(true);
         };
-        static const SDL_DialogFileFilter formats[] = {{"Wii disc images", "iso;rvz;wbfs"}};
+        static const SDL_DialogFileFilter formats[] = {
+            {"Wii disc images (WBFS, ISO, RVZ)", "wbfs;iso;rvz"},
+            {"WBFS images", "wbfs"},
+            {"ISO images", "iso"},
+            {"All files", "*"},
+        };
         if (choice == Pick::Image)
-            SDL_ShowOpenFileDialog(callback, this, window, formats, 1, nullptr, false);
+            SDL_ShowOpenFileDialog(callback, this, window, formats, SDL_arraysize(formats), nullptr, false);
         else
             SDL_ShowOpenFolderDialog(callback, this, window, nullptr, false);
     }
@@ -152,31 +159,43 @@ LinuxGame SetupWindow(LinuxGame game, bool fastCpu, bool force, std::string mess
 
     Selection selection;
     std::future<LinuxGame> import;
+    std::stop_source cancel;
+    bool importingDisc = false;
+    std::array<char, 4096> discPath{};
     bool play = false;
     bool close = false;
     bool installed = fs::is_directory(LinuxTexturePack()) && !fs::is_empty(LinuxTexturePack());
     bool useTextures = RuntimeConfigFile::TextureReplacements(false);
+    const auto beginImport = [&](fs::path path, Pick kind) {
+        const bool pack = kind == Pick::Textures;
+        importingDisc = !pack;
+        cancel = std::stop_source{};
+        message = pack ? "Copying the texture pack..." : "Checking game files...";
+        if (kind == Pick::Image) message = "Extracting your disc. This can take a minute...";
+        import = std::async(std::launch::async, [path = std::move(path), pack, fastCpu, game, stop = cancel.get_token()] {
+            if (!pack) return ImportLinuxDisc(path, fastCpu, stop);
+            InstallLinuxTexturePack(path);
+            return game;
+        });
+    };
     while (!(close && !selection.open && !import.valid()) && !play) {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             ImGui_ImplSDL3_ProcessEvent(&event);
-            if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) close = true;
+            if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+                close = true;
+                if (importingDisc) cancel.request_stop();
+            }
         }
         if (selection.ready.exchange(false)) {
             selection.open = false;
             message = selection.error;
             if (!selection.path.empty() && !close) {
-                const bool pack = selection.kind == Pick::Textures;
-                message = pack ? "Copying the texture pack..." : "Reading game files...";
-                if (selection.kind == Pick::Image) message = "Extracting your disc. This can take a minute...";
-                import = std::async(std::launch::async, [path = selection.path, pack, fastCpu, game] {
-                    if (!pack) return ImportLinuxDisc(path, fastCpu);
-                    InstallLinuxTexturePack(path);
-                    return game;
-                });
+                beginImport(selection.path, selection.kind);
             }
         }
         if (import.valid() && import.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            importingDisc = false;
             try {
                 game = import.get();
                 message.clear();
@@ -198,13 +217,24 @@ LinuxGame SetupWindow(LinuxGame game, bool fastCpu, bool force, std::string mess
         ImGui::SeparatorText("Game files");
         if (game.disc.empty()) ImGui::TextWrapped("Select your Wii disc image or an extracted disc folder.");
         else {
-            ImGui::TextUnformatted(game.version == "E1" ? "USA - revision 1" : "PAL - revision 1");
+            ImGui::TextUnformatted(NsmbwLinuxDiscLabel(game.version));
             ImGui::TextUnformatted(game.disc.c_str());
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", game.disc.c_str());
         }
         if (ImGui::Button("Disc image...")) selection.show(window, Pick::Image);
         ImGui::SameLine();
         if (ImGui::Button("Extracted folder...")) selection.show(window, Pick::Folder);
+        ImGui::SetNextItemWidth(410);
+        const bool submitted = ImGui::InputTextWithHint("##disc-path", "Disc image or extracted folder path",
+                                                       discPath.data(), discPath.size(), ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::SameLine();
+        ImGui::BeginDisabled(discPath[0] == '\0');
+        if (ImGui::Button("Import path") || (submitted && discPath[0] != '\0')) {
+            const auto path = RuntimeConfigFile::PathFromUtf8(discPath.data());
+            std::error_code ec;
+            beginImport(path, fs::is_regular_file(path, ec) ? Pick::Image : Pick::Folder);
+        }
+        ImGui::EndDisabled();
         ImGui::Spacing();
         ImGui::SeparatorText("HD texture pack (optional)");
         if (ImGui::Button("Install pack...")) selection.show(window, Pick::Textures);
@@ -222,6 +252,14 @@ LinuxGame SetupWindow(LinuxGame game, bool fastCpu, bool force, std::string mess
         ImGui::SameLine();
         if (ImGui::Button("Quit", {96, 0})) close = true;
         ImGui::EndDisabled();
+        if (importingDisc) {
+            ImGui::BeginDisabled(cancel.stop_requested());
+            if (ImGui::Button("Cancel disc import")) {
+                cancel.request_stop();
+                message = "Cancelling disc import...";
+            }
+            ImGui::EndDisabled();
+        }
         ImGui::End();
         ImGui::Render();
         SDL_SetRenderScale(renderer, io.DisplayFramebufferScale.x, io.DisplayFramebufferScale.y);
@@ -253,7 +291,7 @@ LinuxGame PrepareLinuxGame(const fs::path& input, bool showSetup, bool unattende
         }
         if (game.disc.empty()) {
             const auto discs = RuntimeConfigFile::ApplicationDataDirectory() / "discs";
-            for (auto version : {"E1", "P1"}) {
+            for (auto version : {"E1", "P1", "E2", "J1", "J2", "P2", "K", "W"}) {
                 if (!fs::is_directory(discs / version)) continue;
                 try { game = ImportLinuxDisc(discs / version, fastCpu); break; }
                 catch (const std::exception& error) { message = error.what(); }
