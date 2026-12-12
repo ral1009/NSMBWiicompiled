@@ -21,6 +21,9 @@ Reported, and left out of the output:
                lis + low-half pair building an address that maps
   different  - some differing word is not explained; listed (still written to the output, since
                the function exists in both; its translated body is simply the other version's)
+
+E2 uses a conservative raw-word comparison instead. Missing words and address-map gaps are
+reported, and changed words are never labeled equivalent. This is not semantic proof.
 """
 import struct
 import sys
@@ -33,6 +36,7 @@ ROOT = Path(__file__).resolve().parents[3]
 # PAL load addresses (projects/nsmbw/nsmbw-<rel>.yml); the other version's are these, mapped.
 REL_LOAD_P1 = {"d_profileNP": 0x807684C0, "d_basesNP": 0x8076D680,
                "d_enemiesNP": 0x809A2CA0, "d_en_bossNP": 0x80B1C920}
+E2_TEXTURE_BUFFER_CTOR_P1 = 0x802D3590
 
 
 class Image:
@@ -49,7 +53,7 @@ class Image:
             if s:
                 self.spans.append((a, data[o:o + s]))
 
-    def add_rel(self, data, load):
+    def add_rel(self, data, load, *, section_only=False):
         # Sections sit at load + their file offset. Only up to the end of the last section: the
         # relocation tables after it are discarded once OSLink has applied them, and the next REL
         # is loaded into that memory (d_enemiesNP starts inside d_basesNP's file length).
@@ -59,7 +63,11 @@ class Image:
             off, size = struct.unpack(">II", data[info + 8 * i:info + 8 * i + 8])
             if off & ~1:
                 end = max(end, (off & ~1) + size)
-        self.spans.append((load, data[:end]))
+                if section_only and size:
+                    start = off & ~1
+                    self.spans.append((load + start, data[start:start + size]))
+        if not section_only:
+            self.spans.append((load, data[:end]))
 
     def word(self, addr):
         for start, data in self.spans:
@@ -68,17 +76,18 @@ class Image:
         return None
 
 
-def load_image(code_dir, dol_name, rel_loads):
+def load_image(code_dir, dol_name, rel_loads, *, section_only=False):
     img = Image()
     img.add_dol((code_dir / dol_name).read_bytes())
     for name, load in rel_loads.items():
-        img.add_rel((code_dir / (name + ".rel")).read_bytes(), load)
+        img.add_rel((code_dir / (name + ".rel")).read_bytes(), load, section_only=section_only)
     return img
 
 
 # Small-data base registers per version (r13 = _SDA_BASE_, r2 = _SDA2_BASE_), from each main.dol's
 # __init_registers. P1 matches projects/nsmbw/nsmbw.yml; checked against the DOL in main().
-SDA = {"P1": (0x8042F980, 0x80433360), "E1": (0x8042F680, 0x80433080)}
+SDA = {"P1": (0x8042F980, 0x80433360), "E1": (0x8042F680, 0x80433080),
+       "E2": (0x8042F680, 0x80433080)}  # E2 confirmed from its DOL __init_registers
 
 
 def read_init_registers(img, entry=0x80004050):
@@ -151,6 +160,50 @@ def prove(src, dst, addr, new, length, amap, version):
     return identical, bad
 
 
+def compare_e2_raw(src, dst, addr, length, amap):
+    """Conservative E2 evidence: compare mapped, file-backed words, not semantics.
+
+    Never treat an absent word, map gap, changed opcode, or unpaired lis as
+    equivalent. The next symbol is only a bound, not a proven function extent.
+    Relocation differences are deliberately not explained away here.
+    """
+    equal, changed, absent = 0, 0, 0
+    first_changed = None
+    for off in range(0, length - 3, 4):
+        target = amap.convert(addr + off, "P1", "E2")
+        # A map boundary inside a word is not a valid word correspondence.
+        last = amap.convert(addr + off + 3, "P1", "E2")
+        a = src.word(addr + off)
+        b = dst.word(target) if target is not None and last == target + 3 else None
+        if a is None or b is None:
+            absent += 1
+        elif a == b:
+            equal += 1
+        else:
+            changed += 1
+            if first_changed is None:
+                first_changed = off
+    # A trailing partial word or no full word is insufficient evidence.
+    if length % 4 or not (equal or changed or absent):
+        absent += 1
+    status = "changed" if changed else "incomplete" if absent else "raw-identical"
+    return status, equal, changed, absent, first_changed
+
+
+def read_seed_entries(path, version):
+    entries = []
+    for raw in path.read_text().splitlines():
+        parts = raw.split()
+        if parts:
+            entries.append((int(parts[0], 16), parts))
+    # The E2 texture pool's copied native caller does not expose this PPC
+    # callee to the translator. Include it in the E2 comparison as well as
+    # the candidate graph. The local E2 audit checks the actual branch.
+    if version == "E2" and all(addr != E2_TEXTURE_BUFFER_CTOR_P1 for addr, _ in entries):
+        entries.append((E2_TEXTURE_BUFFER_CTOR_P1, [f"{E2_TEXTURE_BUFFER_CTOR_P1:08X}"]))
+    return entries
+
+
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     do_prove = "--prove" in sys.argv
@@ -158,25 +211,29 @@ def main():
         sys.exit(__doc__)
     version, code_dir, out_path = args[0], Path(args[1]), Path(args[2])
     amap = AddressMap.load()
+    if version == "E2":
+        amap = amap.with_e2_bases_bss_correction()
+        from audit_e2_code import audit_e2_bases_bss_map
+        audit_e2_bases_bss_map(amap, code_dir)
     rel_loads = {n: amap.convert(a, "P1", version) for n, a in REL_LOAD_P1.items()}
-    src = load_image(ROOT / "NSMBW-Decomp" / "original", "wiimj2d.dol", REL_LOAD_P1)
-    dst = load_image(code_dir, "main.dol", rel_loads)
+    if any(a is None for a in rel_loads.values()):
+        sys.exit("Missing REL load address in map for %s" % version)
+    src = load_image(ROOT / "NSMBW-Decomp" / "original", "wiimj2d.dol", REL_LOAD_P1, section_only=(version == "E2"))
+    dst = load_image(code_dir, "main.dol", rel_loads, section_only=(version == "E2"))
     for v, img in (("P1", src), (version, dst)):
         got = read_init_registers(img)
         if got != SDA[v]:
             sys.exit("SDA table wrong for %s: DOL sets r13/r2 = %s" % (v, ["%08X" % x if x else None for x in got]))
     print("r13/r2 from the DOLs: P1 %08X/%08X, %s %08X/%08X" % (SDA["P1"] + (version,) + SDA[version]))
 
-    entries = []
-    for raw in (ROOT / "projects" / "nsmbw" / "function_map.txt").read_text().splitlines():
-        parts = raw.split()
-        if parts:
-            entries.append((int(parts[0], 16), parts))
+    entries = read_seed_entries(ROOT / "projects/nsmbw/function_map.txt", version)
     starts = sorted({a for a, _ in entries})
     next_start = {a: b for a, b in zip(starts, starts[1:])}
 
     lines, unmapped, different = [], [], []
     counts = {"identical": 0, "equivalent": 0, "different": 0}
+    e2_counts = {"raw-identical": 0, "changed": 0, "incomplete": 0}
+    e2_incomplete = []
     for addr, parts in entries:
         raw = " ".join(parts)
         new = amap.convert(addr, "P1", version)
@@ -184,6 +241,17 @@ def main():
             unmapped.append(raw)
             continue
         length = min(next_start.get(addr, addr + 4) - addr, 0x10000) if do_prove else 4
+        if version == "E2":
+            status, equal, changed, absent, first = compare_e2_raw(src, dst, addr, length, amap)
+            e2_counts[status] += 1
+            if changed or absent:
+                detail = f"{raw} -> {new:08X}: equal={equal}, changed={changed}, unavailable={absent}"
+                if changed:
+                    different.append(detail + f", first change +0x{first:X}")
+                if absent:
+                    e2_incomplete.append(detail)
+            lines.append(" ".join(["%08X" % new] + parts[1:]))
+            continue
         identical, bad = prove(src, dst, addr, new, length, amap, version)
         if bad:
             counts["different"] += 1
@@ -193,10 +261,17 @@ def main():
         lines.append(" ".join(["%08X" % new] + parts[1:]))
     out_path.write_text("\n".join(lines) + "\n")
     print("REL load addresses for %s: %s" % (version, ", ".join("%s %08X" % kv for kv in rel_loads.items())))
-    print("%s: %d identical, %d equivalent, %d different, %d unmapped (of %d)" % (
-        "whole functions" if do_prove else "first word only", counts["identical"], counts["equivalent"],
-        counts["different"], len(unmapped), len(entries)))
-    for title, rows in (("unmapped (left out)", unmapped), ("different (kept; see above)", different)):
+    if version == "E2":
+        print("E2 %s: %d raw-identical, %d changed, %d incomplete, %d unmapped (of %d)" % (
+            "bounded symbol spans" if do_prove else "first word only", e2_counts["raw-identical"],
+            e2_counts["changed"], e2_counts["incomplete"], len(unmapped), len(entries)))
+        print("Raw word evidence only; native override semantic equivalence remains UNVERIFIED.")
+    else:
+        print("%s: %d identical, %d equivalent, %d different, %d unmapped (of %d)" % (
+            "whole functions" if do_prove else "first word only", counts["identical"], counts["equivalent"],
+            counts["different"], len(unmapped), len(entries)))
+    for title, rows in (("unmapped (left out)", unmapped), ("different (kept; see above)", different),
+                        ("E2 unavailable words (kept; not certified)", e2_incomplete)):
         if rows:
             print("--", title)
             for r in rows:

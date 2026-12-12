@@ -51,8 +51,6 @@ jobs:
         run: cmake -S runtime/tests/linux -B build-linux-tests -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ && cmake --build build-linux-tests --parallel 4
       - name: Test launcher and AppDir
         run: |
-          ./build-linux-tests/fiber_stack
-          ./build-linux-tests/memory_fault
-          python3 projects/nsmbw/tools/test_expand_embeds.py
+          ctest --test-dir build-linux-tests --output-on-failure
           python3 projects/nsmbw/tools/test_linux_launcher.py build-linux-tests
           python3 projects/nsmbw/tools/test_run_nsmbw_linux.py
