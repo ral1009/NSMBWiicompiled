@@ -252,6 +252,8 @@ const char* LanguageFolderPrefix(uint8_t language) noexcept {
     case RuntimeConfigFile::kLanguageFrench: return "Fra";
     case RuntimeConfigFile::kLanguageSpanish: return "Spa";
     case RuntimeConfigFile::kLanguageItalian: return "Ita";
+    case RuntimeConfigFile::kLanguageTraditionalChinese: return "TW";
+    case RuntimeConfigFile::kLanguageKorean: return "Kor";
     default: return "Eng";
     }
 }

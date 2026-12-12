@@ -257,13 +257,16 @@ inline std::filesystem::path ApplicationDataDirectory() {
         return directory;
     }
 #else
-    // XDG Base Directory spec equivalent of FOLDERID_LocalAppData: $XDG_DATA_HOME if set and
-    // non-empty, otherwise its default of $HOME/.local/share.
+    // XDG Base Directory paths must be absolute. Ignore relative values rather than
+    // resolving them against the working directory (which differs between desktop
+    // launchers, AppImages and terminal launches).
     if (const char* xdgDataHome = std::getenv("XDG_DATA_HOME"); xdgDataHome && *xdgDataHome) {
-        return std::filesystem::path(xdgDataHome) / kApplicationDirectoryName;
+        const std::filesystem::path directory(xdgDataHome);
+        if (directory.is_absolute()) return directory / kApplicationDirectoryName;
     }
     if (const char* home = std::getenv("HOME"); home && *home) {
-        return std::filesystem::path(home) / ".local" / "share" / kApplicationDirectoryName;
+        const std::filesystem::path directory(home);
+        if (directory.is_absolute()) return directory / ".local" / "share" / kApplicationDirectoryName;
     }
 #endif
     return std::filesystem::current_path() / kApplicationDirectoryName;
@@ -765,28 +768,38 @@ inline bool SetAspectRatio(const std::string& text) {
 // The codes are the SDK's SCLanguage values. Which of them can be played depends on the disc: the
 // game's language folders (EngEU, FraEU, ... or EngUS, FraUS, SpaUS) are looked up in the extracted
 // disc, see DiscLanguages() below, and a choice the disc does not have falls back to English.
+inline constexpr uint8_t kLanguageJapanese = 0;
+inline constexpr uint8_t kLanguageUnknown = 255;
 inline constexpr uint8_t kLanguageEnglish = 1;
 inline constexpr uint8_t kLanguageGerman = 2;
 inline constexpr uint8_t kLanguageFrench = 3;
 inline constexpr uint8_t kLanguageSpanish = 4;
 inline constexpr uint8_t kLanguageItalian = 5;
+inline constexpr uint8_t kLanguageTraditionalChinese = 8; // Wii SDK SCLanguage
+inline constexpr uint8_t kLanguageKorean = 9; // original Korean SDK language selector
 
 // The English name (what the F10 menu shows) and the Config.toml spelling of a language code.
 inline const char* LanguageName(uint8_t code) {
     switch (code) {
+    case kLanguageJapanese: return "Japanese";
     case kLanguageGerman: return "German";
     case kLanguageFrench: return "French";
     case kLanguageSpanish: return "Spanish";
     case kLanguageItalian: return "Italian";
+    case kLanguageTraditionalChinese: return "Traditional Chinese";
+    case kLanguageKorean: return "Korean";
     default: return "English";
     }
 }
 inline const char* LanguageTag(uint8_t code) {
     switch (code) {
+    case kLanguageJapanese: return "ja";
     case kLanguageGerman: return "de";
     case kLanguageFrench: return "fr";
     case kLanguageSpanish: return "es";
     case kLanguageItalian: return "it";
+    case kLanguageTraditionalChinese: return "zh-TW";
+    case kLanguageKorean: return "ko";
     default: return "en";
     }
 }
@@ -803,7 +816,7 @@ inline bool IsAutoLanguage(std::string_view text) {
     return LowerTrim(text) == "auto";
 }
 
-// 0 when `text` names no supported language. Only the part before '-', '_' or '.' counts, so
+// kLanguageUnknown when `text` names no supported language. Only the part before '-', '_' or '.' counts, so
 // "fr-FR", "fr_CA.UTF-8" and "French" all work.
 inline uint8_t ParseLanguageCode(std::string_view text) {
     std::string word = LowerTrim(text);
@@ -813,6 +826,7 @@ inline uint8_t ParseLanguageCode(std::string_view text) {
     }
     struct Name { const char* text; uint8_t code; };
     static constexpr Name kNames[] = {
+        {"ja", kLanguageJapanese}, {"jpn", kLanguageJapanese}, {"japanese", kLanguageJapanese},
         {"en", kLanguageEnglish}, {"eng", kLanguageEnglish}, {"english", kLanguageEnglish},
         {"de", kLanguageGerman}, {"deu", kLanguageGerman}, {"ger", kLanguageGerman},
         {"german", kLanguageGerman}, {"deutsch", kLanguageGerman},
@@ -822,13 +836,15 @@ inline uint8_t ParseLanguageCode(std::string_view text) {
         {"espanol", kLanguageSpanish},
         {"it", kLanguageItalian}, {"ita", kLanguageItalian}, {"italian", kLanguageItalian},
         {"italiano", kLanguageItalian},
+        {"zh", kLanguageTraditionalChinese}, {"traditional chinese", kLanguageTraditionalChinese},
+        {"ko", kLanguageKorean}, {"kor", kLanguageKorean}, {"korean", kLanguageKorean},
     };
     for (const Name& name : kNames) {
         if (word == name.text) {
             return name.code;
         }
     }
-    return 0;
+    return kLanguageUnknown;
 }
 
 // The language of the operating system's display settings, or English when it is not one the game has.
@@ -842,14 +858,14 @@ inline uint8_t SystemLanguageCode() {
         for (const wchar_t* c = name; *c != L'\0' && *c < 128; ++c) {
             ascii.push_back(static_cast<char>(*c));
         }
-        if (const uint8_t code = ParseLanguageCode(ascii)) {
+        if (const uint8_t code = ParseLanguageCode(ascii); code != kLanguageUnknown) {
             return code;
         }
     }
 #else
     for (const char* variable : {"LC_ALL", "LC_MESSAGES", "LANG"}) {
         if (const char* value = std::getenv(variable); value != nullptr && *value != '\0') {
-            if (const uint8_t code = ParseLanguageCode(value)) {
+            if (const uint8_t code = ParseLanguageCode(value); code != kLanguageUnknown) {
                 return code;
             }
         }
@@ -879,7 +895,7 @@ inline std::string LanguageText() {
 
 inline bool SetLanguage(const std::string& text) {
     const std::string word = LowerTrim(text);
-    if (word != "auto" && ParseLanguageCode(word) == 0) {
+    if (word != "auto" && ParseLanguageCode(word) == kLanguageUnknown) {
         return false;
     }
     Mutable().language = word;
@@ -1173,6 +1189,12 @@ inline std::vector<uint8_t> ScanDiscLanguages(const std::filesystem::path& dvdRo
     };
     std::vector<uint8_t> found;
     std::error_code ec;
+    if (std::filesystem::is_regular_file(dvdRoot / "files/JP/Message/Message.arc", ec))
+        found.push_back(kLanguageJapanese);
+    if (std::filesystem::is_regular_file(dvdRoot / "files/KR/Message/Message.arc", ec))
+        found.push_back(kLanguageKorean);
+    if (std::filesystem::is_regular_file(dvdRoot / "files/TW/Message/Message.arc", ec))
+        found.push_back(kLanguageTraditionalChinese);
     for (const char* region : {"EU", "US"}) {
         for (const Folder& folder : kFolders) {
             const std::filesystem::path message = dvdRoot / "files" / region /
@@ -1205,7 +1227,7 @@ inline bool DiscHasLanguage(uint8_t code) {
 inline uint8_t ResolveLanguage(std::string_view text) {
     const bool automatic = IsAutoLanguage(text);
     uint8_t code = automatic ? SystemLanguageCode() : ParseLanguageCode(text);
-    if (code == 0) {
+    if (code == kLanguageUnknown) {
         std::cerr << "[runtime] Unknown game.language=\"" << text << "\", using English" << std::endl;
         code = kLanguageEnglish;
     }

@@ -49,7 +49,7 @@ constexpr uint32_t kProfListMgDataPAddr = NSMBW_VA(0x8042A698u);
 constexpr uint32_t kSetTmpCtDataAddr = NSMBW_VA(0x80162B90u);
 constexpr uint32_t kRunCreateAddr = NSMBW_VA(0x80162A70u);
 constexpr uint32_t kMpOwnerOffset = 0x10u;
-constexpr uint32_t kLastActorProfile = 749u;
+constexpr uint32_t kLastActorProfile = NSMBW_BY_W(NSMBW_BY_K(749u, 751u), 751u);
 constexpr uint32_t kGameSetupProfile = 0xAu;
 // fBase_c::mProfName offset, confirmed empirically: nsmbw_create_next_scene_diag.cpp's raw dump
 // of a live GAME_SETUP object showed word8..11 = 0x000A0100 - byte[8:10] (big-endian u16) = 0x000A

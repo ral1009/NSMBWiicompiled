@@ -265,7 +265,7 @@ void ReloadMapIfModelIsStale(uint32_t c) {
     if (g_nsmbwCurrentSceneProfile != 3u || g_reloadRequested || g_mapModelType < 0 || uint32_t(g_mapModelType) == c) return;
     if (!now && (g_menuClosedFrames < 2 || g_nsmbwCurrentViTick - g_addDropSeenTick < 2u)) return;
     uint32_t word = 0; // m_nextScene is the high half of this big-endian word
-    if (!Memory::TryRead32(kNextSceneAddr, word) || (word >> 16) != 0x2EEu) return; // a scene change is already on its way
+    if (!Memory::TryRead32(kNextSceneAddr, word) || (word >> 16) != NSMBW_BY_W(NSMBW_BY_K(0x2EEu, 0x2F0u), 0x2F0u)) return; // a scene change is already on its way
     g_reloadRequested = true;
     if (LogEnabled()) std::fprintf(stderr, "[nsmbw][p1chara] map player was built as %d, player 1 is %u: reloading the map (tick %u)\n", g_mapModelType, c, g_nsmbwCurrentViTick);
     // The reload's parameter comes from 0x80102B50: world = dInfo_c+0x3C, sub-map = dInfo_c+0x40
@@ -1910,6 +1910,10 @@ PPC_NATIVE_OVERRIDE_VOID(8076EA00, NsmbwSelectorArrowsUpdate_8076EA00, (CpuConte
 // choice, 2026-11-15: Yellow Toad on the map). All of it only when OnePlayerSelect().
 namespace {
 constexpr uint32_t kNowScene = NSMBW_VA(0x80428A42u); // dScene_c::m_nowScene (u16)
+// StartMember and ConnectionCheck load this base from d_basesNP's BSS.
+// The version-table generator validates the E2 d_basesNP BSS mapping.
+constexpr uint32_t kGameSetupStateBase =
+    NSMBW_VA(0x809A0BE8u);
 bool InGameSetup() {
     uint32_t word = 0; // m_nowScene is the low half of the big-endian word at 0x80428A40
     return Memory::TryRead32(kNowScene - 2, word) && (word & 0xFFFFu) == 10u;
@@ -1969,8 +1973,7 @@ extern "C" void NsmbwGameSetupStartMember_80918B00(CpuContext* MKW_RESTRICT ctx)
 loc_80918B00:
 {
     r4 = MemoryInline::FlatRead32((r3 + 208));
-    r6 = NSMBW_VA_PAIR(0x809A0000u, 3048);
-    r6 = (r6 + 3048);
+    r6 = kGameSetupStateBase;
     r0 = MemoryInline::FlatRead8((r4 + 619));
     SetCRResident(cr, xer, 0, static_cast<int32_t>(r0), static_cast<int32_t>(0));
 }
@@ -2695,11 +2698,10 @@ loc_807A10DC:
     ctr = ctx->ctr;
     xer = ctx->xer;
     r6 = MemoryInline::FlatRead32((r30 + 1496));
-    r4 = NSMBW_VA_PAIR(0x80990000u, 15392);
     r0 = 0;
     r3 = (r30 + 1436);
     r5 = MemoryInline::FlatRead8((r6 + 187));
-    r4 = (r4 + 15392);
+    r4 = NSMBW_VA(0x80993C20u);
     r5 = (r5 & 254);
     r5 = (r5 | 1);
     MemoryInline::FlatWrite8((r6 + 187), static_cast<uint8_t>(r5));
@@ -3309,10 +3311,9 @@ loc_807A15F0:
 loc_807A15F4:
 {
     r12 = MemoryInline::FlatRead32((r31 + 1436));
-    r4 = NSMBW_VA_PAIR(0x80990000u, 15968);
     r3 = (r31 + 1436);
     r12 = MemoryInline::FlatRead32((r12 + 24));
-    r4 = (r4 + 15968);
+    r4 = NSMBW_VA(0x80993E60u);
     ctr = r12;
     ctx->lr = NSMBW_VA(0x807A1610u);
     ctx->gpr[0] = r0;
@@ -3434,10 +3435,9 @@ loc_807A1680:
 loc_807A1684:
 {
     r12 = MemoryInline::FlatRead32((r31 + 1436));
-    r4 = NSMBW_VA_PAIR(0x80990000u, 15648);
     r3 = (r31 + 1436);
     r12 = MemoryInline::FlatRead32((r12 + 24));
-    r4 = (r4 + 15648);
+    r4 = NSMBW_VA(0x80993D20u);
     ctr = r12;
     ctx->lr = NSMBW_VA(0x807A16A0u);
     ctx->gpr[0] = r0;
@@ -4600,8 +4600,8 @@ loc_807AC7A0:
     r4 = NSMBW_VA_PAIR(0x80430000u, -24016);
     MemoryInline::FlatWriteRam32((r1 + 20), r0);
     MemoryInline::FlatWriteRam32((r1 + 12), r31);
-    r31 = NSMBW_VA_PAIR(0x80990000u, 19112);
-    r31 = (r31 + 19112);
+    // State base mapped by the shared version table.
+    r31 = NSMBW_VA(0x80994AA8u);
     MemoryInline::FlatWriteRam32((r1 + 8), r30);
     r30 = r3;
     r6 = MemoryInline::FlatRead32((r3 + 620));
@@ -5228,10 +5228,9 @@ loc_807A1BEC:
     ctr = ctx->ctr;
     xer = ctx->xer;
     r0 = MemoryInline::FlatRead32((r30 + 1736));
-    r4 = NSMBW_VA_PAIR(0x80990000u, 15776);
     MemoryInline::FlatWrite32((r30 + 1740), r0);
     r3 = (r30 + 1436);
-    r4 = (r4 + 15776);
+    r4 = NSMBW_VA(0x80993DA0u);
     MemoryInline::FlatWrite32((r30 + 1736), r31);
     r12 = MemoryInline::FlatRead32((r30 + 1436));
     r12 = MemoryInline::FlatRead32((r12 + 24));
@@ -5472,10 +5471,9 @@ loc_807A1CB8:
 loc_807A1CCC:
 {
     r12 = MemoryInline::FlatRead32((r30 + 1436));
-    r4 = NSMBW_VA_PAIR(0x80990000u, 15904);
     r3 = (r30 + 1436);
     r12 = MemoryInline::FlatRead32((r12 + 24));
-    r4 = (r4 + 15904);
+    r4 = NSMBW_VA(0x80993E20u);
     ctr = r12;
     ctx->lr = NSMBW_VA(0x807A1CE8u);
     ctx->gpr[0] = r0;
@@ -5551,8 +5549,7 @@ extern "C" void NsmbwGameSetupConnectionCheck_80918D10(CpuContext* MKW_RESTRICT 
 loc_80918D10:
 {
     r4 = MemoryInline::FlatRead32((r3 + 184));
-    r6 = NSMBW_VA_PAIR(0x809A0000u, 3048);
-    r6 = (r6 + 3048);
+    r6 = kGameSetupStateBase;
     r0 = MemoryInline::FlatRead8((r4 + 1664));
 }
 
@@ -5758,10 +5755,9 @@ loc_80919158:
 loc_8091915C:
 {
     r12 = MemoryInline::FlatRead32((r31 + 116));
-    r4 = NSMBW_VA_PAIR(0x809A0000u, 3704);
     r3 = (r31 + 116);
     r12 = MemoryInline::FlatRead32((r12 + 24));
-    r4 = (r4 + 3704);
+    r4 = NSMBW_VA(0x809A0E78u);
     ctr = r12;
     ctx->lr = NSMBW_VA(0x80919178u);
     ctx->gpr[0] = r0;

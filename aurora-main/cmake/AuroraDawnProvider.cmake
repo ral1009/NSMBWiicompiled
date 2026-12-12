@@ -160,6 +160,11 @@ elseif (_aurora_dawn_provider STREQUAL "package")
         AND _dawn_system STREQUAL "windows" AND _dawn_arch STREQUAL "amd64")
       set(AURORA_DAWN_PACKAGE_URL_HASH
         "SHA256=7785373d569b3b0237918ec9c523239f7d0667857c5ea8242e3cdfde95e6aeab")
+    elseif (NOT AURORA_DAWN_PACKAGE_URL_HASH
+        AND AURORA_DAWN_VERSION STREQUAL "v20260603.191052"
+        AND _dawn_system STREQUAL "linux" AND _dawn_arch STREQUAL "x86_64")
+      set(AURORA_DAWN_PACKAGE_URL_HASH
+        "SHA256=f9e11d418548e2914fd5b2f6f34562a5920a6b9d9d552ebf2bfcc747a5df9ae1")
     endif ()
   endif ()
   message(STATUS "aurora: Fetching prebuilt Dawn package from ${AURORA_DAWN_PACKAGE_URL}")
