@@ -25,12 +25,14 @@
 #include <windows.h>
 #include <shobjidl.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cwctype>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
 
 namespace fs = std::filesystem;
 
@@ -532,6 +534,180 @@ bool RunSetupWindow() {
 }
 
 }  // namespace
+
+// ---- RecompLauncher's setup step (--prepare) -----------------------------------------------------
+
+namespace {
+
+// --prepare extracts into disc\ next to the exe, not into the user-data folder's per-image import
+// (nsmbw_disc_import.h) that the setup window and --disc use: recomplauncher.json checks
+// {install}/disc/sys/boot.bin to know the step is done, and opens {install}/disc as the game folder.
+fs::path PrepareTmpDir() { return ExeDir() / "disc_extracting"; }
+fs::path PrepareDiscDir() { return ExeDir() / "disc"; }
+
+// RecompLauncher reads these lines as UTF-8 while the step runs, so each is flushed at once (a pipe
+// is otherwise buffered until the end).
+void PrintLine(const std::wstring& text) {
+    std::printf("%s\n", RuntimeConfigFile::PathToUtf8(fs::path(text)).c_str());
+    std::fflush(stdout);
+}
+
+// DolphinTool -q prints nothing, so progress comes from the files it has written. A disc's files are
+// about 350 MB (PAL and USA rev 1); the figure only scales the bar.
+int RunWithProgressLines(std::wstring cmd) {
+    constexpr double kExpectedMegabytes = 350.0;
+    STARTUPINFOW si{sizeof(si)};
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        return -1;
+    }
+    while (WaitForSingleObject(pi.hProcess, 500) == WAIT_TIMEOUT) {
+        uintmax_t bytes = 0;
+        std::error_code ec;
+        for (fs::recursive_directory_iterator it(PrepareTmpDir(), ec), end; !ec && it != end; it.increment(ec)) {
+            std::error_code ecs;
+            if (it->is_regular_file(ecs)) {
+                const uintmax_t size = it->file_size(ecs);
+                if (!ecs) bytes += size;
+            }
+        }
+        const int megabytes = static_cast<int>(bytes / (1024 * 1024));
+        wchar_t line[96];
+        std::swprintf(line, 96, L"progress %.2f Extracting your disc (%d MB)", (std::min)(0.95, megabytes / kExpectedMegabytes),
+                      megabytes);
+        PrintLine(line);
+    }
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    return static_cast<int>(code);
+}
+
+struct PrepareError {
+    std::wstring text;     // empty = done
+    bool badImage = false; // about the image the player picked (RecompLauncher's "wrong-input")
+};
+
+// Extracts `image` into disc\ with DolphinTool.exe (shipped next to the exe; Dolphin, GPLv2+) and
+// saves its location.
+PrepareError ExtractIntoInstallDisc(const fs::path& image) {
+    const fs::path tool = ExeDir() / "DolphinTool.exe";
+    const fs::path tmp = PrepareTmpDir();
+    const fs::path disc = PrepareDiscDir();
+    std::error_code ec;
+    if (!fs::is_regular_file(tool, ec)) {
+        return {L"DolphinTool.exe is missing from the game folder, so disc images can't be extracted."};
+    }
+    fs::remove_all(tmp, ec);
+    const int code = RunWithProgressLines(L"\"" + tool.wstring() + L"\" extract -i \"" + image.wstring() + L"\" -o \"" +
+                                          tmp.wstring() + L"\" -g -q");  // -g: DATA partition only (DolphinTool 2609a)
+    const fs::path root = FindNsmbwDiscRoot(tmp);
+    if (code != 0 || root.empty()) {
+        fs::remove_all(tmp, ec);
+        return {L"The disc image could not be extracted. Check that it is a complete Wii disc image and that "
+                L"the drive has about 1 GB free.", true};
+    }
+    const DiscStatus status = CheckDisc(root);
+    if (status.version == nullptr) {
+        fs::remove_all(tmp, ec);
+        return {status.text, true};
+    }
+    // The picked image may itself live inside disc\ (issue #10: remove_all(disc) deleted the user's
+    // only copy of the image). So never wipe disc\ wholesale: remove its entries one by one, skip the
+    // image, and move the extracted entries in beside it.
+    std::error_code ecs;
+    const fs::path imageCanon = fs::weakly_canonical(image, ecs);
+    fs::create_directories(disc, ec);
+    // sys\ goes first and comes back last, so a swap that is cut off (RecompLauncher's Cancel ends the
+    // process) never leaves something that passes for a complete disc: that needs sys\boot.bin.
+    fs::remove_all(disc / "sys", ec);
+    for (const auto& e : fs::directory_iterator(disc, ec)) {
+        std::error_code ec2;
+        if (fs::equivalent(e.path(), image, ec2) || (!ecs && fs::weakly_canonical(e.path(), ec2) == imageCanon)) continue;
+        std::error_code ecr;
+        fs::remove_all(e.path(), ecr);
+        if (ecr) {
+            fs::remove_all(tmp, ec2);
+            return {L"Could not clear the old files in " + disc.wstring() + L". Your disc image was not touched."};
+        }
+    }
+    std::vector<fs::path> extracted;
+    for (const auto& e : fs::directory_iterator(root, ec)) {
+        if (e.path().filename() != "sys") extracted.push_back(e.path());
+    }
+    extracted.push_back(root / "sys");
+    for (const fs::path& from : extracted) {
+        std::error_code ecm;
+        fs::rename(from, disc / from.filename(), ecm);
+        if (ecm) return {L"Could not move the extracted disc into the game folder."};
+    }
+    fs::remove_all(tmp, ec);
+    if (!SaveDvdRoot(disc)) return {L"Could not save the disc location to Config.toml."};
+    return {};
+}
+
+// Which image disc\ was extracted from: path, size and modification time, kept in disc\source.txt.
+// Only used to skip extracting the same image again.
+std::string ImageStamp(const fs::path& image) {
+    std::error_code ec;
+    const auto size = fs::file_size(image, ec);
+    if (ec) return {};
+    const auto time = fs::last_write_time(image, ec);
+    if (ec) return {};
+    return RuntimeConfigFile::PathToUtf8(fs::absolute(image)) + "|" + std::to_string(size) + "|" +
+           std::to_string(static_cast<long long>(time.time_since_epoch().count()));
+}
+
+}  // namespace
+
+int RunPrepare(const std::wstring& imageArg) {
+    std::error_code ec;
+    fs::remove_all(PrepareTmpDir(), ec);  // what a cancelled run left
+    RuntimeConfigFile::EnsureConfigFile();
+    fs::create_directories(RuntimeConfigFile::ApplicationDataDirectory() / "mods", ec);  // for "Open Mods Folder"
+
+    const fs::path disc = PrepareDiscDir();
+    const fs::path stampFile = disc / "source.txt";
+    const bool haveDisc = CheckDisc(disc).version != nullptr;
+    const fs::path image(imageArg);
+    const std::string stamp = image.empty() ? std::string() : ImageStamp(image);
+    if (haveDisc) {
+        std::string saved;
+        {
+            std::ifstream in(stampFile, std::ios::binary);
+            std::getline(in, saved);
+        }
+        // RecompLauncher runs this step again after every update: without the image when the player no
+        // longer has it, and a disc extracted before is all the game needs.
+        if (image.empty() || (!stamp.empty() && stamp == saved)) {
+            if (SaveDvdRoot(disc)) {
+                PrintLine(L"progress 1 Already built");
+                return 0;
+            }
+            PrintLine(L"Could not save the disc location to Config.toml.");
+            return 1;
+        }
+    }
+    if (image.empty()) {
+        PrintLine(L"No disc image was given, and the game's files are not set up yet.");
+        return 1;
+    }
+    if (stamp.empty()) {
+        PrintLine(L"wrong-input game That file could not be opened.");
+        return 1;
+    }
+
+    PrintLine(L"progress 0 Extracting your disc");
+    const PrepareError error = ExtractIntoInstallDisc(image);
+    if (!error.text.empty()) {
+        PrintLine(error.badImage ? L"wrong-input game " + error.text : error.text);
+        return 1;
+    }
+    std::ofstream(stampFile, std::ios::binary | std::ios::trunc) << stamp << '\n';
+    PrintLine(L"progress 1 Ready to play");
+    return 0;
+}
 
 std::wstring EnsureSetup(bool showWindow, const fs::path& input) {
     RuntimeConfigFile::EnsureConfigFile();

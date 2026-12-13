@@ -2518,6 +2518,33 @@ Also from LeRatierBretonnien's PR ral1009/NSMBWiicompiled#17 (see the note on th
 - Not verified: that the sound un-pauses after the restart (the game paused it with the window; needs listening).
 - Later the same day the developer found the pause menu dead after a restart: the handler lock matched the new course's pause window, allocated at the old one's address. The lock is now cleared when any pause window is created; developer confirmed it works (issues.md).
 
+## 2026-12-09 — RecompLauncher support
+
+**What I did**
+- Added `recomplauncher.json` at the repo root. RecompLauncher reads it from a release zip and can then set the game up for the player (Easy Setup), show our settings on the game's page, and back up saves. `package_nsmbw.ps1` copies it into every zip.
+- `NSMBWCompiled.exe --prepare --game=<disc image>` (`RunPrepare`, `nsmbw_launcher_setup.cpp`): the setup window's disc extraction without any window. It prints `progress <0-1> <text>` lines, or `wrong-input game <reason>` for a disc we don't support. With no image, or the same one as before (`disc\source.txt`), it prints `Already built` and stops, because RecompLauncher runs it again after every release.
+- `RECOMPLAUNCHER_DATA` (an environment variable RecompLauncher sets) replaces `%LOCALAPPDATA%\WiiCompiled` as the user-data folder, ahead of `portable.txt` (`ApplicationDataDirectory`, `runtime_config.h`). `nsmbw_data\` and `disc\` stay next to the exe.
+- `RECOMPLAUNCHER=1` turns off the update check and the finishing of an interrupted update.
+- The disc swap now removes `sys\` first and puts it back last, so an extraction cut off half-way can't pass for a complete disc.
+
+**What broke**
+- Nothing new. Found on the way: the game crashes at start from a folder with an accent in its path (docs/issues.md, open items). v0.3.1 does the same.
+
+**What I learned**
+- Moving the user-data folder means an existing player who updates inside RecompLauncher starts on an empty save. RecompLauncher's rules forbid copying the old files over, so README's FAQ says how to do it by hand.
+
+**Evidence** (release build, copy outside the repo, the developer's own disc images)
+- Schema check: no errors. `--prepare`: PAL and USA images work, also from a path with an accent; Mario Kart Wii, a missing file and no image are refused with a reason; a run killed while extracting, and one killed during the swap, both recovered on the next run; a second run says `Already built`.
+- With RecompLauncher's two variables set, the game booted through to the opening movie, wrote only to `recompdata\` and `nsmbw_data\`, left the real `%LOCALAPPDATA%\WiiCompiled` untouched, and logged `check skipped` against a fake 9.9.9 release. Without them it stayed on `UserData\` and saw the fake release as before.
+- Not tested: RecompLauncher itself, Proton, the settings and saves pages, the USA and compat DLLs (the ones on disk predate the `RECOMPLAUNCHER_DATA` change).
+
+**What's next**
+- Rebuild all four DLLs before the next release.
+- A Linux build needs its own `--prepare` and its AppImage listed in `recomplauncher.json` before it is released.
+
+**Merged onto main 2026-12-12**, after PRs #25-#33, apart from the HUD and menu-mouse work still in progress. The launcher's new argument parser (#28) refused unknown options, so `--prepare` and `--game` were added to it; `--prepare` with `--disc` or `--setup` exits 2. #28 also moved the setup window's image import into the user-data folder (`discs\images\`); `--prepare` keeps extracting into `disc\` next to the exe, because `recomplauncher.json` checks `{install}/disc/sys/boot.bin` and opens `{install}/disc`. The extraction root is now found with #28's `FindNsmbwDiscRoot`. Re-checked after the merge (P1 build of this branch, portable copy): `--prepare` with no disc and no image exits 1; a Mario Kart Wii `.rvz` gives `wrong-input game ... RMCE01`; `--prepare --disc x` exits 2; the PAL `.rvz` prints progress lines and `Ready to play`, then `Already built` with and without `--game`; killing it 0.4 s and 1.2 s into an extraction left `disc_extracting\` and no `sys\boot.bin`, and the next run finished cleanly. With `RECOMPLAUNCHER=1`, `RECOMPLAUNCHER_DATA` and a fake 9.9.9 release: `check skipped`, Config.toml, NAND and mods written only to that folder, the game reached the world map. Without them the same fake release was reported as an update. `va_codemod.py --check` and `--shared --check`: 0 files each. Not tested: RecompLauncher itself, an accented path, the USA and compat DLLs.
+
+
 ## 2026-12-12 — Merged PRs #25-#33 (HodgkinsStudios): other game versions, disc import, audio DMA, first-launch menu sound
 
 Contributed by HodgkinsStudios in PRs ral1009/NSMBWiicompiled#25-#33. The code, the version maps and audits, and the play-testing claims below are theirs; this entry records what was reviewed and re-checked on the developer's PC before the merge (Claude, at the developer's request).
@@ -2554,4 +2581,4 @@ Contributed by HodgkinsStudios in PRs ral1009/NSMBWiicompiled#25-#33. The code, 
 
 **What's next**
 - Someone with each disc runs the merged tree before any version is packaged (futureplans section 3).
-- The developer's uncommitted work adds a RecompLauncher `--prepare` argument; the launcher now refuses unknown arguments, so that flag must go into the new parser in `nsmbw_launcher.cpp` when that work is rebased.
+- (Done the same day: RecompLauncher's `--prepare` was merged into the new parser; see the 2026-12-09 entry.)

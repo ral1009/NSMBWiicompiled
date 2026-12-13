@@ -246,6 +246,18 @@ inline const std::optional<std::filesystem::path>& PortableRootDirectory() {
 }
 
 inline std::filesystem::path ApplicationDataDirectory() {
+    // RecompLauncher (https://recomplauncher.com) sets this to the folder it keeps, backs up and moves
+    // with the game (recomplauncher.json's {data}). It wins over portable.txt, as that launcher asks.
+    // Read as wide text on Windows: the game's folder can hold characters the ANSI codepage lacks.
+#ifdef _WIN32
+    if (const wchar_t* data = _wgetenv(L"RECOMPLAUNCHER_DATA"); data && *data) {
+        return std::filesystem::path(data);
+    }
+#else
+    if (const char* data = std::getenv("RECOMPLAUNCHER_DATA"); data && *data) {
+        return std::filesystem::path(data);
+    }
+#endif
     if (const auto& portableRoot = PortableRootDirectory()) {
         return *portableRoot / kPortableUserDataDirectoryName;
     }

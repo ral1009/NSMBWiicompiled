@@ -124,6 +124,9 @@ if (Test-Path $usaCompatDll) {
 }
 Copy-Item -Recurse (Join-Path $B 'wii_bootstrap') $pkg
 Copy-Item (Join-Path $tools 'PLAYING.txt') $pkg
+# RecompLauncher (https://recomplauncher.com) reads this from the release only, never from the repo:
+# a zip without it loses Easy Setup and the settings page.
+Copy-Item (Join-Path $root 'recomplauncher.json') $pkg
 
 if ($Private) {
     if ($DiscDir -eq "") { $DiscDir = Join-Path $root "NSMBW-Files" }

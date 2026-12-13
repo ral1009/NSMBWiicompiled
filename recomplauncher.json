@@ -1,0 +1,218 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "NSMBWiicompiled",
+  "repo": "ral1009/NSMBWiicompiled",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your New Super Mario Bros. Wii disc image, Europe (SMNP01) or USA (SMNE01), revision 1",
+      "help": "An .rvz, .iso or .wbfs file. Other regions and revisions won't work.",
+      "formats": [{ "type": "file", "extensions": ["rvz", "iso", "wbfs", "wia", "ciso", "gcz"] }],
+      "check": { "ids": ["SMNP01", "SMNE01"] }
+    }
+  ],
+  "start": { "program": ["NSMBWCompiled.exe"] },
+  "prepare": {
+    "program": ["NSMBWCompiled.exe"],
+    "args": ["--prepare", "--game={input:game}"],
+    "label": "The game's files from your disc",
+    "done": ["{install}/disc/sys/boot.bin"],
+    "keeps_copy": true
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "toml",
+      "file": [{ "path": "{data}/Config.toml" }]
+    }
+  ],
+  "settings": [
+    {
+      "id": "display_mode",
+      "label": "Window",
+      "group": "Video",
+      "choices": [
+        { "label": "Windowed", "set": { "video/display_mode": "\"windowed\"" } },
+        { "label": "Borderless", "set": { "video/display_mode": "\"borderless\"" } },
+        { "label": "Fullscreen", "set": { "video/display_mode": "\"exclusive\"" } }
+      ],
+      "defaults": { "video/display_mode": "\"windowed\"" }
+    },
+    {
+      "id": "resolution",
+      "label": "Resolution",
+      "help": "What the game draws at. 528p is the Wii's own.",
+      "group": "Video",
+      "choices": [
+        { "label": "528p", "set": { "video/resolution_multiplier": "1.0" } },
+        { "label": "720p", "set": { "video/resolution_multiplier": "1.36364" } },
+        { "label": "1080p", "set": { "video/resolution_multiplier": "2.04545" } },
+        { "label": "1440p", "set": { "video/resolution_multiplier": "2.72727" } },
+        { "label": "4K", "set": { "video/resolution_multiplier": "4.09091" } },
+        { "label": "Match window", "set": { "video/resolution_multiplier": "0" } }
+      ],
+      "defaults": { "video/resolution_multiplier": "1.0" }
+    },
+    {
+      "id": "aspect",
+      "label": "Aspect Ratio",
+      "help": "21:9 shows more of the level and is experimental.",
+      "group": "Video",
+      "choices": [
+        { "label": "16:9", "set": { "video/aspect_ratio": "\"16:9\"" } },
+        { "label": "21:9", "set": { "video/aspect_ratio": "\"21:9\"" } },
+        { "label": "4:3", "set": { "video/aspect_ratio": "\"4:3\"" } }
+      ],
+      "defaults": { "video/aspect_ratio": "\"16:9\"" }
+    },
+    {
+      "id": "frame_rate",
+      "label": "Frame Rate",
+      "help": "Above 60, in-between frames are added. The game's speed doesn't change.",
+      "group": "Video",
+      "choices": [
+        { "label": "60", "set": { "video/frame_interpolation_fps": "0" } },
+        { "label": "120", "set": { "video/frame_interpolation_fps": "120" } },
+        { "label": "180", "set": { "video/frame_interpolation_fps": "180" } },
+        { "label": "240", "set": { "video/frame_interpolation_fps": "240" } },
+        { "label": "Match display", "set": { "video/frame_interpolation_fps": "1" } }
+      ],
+      "defaults": { "video/frame_interpolation_fps": "0" }
+    },
+    {
+      "id": "hd_textures",
+      "label": "HD Textures",
+      "help": "Needs a Dolphin HD texture pack. To install one, hold Shift while the game starts.",
+      "group": "Video",
+      "choices": [
+        { "label": "Off", "set": { "video/texture_replacements": "false" } },
+        { "label": "On", "set": { "video/texture_replacements": "true" } }
+      ],
+      "defaults": { "video/texture_replacements": "false" }
+    },
+    {
+      "id": "show_fps",
+      "label": "FPS Counter",
+      "group": "Video",
+      "choices": [
+        { "label": "Off", "set": { "video/show_fps": "false" } },
+        { "label": "On", "set": { "video/show_fps": "true" } }
+      ],
+      "defaults": { "video/show_fps": "true" }
+    },
+    {
+      "id": "copy_filter",
+      "label": "Wii Flicker Filter",
+      "help": "The Wii's own slight blur, made for CRT TVs.",
+      "group": "Video",
+      "advanced": true,
+      "choices": [
+        { "label": "Off", "set": { "video/disable_copy_filter": "true" } },
+        { "label": "On", "set": { "video/disable_copy_filter": "false" } }
+      ],
+      "defaults": { "video/disable_copy_filter": "true" }
+    },
+    {
+      "id": "graphics_api",
+      "label": "Graphics API",
+      "help": "Try another if the game won't start or shows a black screen.",
+      "group": "Video",
+      "advanced": true,
+      "choices": [
+        { "label": "Auto", "set": { "video/graphics_api": "\"auto\"" } },
+        { "label": "Direct3D 12", "set": { "video/graphics_api": "\"d3d12\"" } },
+        { "label": "Vulkan", "set": { "video/graphics_api": "\"vulkan\"" } }
+      ],
+      "defaults": { "video/graphics_api": "\"auto\"" }
+    },
+    {
+      "id": "volume",
+      "label": "Volume",
+      "group": "Audio",
+      "slider": { "key": "audio/volume", "min": 0, "max": 1, "step": 0.05, "format": "%.2f" },
+      "defaults": { "audio/volume": "1.0" }
+    },
+    {
+      "id": "music_volume",
+      "label": "Music",
+      "group": "Audio",
+      "slider": { "key": "audio/music_volume", "min": 0, "max": 1, "step": 0.05, "format": "%.2f" },
+      "defaults": { "audio/music_volume": "1.0" }
+    },
+    {
+      "id": "effects_volume",
+      "label": "Sound Effects",
+      "group": "Audio",
+      "slider": { "key": "audio/sound_effects_volume", "min": 0, "max": 1, "step": 0.05, "format": "%.2f" },
+      "defaults": { "audio/sound_effects_volume": "1.0" }
+    },
+    {
+      "id": "language",
+      "label": "Language",
+      "help": "A language your disc doesn't have plays in English.",
+      "group": "Game",
+      "choices": [
+        { "label": "English", "set": { "game/language": "\"en\"" } },
+        { "label": "Français", "set": { "game/language": "\"fr\"" } },
+        { "label": "Deutsch", "set": { "game/language": "\"de\"" } },
+        { "label": "Español", "set": { "game/language": "\"es\"" } },
+        { "label": "Italiano", "set": { "game/language": "\"it\"" } },
+        { "label": "Same as PC", "set": { "game/language": "\"auto\"" } }
+      ],
+      "defaults": { "game/language": "\"en\"" }
+    },
+    {
+      "id": "infinite_lives",
+      "label": "Infinite Lives",
+      "group": "Game",
+      "choices": [
+        { "label": "Off", "set": { "gameplay/infinite_lives": "false" } },
+        { "label": "On", "set": { "gameplay/infinite_lives": "true" } }
+      ],
+      "defaults": { "gameplay/infinite_lives": "false" }
+    },
+    {
+      "id": "player_collision",
+      "label": "Player Collision",
+      "help": "Off lets players pass through each other in multiplayer.",
+      "group": "Game",
+      "choices": [
+        { "label": "On", "set": { "gameplay/player_collision": "true" } },
+        { "label": "Off", "set": { "gameplay/player_collision": "false" } }
+      ],
+      "defaults": { "gameplay/player_collision": "true" }
+    },
+    {
+      "id": "power_up_freeze",
+      "label": "Power-up Freeze",
+      "help": "The short pause when a player changes size.",
+      "group": "Game",
+      "choices": [
+        { "label": "On", "set": { "gameplay/power_up_freeze": "true" } },
+        { "label": "Off", "set": { "gameplay/power_up_freeze": "false" } }
+      ],
+      "defaults": { "gameplay/power_up_freeze": "true" }
+    }
+  ],
+  "saves": [
+    "{data}/NAND/title/00010004",
+    "{data}/nsmbw_controls.ini"
+  ],
+  "folders": {
+    "game": [{ "path": "{install}/disc" }],
+    "logs": [{ "path": "{install}/nsmbw_data" }],
+    "mods": [{ "path": "{data}/mods" }]
+  },
+  "actions": [
+    {
+      "id": "mods",
+      "label": "Open Mods Folder",
+      "help": "Put Riivolution mods here, then turn them on with F9 in the game.",
+      "open": "mods"
+    }
+  ],
+  "system": {
+    "windows": { "version": "10" }
+  }
+}

@@ -460,7 +460,7 @@ std::optional<DolLayout> ReadDolLayout() {
         return std::nullopt;
     }
     DolLayout layout;
-    layout.data.push_back({0x80000000u, 0x80004000u});  // low memory (OS globals, below the DOL)
+    layout.data.push_back({0x80000000u, 0x80004000u});  // low memory (OS globals, below the DOL) // nsmbw-va: not an address
     for (int i = 0; i < 18; ++i) {
         const uint32_t address = ReadBe32(*bytes, 0x48 + size_t(i) * 4);
         const uint32_t size = ReadBe32(*bytes, 0x90 + size_t(i) * 4);

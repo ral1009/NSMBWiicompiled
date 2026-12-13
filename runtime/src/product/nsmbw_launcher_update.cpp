@@ -444,7 +444,13 @@ int CompareVersions(const std::string& a, const std::string& b) {
     return 0;
 }
 
+bool ManagedByRecompLauncher() {
+    const char* managed = Env("RECOMPLAUNCHER");
+    return managed && std::string(managed) == "1";
+}
+
 void StartUpdateCheck() {
+    if (ManagedByRecompLauncher()) return;  // even with NSMBW_UPDATE_URL set
     const char* override = Env("NSMBW_UPDATE_URL");
     if (!override && (Env("NSMBW_AUTO_PRESS_SELFTEST") || Env("NSMBW_NO_UPDATE_CHECK"))) return;
     const std::string source = override ? override : kLatestReleaseUrl;

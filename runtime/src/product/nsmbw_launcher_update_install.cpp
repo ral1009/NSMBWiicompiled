@@ -178,6 +178,7 @@ bool CleanUpFinished(const Journal& j) {
 }  // namespace
 
 bool FinishPendingUpdate() {
+    if (ManagedByRecompLauncher()) return false;
     const fs::path upd = UpdateDir();
     std::error_code ec;
     if (!fs::exists(upd, ec)) return false;

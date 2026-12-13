@@ -39,7 +39,15 @@ bool FileExists(const std::wstring& path) {
     return ::GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
 }
 
+// Set by --prepare (RecompLauncher's setup step), which must never show a window.
+bool g_prepare = false;
+
 [[noreturn]] void Fail(const std::wstring& text) {
+    if (g_prepare) {
+        std::printf("%ls\n", text.c_str());  // ASCII text only (the CPU check's)
+        std::fflush(stdout);
+        ::ExitProcess(1);
+    }
     std::fwprintf(stderr, L"[launcher] %ls\n", text.c_str());
     ::MessageBoxW(nullptr, text.c_str(), L"NSMBWCompiled", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
     ::ExitProcess(1);
@@ -49,6 +57,7 @@ bool FileExists(const std::wstring& path) {
 
 int main() {
     std::filesystem::path disc;
+    std::wstring prepareImage;  // --game=<disc image> with --prepare
     bool showSetup = false;
     int argc = 0;
     wchar_t** argv = ::CommandLineToArgvW(::GetCommandLineW(), &argc);
@@ -56,11 +65,15 @@ int main() {
     for (int i = 1; i < argc; ++i) {
         const std::wstring_view argument = argv[i];
         if (argument == L"--help") {
-            std::puts("Usage: NSMBWCompiled [--disc <image or folder>] [--setup]");
+            std::puts("Usage: NSMBWCompiled [--disc <image or folder>] [--setup]\n"
+                      "       NSMBWCompiled --prepare [--game=<disc image>]   (RecompLauncher's setup step)");
             ::LocalFree(argv);
             return 0;
         }
         if (argument == L"--setup") showSetup = true;
+        else if (argument == L"--prepare") g_prepare = true;
+        else if (argument.rfind(L"--game=", 0) == 0) prepareImage = argument.substr(7);
+        else if (argument == L"--game" && i + 1 < argc) prepareImage = argv[++i];
         else if (argument == L"--disc" && disc.empty() && i + 1 < argc && argv[i + 1][0] != L'\0') disc = argv[++i];
         else {
             std::fwprintf(stderr, L"[launcher] Unknown or incomplete option: %ls\n", argv[i]);
@@ -69,16 +82,20 @@ int main() {
         }
     }
     ::LocalFree(argv);
+    if (g_prepare && (showSetup || !disc.empty())) {
+        std::puts("--prepare takes only --game=<disc image>.");
+        return 2;
+    }
 
 #if !defined(NSMBW_EXPERIMENTAL_E2) && !defined(NSMBW_EXPERIMENTAL_J1) && !defined(NSMBW_EXPERIMENTAL_J2) && !defined(NSMBW_EXPERIMENTAL_P2) && !defined(NSMBW_EXPERIMENTAL_K) && !defined(NSMBW_EXPERIMENTAL_W)
     // Finishes or cleans up after an update install (nsmbw_launcher_update_install.cpp): deletes the
     // previous version's .old files, or completes an install that was cut off. Before anything else
     // reads files from this folder.
-    if (nsmbw_launcher::FinishPendingUpdate()) return 0;  // restarted into the version it finished
+    if (!g_prepare && nsmbw_launcher::FinishPendingUpdate()) return 0;  // restarted into the version it finished
 
     // The GitHub release check runs on its own thread while the CPU check and setup happen, and is
     // collected just before the game DLL loads (nsmbw_launcher_update.cpp; logs only, for now).
-    nsmbw_launcher::StartUpdateCheck();
+    if (!g_prepare) nsmbw_launcher::StartUpdateCheck();
 #endif
 
     // The CPU check comes first, so nobody extracts a disc only to learn their processor is too old.
@@ -97,6 +114,8 @@ int main() {
              L"instruction set (Intel Nehalem, 2008, or AMD Bulldozer, 2011, and newer).\n\nMissing: " +
              std::wstring(m.begin(), m.end()));
     }
+
+    if (g_prepare) return nsmbw_launcher::RunPrepare(prepareImage);
 
     // Shift held while starting reopens the setup screen even when everything is set up.
     const bool shiftHeld = (::GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;

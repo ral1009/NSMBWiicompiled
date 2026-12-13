@@ -22,6 +22,10 @@ struct UpdateInfo {
     std::string error;           // why checked is false, for the log
 };
 
+// Started by RecompLauncher (https://recomplauncher.com), which installs our releases itself: a
+// self-update would replace files under it, so StartUpdateCheck and FinishPendingUpdate do nothing.
+bool ManagedByRecompLauncher();
+
 // Starts the check on a background thread, so it overlaps the CPU check and the setup screen.
 // Does nothing in test runs (NSMBW_AUTO_PRESS_SELFTEST) or with NSMBW_NO_UPDATE_CHECK=1, unless
 // NSMBW_UPDATE_URL is set: that replaces the GitHub address, and a value not starting with http

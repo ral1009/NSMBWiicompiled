@@ -12,6 +12,8 @@
 
 **[Download the latest release](https://github.com/ral1009/NSMBWiicompiled/releases/latest)**
 
+<a href="https://recomplauncher.com/game/nsmbwiicompiled"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 > [!IMPORTANT]
 > This download contains no game assets: no levels, graphics, music or sound. You need your own copy of the game, dumped from the **PAL disc (SMNP01) or the USA disc (SMNE01), revision 1**. Other versions will not work. Please don't ask for game files.
 
@@ -163,6 +165,9 @@ No. The game's code was translated ahead of time into a normal Windows program (
 
 #### Which versions of the game work?
 The PAL release (SMNP01) and the USA release (SMNE01), both revision 1. The game's code differs slightly between versions, so each has its own translated program in the zip, and the game picks the one that matches your disc. Revision 2 of the PAL and USA discs, both Japanese revisions, and the Korean and Taiwanese releases can be built from source as experimental builds ([docs/BUILDING.md](docs/BUILDING.md#experimental-versions-usa-rev-2-pal-rev-2-japan-korea-taiwan)); their contributor reports playing each one through, but they are not in the download.
+
+#### I updated in RecompLauncher and my save is gone
+It isn't deleted. Started from RecompLauncher, versions after 0.3.1 keep saves and settings in the game's own folder there (`recompdata`), so RecompLauncher can back them up. Your earlier save is still in `%LOCALAPPDATA%\WiiCompiled\`. To bring it over, close the game and copy the `NAND` folder from there into `recompdata`. Starting `NSMBWCompiled.exe` yourself still uses `%LOCALAPPDATA%\WiiCompiled\`.
 
 #### Where are my saves and settings?
 In `%LOCALAPPDATA%\WiiCompiled\`: settings in `Config.toml`, controls in `nsmbw_controls.ini`, and the save in `NAND\title\00010004\534d4e50\wiimj2d.sav` (PAL) or `...\534d4e45\wiimj2d.sav` (USA); the two versions keep separate saves. To keep everything inside the game folder instead, put an empty file named `portable.txt` next to `NSMBWCompiled.exe`. Saves and settings then go to a `UserData` folder there.

@@ -1231,6 +1231,13 @@ the affected translations and shard manifest. Both map to the same USA addresses
 - **Fix:** the lock is cleared in the pause window's `create` override (0x8015A750), so every new window starts unlocked. Developer confirmed in play (2026-12-02).
 - **Scope:** NSMBW-specific (our Restart). The class is general: an object identified only by its heap address can be a new object at the same address.
 
+## 2026-12-02 - va_codemod wrapped a memory-range boundary in riivolution.cpp
+
+- **Symptom:** running `va_codemod.py --shared` for an unrelated change rewrote `layout.data.push_back({0x80000000u, 0x80004000u})` in `runtime/src/hle/storage/riivolution.cpp` to `NSMBW_VA(0x80004000u)`, and added the `nsmbw_va.h` include. On main, `--shared --check` kept reporting that file as one to change.
+- **Root cause:** the tool wraps any literal that looks like a game address. 0x80004000 there is the start of the DOL (the end of low memory), the same on every version, so mapping it would shift the range in the USA build. The PAL build was unaffected (PAL maps to itself).
+- **Fix:** the line carries `// nsmbw-va: not an address`, so the tool skips it (`--shared --check` reports 0 files).
+- **Scope:** General (the codemod tool, any literal that is a memory-map constant rather than a game address).
+
 ## 2026-12-12 - A failed or second disc import replaced the disc already in use
 
 - **Credit:** found and fixed by HodgkinsStudios (Linux: PR ral1009/NSMBWiicompiled#25; Windows: #28).
@@ -1291,6 +1298,7 @@ Not fixed, or fixed by a guess. Listed so the scope split later does not miss th
 - `EXIProbe` always "not found"; `nsmbw_disk_id_check_sync.cpp` skips 0x801D2D60's own bookkeeping.
 - Strap screen never auto-advances without input (decomp's 1200-frame `mAutoAdvanceTimer` path). Hidden since 2026-09-27: the boot screens are skipped (`nsmbw_skip_boot_screens.cpp`), and `NSMBW_SHOW_BOOT_SCREENS=1` brings them back for investigating it.
 - NSMBW's save path has no `data/` (`/title/00010004/534d4e50/wiimj2d.sav`) although `NANDInit_HLE` writes `.../data` to the home-directory global at 0x80346D20; whether that address is NSMBW's real `NANDHomeDir` was not checked (2026-11-30). Moving the save would need a migration of every player's file.
+- Game crashes at start from a folder whose path has a non-ASCII character (2026-12-09): `libc++abi: ... std::runtime_error: locale not supported`, right after the graphics device is set up, seen in a folder named `rl tést`; the same files run from an ASCII path. v0.3.1 does it too. Cause not found.
 - aurora viewport offset 340 vs hardware 342.
 - Leftover `[debug]` print for target 0x60 in `Program.cs` discovery loop.
 - `*_diag.cpp` overrides whose areas are now stable (each removal needs the shard manifest regenerated).
