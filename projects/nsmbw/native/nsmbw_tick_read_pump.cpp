@@ -229,7 +229,12 @@ void NsmbwDiagWatch() {
         // Repeated every 120 ticks: a single early tap was sometimes swallowed (the map was not
         // accepting input yet) and the run parked on the start node pressing 2 forever. On a file
         // with only 1-1 open the path to the right ends at 1-1, so extra taps cannot overshoot.
-        const bool tapRight = onMap && mapTicks >= 30 && ((mapTicks - 30) % 120) < 4;
+        // NSMBW_AUTO_PRESS_NO_MAP_TAPS=1 leaves them out: the taps go on while parked on the map
+        // (NSMBW_AUTO_PRESS_STOP_SCENE=3 only stops the 2 / A presses) and walked the Items menu's
+        // cursor to the right in the menu-mouse tests (2026-12-12; they bypass the action bindings,
+        // so NSMBW_LOG_CONTROLS doesn't show them).
+        static const bool noMapTaps = AURORA_ENV("NSMBW_AUTO_PRESS_NO_MAP_TAPS") != nullptr;
+        const bool tapRight = !noMapTaps && onMap && mapTicks >= 30 && ((mapTicks - 30) % 120) < 4;
         const bool walkingRight = onMap && (mapTicks <= mapRightTicks || ((mapTicks - 30) % 120) < 40);
         // In a level entered from the map, hold right + 2 (a running jump over the first Goomba)
         // for ticks 120..600 of the visit (2 pulsed), so the first coins of 1-1 come on screen.

@@ -65,6 +65,7 @@ extern "C" void NsmbwOptionsMenuRequestOpen();  // runtime/src/product/nsmbw_opt
 extern "C" bool NsmbwOptionsMenuTakeReturnToPause(); // same file: true once, when it has closed
 extern "C" bool NsmbwInNormalCourse();          // projects/nsmbw/native/nsmbw_practice.cpp
 extern "C" void NsmbwRequestCourseRestartNow(); // same file: restarts on its next tick, paused or not
+extern "C" int32_t NsmbwMenuMouseTakeJump(uint32_t menu); // runtime/src/product/nsmbw_menu_mouse.cpp
 
 namespace {
 constexpr uint32_t kOptionsButton = 2;
@@ -335,7 +336,14 @@ extern "C" void NsmbwPauseCursorMove_800D0CF0(CpuContext* MKW_RESTRICT ctx)
     int32_t next = pos + dir;
     if (next < 0) next = 0;
     if (next >= n) next = n - 1;
-    const uint32_t button = order[next];
+    uint32_t button = order[next];
+    // A press the mouse sent goes straight to the button under it (nsmbw_menu_mouse.cpp), if that
+    // button is shown; the checks below still apply.
+    if (const int32_t jump = NsmbwMenuMouseTakeJump(2); jump >= 0) {
+        for (int32_t i = 0; i < n; ++i) {
+            if (order[i] == uint32_t(jump)) button = uint32_t(jump);
+        }
+    }
     if (button == current) return;
     if (button == 1) { // Exit: only once the course is cleared (always, nsmbw_pause_exit.cpp) or in the cannon course
         InvokeDirectCpu<NSMBW_VA(0x800B4E30u)>(ctx);

@@ -38,6 +38,7 @@
 
 extern "C" bool NsmbwMapMenuHasOptions();           // runtime/src/product/nsmbw_layout_patch.cpp
 extern "C" void NsmbwOptionsMenuRequestOpen();      // runtime/src/product/nsmbw_options_menu.cpp
+extern "C" int32_t NsmbwMenuMouseTakeJump(uint32_t menu); // runtime/src/product/nsmbw_menu_mouse.cpp
 extern "C" bool NsmbwOptionsMenuTakeReturnToPause(); // same file: true once, when it has closed
 
 namespace {
@@ -139,10 +140,13 @@ void RegisterGroupsWithOptions(CpuContext* ctx) {
     ctx->gpr[1] = sp;
 }
 
-// Up / down in screen order, wrapping like the original.
+// Up / down in screen order, wrapping like the original. A press the mouse sent goes straight to
+// the button under it instead (nsmbw_menu_mouse.cpp; mNext numbering: 0 Star Coins, 1 Add/Drop,
+// 2 Save, 3 Title Screen, kOptions Options).
 uint32_t Step(uint32_t current, int dir) {
     static const uint32_t order5[5] = {0, 1, 2, kOptions, 3}, order4[4] = {0, 1, 2, 3};
     const bool options = NsmbwMapMenuHasOptions();
+    if (const int32_t jump = NsmbwMenuMouseTakeJump(1); jump >= 0 && jump < (options ? 5 : 4)) return uint32_t(jump);
     const uint32_t* order = options ? order5 : order4;
     const int n = options ? 5 : 4;
     int pos = 0;

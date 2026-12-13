@@ -66,6 +66,7 @@
 #include <vector>
 
 extern "C" uint32_t g_nsmbwCurrentSceneProfile;
+extern "C" uint32_t NsmbwMenuMouseBits(uint32_t chan);
 
 namespace nsmbw_controls {
 namespace {
@@ -1397,6 +1398,7 @@ extern "C" uint32_t NsmbwControlsReadWpad(uint32_t chan) {
         if (down) out |= defs[i].wpad;
     }
     out |= TestInputBits(chan);
+    out |= NsmbwMenuMouseBits(chan); // the mouse in the game's own menus (nsmbw_menu_mouse.cpp)
     // Shaking a controller with motion tilt on spins like the shake button (GyroTiltLocked).
     if (c == Context::Gameplay && MotionShakeLocked(chan)) out |= kHostShake;
     if (chan == 0) DumpHintList();

@@ -44,6 +44,7 @@
 extern "C" uint32_t g_nsmbwCurrentSceneProfile;
 extern "C" uint32_t g_nsmbwCurrentViTick;
 extern "C" bool NsmbwSelectorHasMario(); // runtime/src/product/nsmbw_layout_patch.cpp
+extern "C" int32_t NsmbwMenuMouseTakeJump(uint32_t menu); // runtime/src/product/nsmbw_menu_mouse.cpp
 
 namespace {
 constexpr uint32_t kPlayerTypeAddr = NSMBW_VA(0x80355160u);  // daPyMng_c::mPlayerType[4]
@@ -4568,7 +4569,11 @@ PPC_NATIVE_OVERRIDE_VOID(80771090, NsmbwSelectorJoinVoice_80771090, (CpuContext*
 // character select, "1" opens the selector first and the chosen character's own voice plays on its
 // confirm (0x80771090), so the EDIT skips it (developer report 2026-11-15). dScGameSetup_c's
 // VoiceEndWait (0x80919130) only waits while 803 plays, so it just moves on. Structural copy of
-// build/nsmbw-d_basesNP/functions/func_807AC7A0.cpp.
+// build/nsmbw-d_basesNP/functions/func_807AC7A0.cpp. A second EDIT (2026-12-12, docs/futureplans.md
+// 7f): the mouse jumps straight to a button. The function reads the remote into r6 = the new index
+// (up -> 0, down -> the lower-row button kept at +0x27C, left / right through 1..3), then at
+// 0x807AC860 compares it with the current one (+0x26C) and, when they differ, writes it and changes
+// to the button-change state; the EDIT replaces r6 there with the mouse's target.
 extern "C" void NsmbwSelectPlayerDecide_807AC7A0(CpuContext* MKW_RESTRICT ctx)
 {
     uint32_t cr0_0 = 0;
@@ -4740,6 +4745,9 @@ loc_807AC85C:
 loc_807AC860:
 {
     r0 = MemoryInline::FlatRead32((r3 + 620));
+    // EDIT (2026-12-12): the mouse wants another button: go straight there (nsmbw_menu_mouse.cpp).
+    // r6 is the new index (0 = 1 player; 1..3 = 2..4 players), compared with the current one next.
+    if (const int32_t jump = NsmbwMenuMouseTakeJump(4); jump >= 0 && jump <= 3) r6 = static_cast<uint32_t>(jump);
     SetCRResident(cr, xer, 0, static_cast<int32_t>(r6), static_cast<int32_t>(r0));
 }
 

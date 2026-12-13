@@ -2544,6 +2544,53 @@ Also from LeRatierBretonnien's PR ral1009/NSMBWiicompiled#17 (see the note on th
 - 4:3 and 21:9 screenshots; anchor the rows to the HUD's edges if they drift.
 - A personal best under the timer (the plan recommended later; not asked for yet).
 
+## 2026-12-02 — Mouse in the game's menus, step (a): where the selected button is
+
+**What I did**
+- Started the mouse plan (docs/futureplans.md 7f) with its spike: find the on-screen rectangle of whichever button a game menu has selected. `runtime/src/product/nsmbw_menu_mouse.cpp`, test-only (`NSMBW_DEBUG_MENU_CURSOR=1` outlines each selected button and logs every change).
+- No hook was needed. Every menu marks its selection with the shared yellow cursor, `dSelectCursor_c` (instance pointer 0x8042A5A8), and its `SetPane` (0x8010C900) copies the button pane's size, base position and global matrix into one of five cursor slots. Reading those slots each frame gives the rectangle for any menu. The offsets come from `SetPane`'s translated body (`build/nsmbw/functions/func_8010C900.cpp`): slots are 612 bytes apart; active flag +772, pane name +773, size +876, matrix scale +892, translation +900, base position +924/+925.
+- *Global matrix*: a layout pane's position, scale and rotation combined with all its parents', so it says where the pane really is in the layout. The layout is 608 x 456 units, centre origin, y up, stretched over the whole game picture, so layout units -> window pixels is one scale and offset per axis.
+
+**What broke**
+- Nothing in the game. My test script first wrote a doubled line ending into the portable `Config.toml` (it did not parse); fixed in the script.
+
+**What I learned**
+- Menus use different cursor slots: file select slot 1, the title's player-count buttons and yes / no windows slot 0, the world-map menu slot 4. The driver has to watch all five.
+- The slot goes inactive while a menu plays its button-change animation and comes back on the new button (`cursor slot 4 off` between each map-menu move). The step (c) driver must wait for it before sending another step.
+- At 21:9 and 4:3 the buttons' layout widths change (the game's location-adjust squeeze), and the matrix already includes it: the outline still lands on the button.
+
+**Evidence** (portable copy `build_nsmbw/portable_lives`, 640x480 window; map menu opened with +, moved down twice to Save, 2, then right / left)
+- `shots/mm2/mm169b_s085_0.png`: outline on the map menu's Options button, exactly inside the game's corner cursor.
+- `shots/mm16x9/mm16x9_s095_0.png`, `shots/mm21x9/mm21x9_s095_0.png`, `shots/mm4x3/mm4x3_s095_0.png`: outline on the Save button of the Save? window at each aspect ratio.
+- Logs `portable_lives/nsmbw_mm16x9.log` etc.: the cursor follows `P_yesBase_00` -> `P_noBase_00` -> `P_yesBase_00` on right / left.
+- Not tested: a fullscreen or resized window, the USA build, menus with several players' cursors.
+
+**What's next**
+- Step (b): list a menu's other buttons (not only the selected one) by walking the live layout's panes, so the mouse can tell which button it is over.
+
+## 2026-12-02 — Mouse in the game's menus, step (b): every button of the menu, and which one the mouse is over
+
+**What I did**
+- `projects/nsmbw/native/nsmbw_select_cursor_pane.cpp`: a structural copy of `dSelectCursor_c::SetPane` (0x8010C900) with one `EDIT` line that remembers which pane each cursor slot was put on. The cursor itself keeps only copies of the pane's name, size and matrix, and the other buttons can only be found from the pane. It has a single caller, `dGameCom::SelectCursorSetup`, so every menu goes through it.
+- `runtime/src/product/nsmbw_menu_mouse.cpp`: from that pane, walk up the parent pointers to the layout's root pane, then search the whole tree for the menu's other buttons, reading each one's live rectangle. *Pane tree*: every layout is a tree of panes; each pane has a parent pointer and a linked list of children. Pane field offsets come from NSMBW-Decomp's `lyt_pane.h` and match what `SetPane`'s translated body reads. For now a button is any shown pane named like the selected one with its digits changed (`P_SBBase_01` -> `P_SBBase_00`..`05`), plus a pair table for names that differ (`P_yesBase_00` / `P_noBase_00`).
+- The debug overlay (`NSMBW_DEBUG_MENU_CURSOR=1`) now outlines every button in yellow, fills the one under the mouse, and logs `mouse over <pane>`. `NSMBW_DEBUG_MENU_MOUSE=<x>,<y>` fakes the mouse position (window pixels) for scripted runs.
+
+**What broke**
+- The hover dropped to "nothing" for a moment at every cursor move. `dSelectCursor_c::Cancel` empties the slot's copied name while the button-change animation plays, and my liveness check compared the pane's name against that copy. The check now keeps the last name for 0.75 s after the slot goes off. Leftover risk: for up to 0.75 s after a menu closes, its freed panes can still be read (logged `mouse over P_1_00` once as the title menu closed).
+- My test script passed `-EnvVars @(...) + $Extra`, which PowerShell reads as separate arguments, so the fake mouse never reached the game in the first run.
+
+**What I learned**
+- The digit rule finds the world-map menu (`P_SBBase_01`..`05`, with 00 hidden and our Options clone 05 in the tree before 04) and the yes / no window, but over-matches elsewhere. File select returned `N_dateFile_00` and `_01` with the same rectangle, and the title's player-count screen returned `P_1_00` / `P_1_01` and so on in pairs. Each menu needs its own list of buttons: step (d)'s table.
+- The unselected yes / no button is smaller than the selected one (the game grows the selected button), and the live rectangles follow that.
+
+**Evidence** (portable copy, 640x480 window, map menu -> Save -> right / left)
+- `portable_lives/nsmbw_mm16x9.log`: `slot 4 buttons: *P_SBBase_01 ... P_SBBase_02 ... P_SBBase_03 ... P_SBBase_05 ... P_SBBase_04` and `slot 0 buttons: *P_yesBase_00 (-4,-147)-(187,-88) P_noBase_00 (-176,-144)-(-7,-91)`, with the `*` following each move.
+- `shots/mm16x9/mm16x9_s045_0.png`: all five map-menu buttons outlined on their edges. `shots/mm16x9/mm16x9_s095_0.png`: both yes / no buttons outlined, Don't Save filled under the fake mouse.
+- `nsmbw_mm21x9.log`, `nsmbw_mm4x3.log`: `mouse over P_noBase_00` with the fake mouse on Don't Save at each ratio.
+
+**What's next**
+- Step (c): the input driver. When the mouse is over a button that isn't selected, send the d-pad step towards it and wait for the cursor to come back on. When it's over the selected one, a click sends 2 / A. Test it with the fake mouse.
+
 ## 2026-12-09 — RecompLauncher support
 
 **What I did**
@@ -2609,3 +2656,116 @@ Contributed by HodgkinsStudios in PRs ral1009/NSMBWiicompiled#25-#33. The code, 
 - Someone with each disc runs the merged tree before any version is packaged (futureplans section 3).
 - (Done the same day: RecompLauncher's `--prepare` was merged into the new parser; see the 2026-12-09 entry.)
 
+## 2026-12-12 — Mouse in the game's menus, step (c): the mouse moves the cursor and presses buttons
+
+**What I did**
+- `runtime/src/product/nsmbw_menu_mouse.cpp` now drives the game's menus from the mouse (opt-in with `NSMBW_MENU_MOUSE=1` at this point; on by default later the same day). The mouse never writes a menu's selection: it sends player 1 the presses a player would make, added to the bound controls in `NsmbwControlsReadWpad` (`nsmbw_controls.cpp`), the same place `NSMBW_TEST_INPUT` adds its presses. So each menu keeps its own sounds, animations and rules.
+- Split across two threads. The render thread sees the mouse: positions from ImGui, clicks / right clicks / wheel from SDL events, which `nsmbw_options_menu.cpp` now forwards while F10 is closed. It turns them into events: "moved onto button X", "clicked X", "back", "wheel". The game thread, once per game frame, acts on them:
+  - **Towards a target button:** one d-pad step, in the direction of the target's centre from the selected button's centre (the larger of the two distances picks the axis). Then wait for the cursor to come back on a button (it is off during the button-change animation, step (a)), and decide again.
+  - **Click:** once the target is the selected button, press 2.
+  - **Right click:** press 1. **Wheel:** up / down.
+- The target is set only by moving or clicking the mouse and is dropped once reached. So a mouse left resting on a button does not drag the cursor back after the player moves it with keys or a controller.
+- *Mutex*: the two threads share the event list. A `std::mutex` makes each side wait while the other is reading or writing it, so neither sees it half-changed.
+- `NSMBW_DEBUG_MENU_MOUSE` is now a script: `x,y[@seconds after the first world map][!|?]` entries joined by `;`, where `!` clicks and `?` right-clicks.
+
+**What broke**
+- Nothing in the game. The scratchpad that held the test scripts had been cleared since step (b), so I wrote them again.
+- (Restored 2026-12-12: this entry was lost when another session rewrote this file the same day.)
+
+**Evidence** (portable copy, 16:9, 640x480 window; only the + that opens the world-map menu is scripted with `NSMBW_TEST_INPUT`)
+- First run: `fake mouse (320,216) click` -> `step 0x1 from P_SBBase_01 towards P_SBBase_03 (1)` -> `(2)` -> `press 2 on P_SBBase_03`; the Save? window opened; `fake mouse (224,333) click` -> `step 0x8 from P_yesBase_00 towards P_noBase_00` -> `press 2 on P_noBase_00`; the game returned to the map. The later right click sent nothing, as designed, because no menu was open.
+- Second run: hover only over Title Screen: four `step 0x1` lines, then `drop target P_SBBase_04: reached`, with no press. Then a right click: `press 0x200 (back)`, and the map menu closed.
+- Not tested then: the real mouse (SDL event path), the wheel, 21:9 and 4:3 with the driver (its hit test was checked at all three in step (b)), the menus where the stand-in button rule over-matched (file select, the title's player count).
+
+## 2026-12-12 — Mouse in the game's menus, step (d): a button list per menu
+
+**What I did**
+- Only two of the game's menus are decompiled (pause, yes / no), so the others' buttons were read from the running game. `NSMBW_DUMP_MENU_PANES=1` logs every shown pane of a layout (name, depth, rectangle) the first time the cursor is in it. Scripted presses then walked each menu to see which pane the cursor goes to on each button.
+- `runtime/src/product/nsmbw_menu_mouse.cpp`: the step (b) stand-in rule (same name, other digits) is replaced by a table. A menu is recognised by the selected pane's name; only shown panes count. A menu not in the table gets no mouse driving and logs `no menu table entry for <pane>`.
+
+| Menu | Buttons (left to right / top to bottom) |
+|---|---|
+| World-map menu | `P_SBBase_01` Star Coins, `02` Add/Drop, `03` Save, `05` Options, `04` Title Screen (00 hidden) |
+| Pause window | `P_SBBase_00` Continue, `03` Options, `04` Restart, `02` Exit (same entry as the map menu) |
+| Yes / no windows | `P_yesBase_00`, `P_noBase_00` |
+| Title > player count | `P_1_00`, then `P_2_01`, `P_3_01`, `P_4_01` (the cursor uses the `_01` copies for 2-4) |
+| World map > Items | `P_buttonBase_00`, `01`, `02`, `06`, `04`, `05`, `03` |
+| File select | `N_dateFile_00` in each of three layouts |
+
+- File select needed something new: each save file is its own layout, and all three panes are named `N_dateFile_00`. The other two files are found through the game objects that own the layouts. The object list is the same execute list `nsmbw_controls.cpp` walks; each object's profile number is at +8. The object holding the selected layout's root pointer is profile 724, with the pointer at +0x94. The same offset in the other profile-724 objects gives the other files' roots.
+
+**What broke**
+- First file-select test: hovering the left file logged "reached" at once, and clicking the right file pressed 2 on the centre file, starting the wrong save. The driver compared buttons by name, and the three files share one. It now compares the pane itself: the event carries the pane's address, checked against the pane `SetPane` recorded for the slot.
+- Add/Drop Players doesn't use the shared cursor at all: it marks the player with its own arrow, and no cursor slot turns on. Menus like it need separate handling (a plan risk, now confirmed for this one).
+
+**Evidence** (portable copy, 16:9, fake mouse)
+- File select (`NSMBW_DEBUG_MENU_MOUSE_SCENE=10`): hover the left file -> `step 0x8`, reached, no press. Click the right file -> `step 0x4` x2, `press 2`, and the player-count screen opened.
+- Player count: click "3" -> `step 0x1` (to `P_2_01`), `step 0x4` (to `P_3_01`), `press 2`, and the window slid away.
+- Pause (in 1-1): hover Exit -> three `step 0x1` through Options and Restart, reached. Click Continue -> three `step 0x2`, `press 2`, and the cursor went off as the window closed.
+- Items: hover the fifth item -> `step 0x4` x2 from where the cursor was, reached. Right click -> back, and the cursor went off.
+- In the Items runs the cursor also moved right with no driver step logged. *Corrected later the same day:* this was the self-test's screen-right tap every 120 ticks on the map. It continues while parked (`NSMBW_AUTO_PRESS_STOP_SCENE` stops only its 2 / A presses) and is written straight into the remote data, so `NSMBW_LOG_CONTROLS` never shows it. It was not real input and not the game. `NSMBW_AUTO_PRESS_NO_MAP_TAPS=1` now turns the taps off.
+
+**Not covered yet**
+- Select World (−) showed no cursor (not reached, or its own highlight). Not checked: continue / game over, hint movies, Free Mode and Coin Battle course lists, character select, the title's "press 2", and 21:9 / 4:3 runs of the driver.
+- The driver is still opt-in (`NSMBW_MENU_MOUSE=1`); turning it on for everyone is the developer's call.
+
+## 2026-12-12 — Mouse in the game's menus: on by default
+
+**What I did**
+- The developer decided to turn the mouse driver on for everyone now. Menus not in the table are left alone, so the risk is limited to the six that were tested. `DriverEnabled()` in `nsmbw_menu_mouse.cpp` now returns on, with two exceptions. `NSMBW_MENU_MOUSE=0` turns it off. Self-test runs (`NSMBW_AUTO_PRESS_SELFTEST`) leave it off unless `NSMBW_MENU_MOUSE=1` or a fake-mouse script asks for it, so a real mouse resting over a test window can't add presses to a test.
+- The log's first `[menu-mouse] mouse in the game's menus: on / off` line says which applies.
+- README: a "Mouse in menus" feature line, and a known issue listing the menus that still need keys or a gamepad, plus the opt-out.
+- The pointer stays visible while it moves: `settings_overlay.cpp` hides it only after a pause in mouse activity.
+
+**Evidence** (portable copy, 20 s each)
+- No variables: `nsmbw_mmdef.log` says `on`. Self-test: `nsmbw_mmself.log` says `off`. `NSMBW_MENU_MOUSE=0`: `nsmbw_mmoff.log` says `off`.
+- The menus' behaviour was verified in the step (c) and (d) runs above (fake mouse, 16:9). Not yet tried with a real mouse.
+
+**What's next**
+- The developer tries it with a real mouse. Then the remaining menus: Add/Drop and character select (their own arrows), Select World, the course lists, continue / game over, hint movies, and "click anywhere" screens (step (e)).
+
+## 2026-12-12 — Mouse in the game's menus: faster stepping
+
+**What I did**
+- The developer asked for the mouse to reach the right button with no delay. Two parts of the delay were removed:
+  - **The driver's own waits** (`nsmbw_menu_mouse.cpp`). A step is now held for 1 frame (the old `Hold` actually held 3: the frame that started it plus its 2-frame counter), followed by one release frame so the next press counts as new. The next step is decided on the first frame the cursor is on a new button, not 2 frames later. A click presses at once instead of after 4 stable frames. A step the menu ignored is retried after 12 frames instead of 30.
+  - **The menu's button-change animation.** Each step makes a menu wait for its layout's animation (`dYesNoWindow_c::executeState_ButtonChangeAnimeEndWait` waits for `!mLayout.isAnime(-1)`). `isAnime` is a leaf the translator inlined into 42 callers, so it can't be overridden. Instead, while a step is in flight, the running one-shot animations of the layouts involved get their frame counter moved to one frame before the last. The game's own `LytBase_c::AnimePlay` then plays the last frame (so the buttons get their final pose) and ends the animation on the next update. Looping animations are left alone. *Frame counter*: `m2d::FrameCtrl_c`, each animation's current frame, end frame and speed.
+  - Offsets from the translated code: `LytBase_c` root pane +32 (`getRootPane` 0x80007220), animation groups +388 (40 bytes each, `AnimePlay` 0x800C9650), playing flags +392 and count +400 (`isAnime` 0x800C9700); `FrameCtrl_c` end +4, current +8, rate +16, flags +20 (`isStop` 0x80163930). A layout's `LytBase_c` is found by looking for its root pointer in the live game objects.
+- `NSMBW_MENU_MOUSE_NO_SKIP=1` turns the animation skip off, for comparison.
+
+**Evidence** (portable copy, 16:9, fake mouse; game-frame numbers now in the driver's log)
+- Star Coins -> Title Screen in the world-map menu, 4 steps: 20 frames with the skip (steps at 1982, 1987, 1992, 1997, reached 2002), 32 frames without (1976 ... 2008). Two steps + press: 10 vs 16 frames. The yes / no window's one step + press: 5 vs 8 frames.
+- `shots/mm16x9/mm16x9_s080_0.png`: after skipped steps, Options is selected (green, grown, corner cursor) and Title Screen is back to its normal orange.
+
+**What I learned**
+- About 5 frames per step is the floor for moving the cursor through the menu's own inputs. The menu sees the step, starts its animation, needs one update to play the last frame and one to end it, and then takes input again. Going below that means writing each menu's selection directly (per-menu reverse engineering, and the in-between buttons' sounds and animations would be skipped).
+
+## 2026-12-12 — Mouse in the game's menus: jump straight to the button
+
+**What I did**
+- The developer asked for no delay at all. Moving through the menu's inputs costs about 5 frames per button (previous entry), so each menu now jumps. The driver still sends one d-pad press. That menu's own selection code, where it works out "current ± 1", takes the mouse's target instead, through `NsmbwMenuMouseTakeJump(menu)`. The menu then makes one change from the old button to the target, with its own sound, off / on animations, state change and rules. Only the buttons in between are skipped.
+- The target is set by the driver on the frame of its press and dropped on the next frame if no menu took it, so it can't redirect a later key or controller press. A menu without a jump still steps.
+- Where each menu decides the new index. The index fields were found with a new test dump, `NSMBW_DUMP_MENU_INDEX=1`: on each cursor move, it logs the small-integer words that changed in every menu-type game object. The deciding function for each was found with `NSMBW_WATCH_WRITE_CALLS` on that field.
+
+| Menu | Index field | Function | Change |
+|---|---|---|---|
+| World-map menu | profile 693 +0x268 (`mNext`) | 0x8077B010, already our copy | `Step()` in `nsmbw_map_options.cpp` returns the target |
+| Pause | `mNextButton` +644 | 0x800D0CF0, already native | target replaces ±1 in `nsmbw_pause_options.cpp`, before the Exit / ambush-course checks |
+| File select | profile 725 +0x2A4 (0 left, 1 centre, 2 right) | 0x80783C10 | new copy `nsmbw_mouse_file_select.cpp`, EDIT at 0x80783D54 |
+| Player count | profile 700 +0x26C (0..3) | 0x807AC7A0, already our copy | EDIT at 0x807AC860 in `nsmbw_p1_character.cpp` |
+| Items | profile 695 +0x8A0 (0..6, screen order) | 0x807B0F00 | new copy `nsmbw_mouse_stock_item.cpp`, EDIT at 0x807B1034; only items with stock (count at +2228 + 4 * index, the game's own rule) |
+
+- Yes / no has two buttons, so a step is already a jump.
+- The jump's index is worked out on the render thread from the table: by name for the map menu, pause and player count (the map menu and pause share pane names and are told apart by cursor slot, 4 vs 0), and by position left to right for file select and Items.
+
+**What broke**
+- First build: a duplicate `func_807AC7A0`. `nsmbw_p1_character.cpp` already overrides the player-count function (every player picks a character), so the EDIT went there instead of into a second copy.
+- An Items test seemed to show the menu walking the cursor back to the Star after a jump. It was the self-test's map tap (see the correction above). With `NSMBW_AUTO_PRESS_NO_MAP_TAPS=1` the cursor stays where the jump put it.
+
+**Evidence** (portable copy, 16:9, fake mouse; `jump request` / `jump taken` / `reached` in the driver log)
+- File select: left -> right file (2 away) in 5 frames, one change; click on the centre file: one change, then 2.
+- Player count: 1 -> 4 (3 away) in 4 frames, was 12; click on 2: one change, then 2.
+- World-map menu: Star Coins -> Title Screen (4 away) in 5 frames, one change. `shots/mm16x9/mm16x9_s075_0.png`: Title Screen highlighted, the others normal.
+- Items: Star -> Mushroom (6 away) in 4 frames. `shots/mm16x9/mm16x9_s110_0.png`: Mushroom highlighted, Star back to normal.
+- Pause (1-1): Continue -> Exit (3 away) in 4 frames; click on Continue: one change, then 2.
+- Not tested: the USA build (tables regenerated, not built), 21:9 / 4:3, a real mouse, Items with an empty slot.

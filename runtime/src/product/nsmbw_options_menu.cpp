@@ -11,6 +11,7 @@
 #include "nsmbw_controls.h"
 #include "nsmbw_menu_art.h"
 #include "nsmbw_menu_draw.h"
+#include "nsmbw_menu_mouse.h"
 #include "nsmbw_menu_text.h"
 #include "nsmbw_movie_skip.h"
 #include "nsmbw_title_biome.h"
@@ -1075,6 +1076,7 @@ void HandleEvents(const AuroraEvent* events) noexcept {
             continue;
         }
         if (!g.open || g.closing || g.afterPress) {
+            if (!g.open) nsmbw_menu_mouse::OnSdlEvent(e); // the mouse in the game's own menus
             if (e.type == SDL_EVENT_KEY_UP && e.key.scancode == g.heldKey) g.heldKey = SDL_SCANCODE_UNKNOWN;
             if (e.type == SDL_EVENT_GAMEPAD_BUTTON_UP && e.gbutton.which == g.heldPad && e.gbutton.button == g.heldButton) {
                 g.heldButton = -1;
@@ -1825,6 +1827,7 @@ void Draw() noexcept {
         nsmbw_title_biome::Draw();
         nsmbw_level_timer::Draw();
         nsmbw_death_counter::Draw();
+        nsmbw_menu_mouse::Draw();
         return;
     }
     if (!art::Load()) { // logged once by Load; without the art there is nothing to draw with
