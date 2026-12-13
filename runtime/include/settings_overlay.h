@@ -70,6 +70,17 @@ void SetPlayerCollision(bool enabled) noexcept;
 // NSMBW: a game-frame timer in a course (nsmbw_level_timer.cpp; default off).
 bool LevelTimer() noexcept;
 void SetLevelTimer(bool enabled) noexcept;
+// NSMBW: the course clock stays at its start value (nsmbw_unlimited_time.cpp; default off). Also
+// removes the clock from the course HUD from the next course loaded.
+bool UnlimitedTime() noexcept;
+void SetUnlimitedTime(bool enabled) noexcept;
+// NSMBW: parts of the course HUD shown (default all; nsmbw_layout_patch.cpp, from the next course).
+bool HudCoins() noexcept;
+void SetHudCoins(bool shown) noexcept;
+bool HudStarCoins() noexcept;
+void SetHudStarCoins(bool shown) noexcept;
+bool HudScore() noexcept;
+void SetHudScore(bool shown) noexcept;
 bool ShowFps() noexcept;
 void SetShowFps(bool show) noexcept;
 // NSMBW aspect ratio presets (16:9, 21:9, 4:3 letterboxed). Saved as [video] aspect_ratio; applies

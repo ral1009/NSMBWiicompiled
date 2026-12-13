@@ -44,6 +44,17 @@
 
 std::filesystem::path NsmbwDataDirPath(); // nsmbw_product.cpp: nsmbw_data next to the exe
 
+// The HUD switches (settings_overlay.cpp), declared here rather than including settings_overlay.h.
+namespace settings_overlay::settings {
+bool InfiniteLives() noexcept;
+bool DeathCounter() noexcept;
+bool UnlimitedTime() noexcept;
+bool LevelTimer() noexcept;
+bool HudCoins() noexcept;
+bool HudStarCoins() noexcept;
+bool HudScore() noexcept;
+}
+
 namespace nsmbw_layout_patch {
 namespace {
 namespace fs = std::filesystem;
@@ -1010,8 +1021,153 @@ void GenerateTitleBiomes() {
     std::fprintf(stderr, "[nsmbw][title] %d title biomes ready (%zu bytes each)\n", tb::BiomeCount(), size);
 }
 
+// ---- The course HUD (gameScene) ------------------------------------------------------------------
+//
+// F10 > Gameplay can remove parts of the course HUD (developer request 2026-12-02; plan with mockup
+// in docs/MASTER_PLAN.md): the lives row with Infinite lives, the clock with Unlimited time, and
+// coins, Star Coins and score by their Show switches. Layout/gameScene/gameScene.arc holds the HUD
+// (gameScene_37.brlyt). Its parts, by pane (positions in layout units, y up):
+//   N_areaZanki_00   lives row, one slot per player              icons at y 189
+//   N_coin_00        coin count (child of N_areaCoin_00, y 158)   y 153
+//   N_collection_00  the three Star Coins (same parent)           y 120
+//   N_areaScore_00   score (child of N_proportionR_00)            same row as the clock
+//   N_time_00        clock icon P_timer_00 + T_time_00 (the game sets N_time_00 visible itself)
+// A removed part has its visible flag (bit 0 at +8) cleared; the shown left-column parts move up so
+// no row is left empty; the score moves to the right edge when nothing else is on its row, or left
+// when the level timer takes the clock's place (drawn by nsmbw_level_timer.cpp). The layout's only
+// animation (inMarioCoin) touches none of these panes.
+//
+// When it is read: once per STAGE scene, right after createRoot(profile 5) (NSMBW_LOG_DVD_READS,
+// 2026-12-02), so every course entry and restart reads it after the course-intro scene (7).
+// NsmbwHudLayoutSync runs from the game thread during that intro and points the disc path at the
+// variant for the current settings (RuntimeDvd::RetargetFile; every variant has the original's
+// size, since only flags and positions change). Variants are built when first needed and kept in
+// the generated folder.
+namespace hud {
+constexpr const char* kPath = "/Layout/gameScene/gameScene.arc";
+enum : uint32_t {
+    kNoLives = 1,        // lives row hidden
+    kNoClock = 2,
+    kNoCoins = 4,
+    kNoStars = 8,
+    kNoScore = 16,
+    kTimerInClock = 32,  // the level timer is drawn where the clock was
+    kLivesRowUsed = 64,  // the death counter is drawn in the (hidden) lives row: don't move up into it
+};
+constexpr float kRowY[3] = {189.0f, 153.0f, 120.0f}; // lives, coins, Star Coins (icon centres)
+// Score x offsets (N_areaScore_00 is at x -49 in N_proportionR_00), measured from screenshots.
+constexpr float kScoreDxAlone = 84.0f;      // right edge where the clock's number ends
+constexpr float kScoreDxForTimer = -50.0f;  // room for the wider "0:00.00" and its icon
+
+Bytes g_original;
+size_t g_size = 0;
+uint32_t g_served = 0xFFFFFFFFu;
+std::map<uint32_t, fs::path> g_files;
+
+uint32_t MaskFromSettings() {
+    namespace s = settings_overlay::settings;
+    uint32_t m = 0;
+    if (s::InfiniteLives()) m |= kNoLives;
+    if (s::InfiniteLives() && s::DeathCounter()) m |= kLivesRowUsed;
+    if (s::UnlimitedTime()) m |= kNoClock;
+    if (s::UnlimitedTime() && s::LevelTimer()) m |= kTimerInClock;
+    if (!s::HudCoins()) m |= kNoCoins;
+    if (!s::HudStarCoins()) m |= kNoStars;
+    if (!s::HudScore()) m |= kNoScore;
+    return m;
+}
+
+void Hide(Sectioned& l, const char* pane) { Pane(l, pane)[8] &= uint8_t(~1u); }
+void ShiftY(Sectioned& l, const char* pane, float dy) {
+    Bytes& s = Pane(l, pane);
+    PutF(s, 40, GetF(s, 40) + dy);
+}
+void ShiftX(Sectioned& l, const char* pane, float dx) {
+    Bytes& s = Pane(l, pane);
+    PutF(s, 36, GetF(s, 36) + dx);
+}
+
+Bytes Patch(const Bytes& original, uint32_t m) {
+    Archive arc = ReadArchive(original);
+    Bytes& file = File(arc, "arc/blyt/gameScene_37.brlyt");
+    Sectioned l = ReadSectioned(file);
+    if (m & kNoLives) Hide(l, "N_areaZanki_00");
+    // The clock's two children, not N_time_00 itself: with N_time_00's flag cleared the clock was
+    // still drawn (hudA / hudB shots, 2026-12-02), so the game sets that pane's visibility at run time.
+    if (m & kNoClock) {
+        Hide(l, "P_timer_00");
+        Hide(l, "T_time_00");
+    }
+    if (m & kNoCoins) Hide(l, "N_coin_00");
+    if (m & kNoStars) Hide(l, "N_collection_00");
+    if (m & kNoScore) Hide(l, "N_areaScore_00");
+    int row = (m & kNoLives) && !(m & kLivesRowUsed) ? 0 : 1;
+    if (!(m & kNoCoins)) ShiftY(l, "N_coin_00", kRowY[row++] - kRowY[1]);
+    if (!(m & kNoStars)) ShiftY(l, "N_collection_00", kRowY[row] - kRowY[2]);
+    if (!(m & kNoScore) && (m & kNoClock)) ShiftX(l, "N_areaScore_00", (m & kTimerInClock) ? kScoreDxForTimer : kScoreDxAlone);
+    file = WriteSectioned(l);
+    return WriteArchive(arc);
+}
+
+// The host file for mask `m`, built on first use; empty on failure.
+fs::path FileFor(uint32_t m) {
+    if (const auto it = g_files.find(m); it != g_files.end()) return it->second;
+    try {
+        Bytes v = Patch(g_original, m);
+        if (g_size == 0) g_size = std::max(v.size(), g_original.size());
+        if (v.size() > g_size) throw Failure{"variant larger than the served file"};
+        v.resize(g_size, 0); // same size for all, so any can stand in for the published entry
+        const fs::path dir = RuntimeConfigFile::ApplicationDataDirectory() / "generated";
+        std::error_code ec;
+        fs::create_directories(dir, ec);
+        char name[32];
+        std::snprintf(name, sizeof(name), "gameScene_hud%02x.arc", m);
+        const fs::path out = dir / name;
+        std::ofstream f(out, std::ios::binary | std::ios::trunc);
+        f.write(reinterpret_cast<const char*>(v.data()), std::streamsize(v.size()));
+        if (!f) throw Failure{"cannot write " + out.string()};
+        g_files[m] = out;
+        return out;
+    } catch (const Failure& f) {
+        std::fprintf(stderr, "[nsmbw][hud] layout for mask 0x%02x not built: %s\n", m, f.what.c_str());
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "[nsmbw][hud] layout for mask 0x%02x not built: %s\n", m, e.what());
+    }
+    return {};
+}
+
+bool Log() {
+    static const bool log = std::getenv("NSMBW_LOG_HUD") != nullptr;
+    return log;
+}
+
+// Inside the DVDInit hook: serve the variant for the settings at startup.
+void Serve() {
+    if (RuntimeDvd::IsReplacedByMod(kPath)) {
+        std::fprintf(stderr, "[nsmbw][hud] a mod replaces %s; HUD switches off\n", kPath);
+        return;
+    }
+    const fs::path source = RuntimeDvd::HostPathFor(kPath);
+    const auto original = source.empty() ? std::nullopt : ReadFile(source);
+    if (!original) {
+        std::fprintf(stderr, "[nsmbw][hud] %s not found; HUD switches off\n", kPath);
+        return;
+    }
+    g_original = *original;
+    const uint32_t m = MaskFromSettings();
+    const fs::path f = FileFor(m);
+    if (f.empty() || !RuntimeDvd::ServeFile(kPath, f)) {
+        g_original.clear();
+        return;
+    }
+    g_served = m;
+    std::fprintf(stderr, "[nsmbw][hud] course HUD layout 0x%02x served (%zu bytes)\n", m, g_size);
+}
+} // namespace hud
+
 void GenerateFiles() {
     GenerateTitleBiomes();
+    hud::Serve();
     if (const char* stage = std::getenv("NSMBW_DEBUG_SWAP_AREAS"); stage != nullptr && *stage != 0) {
         std::string name = stage;
         if (const auto colon = name.find(':'); colon != std::string::npos) {
@@ -1052,6 +1208,19 @@ void GenerateFiles() {
 } // namespace
 
 void Register() noexcept { RuntimeDvd::SetGeneratedFilesHook(&GenerateFiles); }
+
+// From the game thread while the course-intro scene runs (nsmbw_practice.cpp): nothing reads the
+// HUD layout then (it is read when the STAGE scene is created), so the swap is safe.
+extern "C" void NsmbwHudLayoutSync() {
+    namespace h = nsmbw_layout_patch::hud;
+    if (h::g_original.empty()) return;
+    const uint32_t m = h::MaskFromSettings();
+    if (m == h::g_served) return;
+    const auto f = h::FileFor(m);
+    const bool ok = !f.empty() && RuntimeDvd::RetargetFile(h::kPath, f);
+    if (ok) h::g_served = m;
+    if (ok ? h::Log() : true) std::fprintf(stderr, "[nsmbw][hud] course HUD layout 0x%02x %s\n", m, ok ? "served" : "NOT served");
+}
 
 } // namespace nsmbw_layout_patch
 

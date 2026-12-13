@@ -126,6 +126,12 @@ std::atomic<bool> g_deathCounter = RuntimeConfigFile::DeathCounter(false);
 // Read by the game thread in every player-player collision (nsmbw_player_collision.cpp).
 std::atomic<bool> g_playerCollision = RuntimeConfigFile::PlayerCollision(true);
 std::atomic<bool> g_levelTimer = RuntimeConfigFile::LevelTimer(false);
+// Read by the game thread every frame in a course (nsmbw_unlimited_time.cpp).
+std::atomic<bool> g_unlimitedTime = RuntimeConfigFile::UnlimitedTime(false);
+// Read when a course loads, to pick the HUD layout (nsmbw_layout_patch.cpp).
+std::atomic<bool> g_hudCoins = RuntimeConfigFile::HudCoins(true);
+std::atomic<bool> g_hudStarCoins = RuntimeConfigFile::HudStarCoins(true);
+std::atomic<bool> g_hudScore = RuntimeConfigFile::HudScore(true);
 bool g_textureReplacements = RuntimeConfigFile::TextureReplacements(false);
 std::array<int32_t, PAD_MAX_CONTROLLERS> g_configuredControllerIndices = [] {
     std::array<int32_t, PAD_MAX_CONTROLLERS> indices{};
@@ -1125,6 +1131,30 @@ bool LevelTimer() noexcept { return g_levelTimer; }
 void SetLevelTimer(bool enabled) noexcept {
     g_levelTimer = enabled;
     RuntimeConfigFile::SetLevelTimer(enabled);
+}
+
+bool UnlimitedTime() noexcept { return g_unlimitedTime; }
+void SetUnlimitedTime(bool enabled) noexcept {
+    g_unlimitedTime = enabled;
+    RuntimeConfigFile::SetUnlimitedTime(enabled);
+}
+
+bool HudCoins() noexcept { return g_hudCoins; }
+void SetHudCoins(bool shown) noexcept {
+    g_hudCoins = shown;
+    RuntimeConfigFile::SetHudCoins(shown);
+}
+
+bool HudStarCoins() noexcept { return g_hudStarCoins; }
+void SetHudStarCoins(bool shown) noexcept {
+    g_hudStarCoins = shown;
+    RuntimeConfigFile::SetHudStarCoins(shown);
+}
+
+bool HudScore() noexcept { return g_hudScore; }
+void SetHudScore(bool shown) noexcept {
+    g_hudScore = shown;
+    RuntimeConfigFile::SetHudScore(shown);
 }
 
 bool ShowFps() noexcept { return g_showFps; }

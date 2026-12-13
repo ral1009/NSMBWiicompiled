@@ -403,6 +403,12 @@ static bool ResolveAbsRead(uint32_t offset, uint32_t length, AbsReadResult& out)
     out.entry = &entry;
     out.fileOffset = fileOffset;
     out.readLength = readLength;
+    // NSMBW_LOG_DVD_READS=1 (test only): each read's disc path, offset and length, to tell when a
+    // game reads a file (e.g. whether a layout is read per course or kept from boot).
+    static const bool logReads = AURORA_ENV("NSMBW_LOG_DVD_READS") != nullptr;
+    if (logReads) {
+        std::fprintf(stderr, "[dvd] read %s +%u len %u\n", entry.dvdPath.c_str(), fileOffset, readLength);
+    }
     return true;
 }
 

@@ -57,6 +57,7 @@
 
 extern "C" uint32_t g_nsmbwCurrentSceneProfile;
 extern "C" uint32_t g_nsmbwCurrentViTick;
+extern "C" void NsmbwHudLayoutSync(); // nsmbw_layout_patch.cpp
 
 namespace {
 constexpr uint32_t kExeFrameAddr = NSMBW_VA(0x8042A64Cu);   // cCounter_c::m_exeFrame
@@ -225,6 +226,9 @@ extern "C" void NsmbwPracticeTick() {
     Memory::TryRead32(kExeFrameAddr, exe);
     Memory::TryRead32(kGameStopAddr, stop);
     const bool inCourse = InNormalCourse();
+    // The course HUD layout for the current F10 switches, swapped in while the course intro runs:
+    // the STAGE scene reads it when it is created (nsmbw_layout_patch.cpp, NsmbwHudLayoutSync).
+    if (g_nsmbwCurrentSceneProfile == kProfileCourseIntro) NsmbwHudLayoutSync();
     if (g_restorePending && g_nsmbwCurrentSceneProfile == kProfileCourseIntro) {
         g_restorePending = false;
         RestoreCourseEntryState();

@@ -47,6 +47,8 @@ enum class Art {
     ButtonUpRight, // im_graButton_upRight_24_00: top-right corner
     ButtonUnder,   // im_graButton_under_24_00: bottom-left corner
     Cursor,        // select_cursor msk_cursol_00: one corner of the selection cursor
+    HudClock,      // gameScene im_timer_00: the course HUD's clock icon (level timer); optional,
+                   // width 0 when it couldn't be read
     Count,
 };
 

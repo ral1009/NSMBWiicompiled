@@ -65,6 +65,13 @@ struct RuntimeUserConfig {
     // (runtime/src/product/nsmbw_level_timer.cpp).
     std::optional<bool> playerCollision;
     std::optional<bool> levelTimer;
+    // NSMBW: [gameplay] unlimited_time - true stops the course clock (nsmbw_unlimited_time.cpp) and
+    // removes it from the HUD; hud_coins / hud_star_coins / hud_score - false removes that part of
+    // the course HUD (nsmbw_layout_patch.cpp, from the next course loaded).
+    std::optional<bool> unlimitedTime;
+    std::optional<bool> hudCoins;
+    std::optional<bool> hudStarCoins;
+    std::optional<bool> hudScore;
     // NSMBW: [game] language = "en" | "fr" | "de" | "es" | "it" | "auto" (the Windows display
     // language). Answers the game's SCGetLanguage (runtime/src/hle/sc.cpp); applies after a restart.
     std::optional<std::string> language;
@@ -482,6 +489,10 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.deathCounter = FindConfigValue<bool>(document, "gameplay", "death_counter");
     config.playerCollision = FindConfigValue<bool>(document, "gameplay", "player_collision");
     config.levelTimer = FindConfigValue<bool>(document, "gameplay", "level_timer");
+    config.unlimitedTime = FindConfigValue<bool>(document, "gameplay", "unlimited_time");
+    config.hudCoins = FindConfigValue<bool>(document, "gameplay", "hud_coins");
+    config.hudStarCoins = FindConfigValue<bool>(document, "gameplay", "hud_star_coins");
+    config.hudScore = FindConfigValue<bool>(document, "gameplay", "hud_score");
     config.language = FindConfigValue<std::string>(document, "game", "language");
     config.titleBiome = FindConfigValue<std::string>(document, "game", "title_biome");
     config.attenuateMusicWhenMediaPlays =
@@ -1022,6 +1033,26 @@ inline bool SetLevelTimer(bool value) {
     return WriteSetting("gameplay", "level_timer", value ? "true" : "false");
 }
 
+inline bool SetUnlimitedTime(bool value) {
+    Mutable().unlimitedTime = value;
+    return WriteSetting("gameplay", "unlimited_time", value ? "true" : "false");
+}
+
+inline bool SetHudCoins(bool value) {
+    Mutable().hudCoins = value;
+    return WriteSetting("gameplay", "hud_coins", value ? "true" : "false");
+}
+
+inline bool SetHudStarCoins(bool value) {
+    Mutable().hudStarCoins = value;
+    return WriteSetting("gameplay", "hud_star_coins", value ? "true" : "false");
+}
+
+inline bool SetHudScore(bool value) {
+    Mutable().hudScore = value;
+    return WriteSetting("gameplay", "hud_score", value ? "true" : "false");
+}
+
 inline bool SetAttenuateMusicWhenMediaPlays(bool value) {
     Mutable().attenuateMusicWhenMediaPlays = value;
     return WriteSetting("audio", "attenuate_music_when_media_plays", value ? "true" : "false");
@@ -1108,6 +1139,22 @@ inline bool PlayerCollision(bool fallback = true) {
 
 inline bool LevelTimer(bool fallback = false) {
     return Get().levelTimer.value_or(fallback);
+}
+
+inline bool UnlimitedTime(bool fallback = false) {
+    return Get().unlimitedTime.value_or(fallback);
+}
+
+inline bool HudCoins(bool fallback = true) {
+    return Get().hudCoins.value_or(fallback);
+}
+
+inline bool HudStarCoins(bool fallback = true) {
+    return Get().hudStarCoins.value_or(fallback);
+}
+
+inline bool HudScore(bool fallback = true) {
+    return Get().hudScore.value_or(fallback);
 }
 
 inline bool AttenuateMusicWhenMediaPlays(bool fallback = false) {

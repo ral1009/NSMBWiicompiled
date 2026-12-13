@@ -352,6 +352,9 @@ bool Load() noexcept {
                     LoadFont(fonts / "mj2d00_MessageFont_32_I4.brfnt", g_messageFont) &&
                     LoadFont(fonts / "mj2d01_marioFont_64_IA4.brfnt", g_marioFont);
     g_state = ok ? 1 : -1;
+    // Optional: only the level timer uses it (nsmbw_level_timer.cpp), which draws without an icon
+    // when it is missing.
+    if (ok) LoadArchiveImage(files / "Layout" / "gameScene" / "gameScene.arc", "timg/im_timer_00.tpl", Art::HudClock);
     if (ok) {
         std::fprintf(stderr, "[nsmbw][menu] art loaded: %zu + %zu glyphs\n", g_messageFont.glyphs.size(),
                      g_marioFont.glyphs.size());

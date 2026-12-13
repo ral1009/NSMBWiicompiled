@@ -26,10 +26,10 @@ Ranked by plausibility (how sure we are it can be done with the code we have), t
 | 14 | Android, online play | Low | Very large | later |
 | 15 | Regression tests, installer, auto-update | Medium | Medium each | later |
 | 16 | Toggle for the power-up / damage freeze ("item pickup lag"; promised in the v0.2.2 release notes) | Built 2026-11-18: F10 > Advanced > Power-up freeze (section 7b); played by the developer 2026-11-22 (pickups, damage, mini mushroom, death) | - | **0.3.0** |
-| 17 | Assist options, infinite lives first (section 7d) | Infinite lives built 2026-11-30 (F10 > Gameplay, `nsmbw_infinite_lives.cpp`). Invincibility not checked | Invincibility: unknown | later (0.4.0) |
+| 17 | Assist options, infinite lives first (section 7d) | Infinite lives built 2026-11-30 (F10 > Gameplay, `nsmbw_infinite_lives.cpp`); Unlimited time 2026-12-02 (`nsmbw_unlimited_time.cpp`), with the lives row and clock leaving the HUD. Invincibility not checked | Invincibility: unknown | later (0.4.0) |
 | 18 | Player-vs-player collision toggle for co-op (section 7d) | Built 2026-11-30 (F10 > Gameplay > Player collision, `nsmbw_player_collision.cpp`); scripted two-player test only | Polish: carrying, ridden Yoshi | later (0.4.0) |
 | 19 | Game speed and hold-to-fast-forward (section 7d) | Medium: we already control the VI retrace interval (Match display); audio must mute away from 100%, not tried | Small to medium | later (0.4.0) |
-| 20 | Practice tools: instant restart, game-frame level timer, death counter, input display (section 7d) | Built 2026-11-30 except the input display: death counter, level timer (stops at the goal pole), Restart course (F10 > Gameplay) | Polish: pause-menu button, castle/boss end, input display | later (0.4.0) |
+| 20 | Practice tools: instant restart, game-frame level timer, death counter, input display (section 7d) | Built 2026-11-30 except the input display: death counter, level timer (stops at the goal pole), Restart course (F10 > Gameplay) | Death counter and timer restyled into the HUD 2026-12-02, plus Show coins / Star Coins / score. Left: castle/boss end, input display, co-op and 4:3 / 21:9 checks of the HUD | later (0.4.0) |
 | 21 | Camera zoom-out, experimental (section 7d) | Medium: the ultrawide view-width and tile-column constants exist; exposes level edges and pop-in | Medium | after 21:9 ships |
 
 ### What the repo investigation found

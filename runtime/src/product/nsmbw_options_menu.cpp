@@ -350,6 +350,11 @@ std::vector<Row> BuildRows(int tab) {
         rows.push_back({T("Infinite lives"), Kind::Toggle, {}, settings::InfiniteLives() ? 1 : 0,
                         [](int v) { settings::SetInfiniteLives(v != 0); }, {},
                         T("On: losing a life doesn't lower your lives")});
+        // The course clock stays at its start value (nsmbw_unlimited_time.cpp); the HUD's clock goes
+        // from the next course loaded (nsmbw_layout_patch.cpp).
+        rows.push_back({T("Unlimited time"), Kind::Toggle, {}, settings::UnlimitedTime() ? 1 : 0,
+                        [](int v) { settings::SetUnlimitedTime(v != 0); }, {},
+                        T("On: the course clock doesn't count down")});
         // On = the game's own freeze while a player grows or shrinks; off = the level keeps moving,
         // as the game itself does when its "player game stop" flag is clear (nsmbw_power_up_freeze.cpp).
         rows.push_back({T("Power-up freeze"), Kind::Toggle, {}, settings::PowerUpFreeze() ? 1 : 0,
@@ -368,6 +373,15 @@ std::vector<Row> BuildRows(int tab) {
         rows.push_back({T("Level timer"), Kind::Toggle, {}, settings::LevelTimer() ? 1 : 0,
                         [](int v) { settings::SetLevelTimer(v != 0); }, {},
                         T("Stops at the goal pole")});
+        // Parts of the course HUD (2026-12-02, developer request; the tab scrolls past five rows).
+        // Applied when a course loads: the HUD is a layout file, served in the matching variant
+        // (nsmbw_layout_patch.cpp, HudLayout).
+        rows.push_back({T("Show coins"), Kind::Toggle, {}, settings::HudCoins() ? 1 : 0,
+                        [](int v) { settings::SetHudCoins(v != 0); }, {}, T("Applies from the next course")});
+        rows.push_back({T("Show Star Coins"), Kind::Toggle, {}, settings::HudStarCoins() ? 1 : 0,
+                        [](int v) { settings::SetHudStarCoins(v != 0); }, {}, T("Applies from the next course")});
+        rows.push_back({T("Show score"), Kind::Toggle, {}, settings::HudScore() ? 1 : 0,
+                        [](int v) { settings::SetHudScore(v != 0); }, {}, T("Applies from the next course")});
         break;
     }
     default: break;

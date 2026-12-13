@@ -2518,6 +2518,32 @@ Also from LeRatierBretonnien's PR ral1009/NSMBWiicompiled#17 (see the note on th
 - Not verified: that the sound un-pauses after the restart (the game paused it with the window; needs listening).
 - Later the same day the developer found the pause menu dead after a restart: the handler lock matched the new course's pause window, allocated at the old one's address. The lock is now cleared when any pause window is created; developer confirmed it works (issues.md).
 
+## 2026-12-02 — Unlimited time, HUD switches, and the timer and death counter in the HUD's own style
+
+**What I did**
+- Planned the course HUD with the developer as an interactive mockup page (claude.ai artifact "Course HUD plan"), then built it as agreed: each stat the options make meaningless leaves the HUD, our stats take its place, and coins, Star Coins and score each get a Show switch. All the switches are rows of F10 > Gameplay (it scrolls past five rows): Infinite lives, Unlimited time, Power-up freeze, Player collision, Death counter, Level timer, Show coins, Show Star Coins, Show score.
+- **Unlimited time** (`projects/nsmbw/native/nsmbw_unlimited_time.cpp`): the course clock is `dStageTimer_c` (only `m_instance` 0x8042A350 is named in the decomp). Watching its `mTimeValue` (object at 0x80D25A74 in 1-1, value at +4, start value 500 at +8; `NSMBW_WATCH_WRITE=80D25A78`) showed it fall by 0x5C a frame. Searching the translated code for the constant 92 found its per-frame function, 0x800E3A20, next to the class's constructor (0x800E38E0) and destructor (0x800E3910). A structural copy keeps the value in place of `value - 92`, so it never reaches 0 and time-up never starts. *Fixed point*: the value has 12 fraction bits (4096 = one displayed unit), so 92 a frame is one unit every 44.5 frames, about 0.74 s.
+- **HUD switches** (`runtime/src/product/nsmbw_layout_patch.cpp`, `hud` part): the HUD is `Layout/gameScene/gameScene.arc` (`gameScene_37.brlyt`). Each part is turned off by clearing its pane's visible flag: lives `N_areaZanki_00`, clock `P_timer_00` + `T_time_00`, coins `N_coin_00`, Star Coins `N_collection_00`, score `N_areaScore_00`. The shown left-column parts move up (rows at y 189 / 153 / 120). The score moves to the right edge when it's alone on its row, or left when the timer takes the clock's place. The settings give a 7-bit mask, and each mask's copy of the archive is built on first use (same size as the disc file) and swapped in with `RuntimeDvd::RetargetFile` while the course-intro scene runs. A new test log, `NSMBW_LOG_DVD_READS=1`, showed the game reads the archive right after each STAGE scene is created, so the intro is a safe moment to swap it. A mod that replaces the archive turns the switches off.
+- **Timer and death counter restyled** (`nsmbw_level_timer.cpp`, `nsmbw_death_counter.cpp`, shared rows in `nsmbw_hud_slots.h`): the HUD's Mario font, the HUD's sizes, no boxes. The timer uses the HUD's clock icon (`im_timer_00`, loaded as optional menu art), goes in the clock's place with Unlimited time and otherwise under it, and turns gold at the goal. With Infinite lives the death counter takes the lives row, one entry per player in the game (a placeholder badge with the player's number, a small red miss mark and that player's count). Otherwise it's one total under the timer with the miss mark. The badge and miss mark are generated placeholders, as agreed.
+
+**What broke**
+- Clearing `N_time_00`'s visible flag didn't hide the clock: the game sets that pane visible at run time (`hudA` / `hudB` shots, the score drawn over "500"). Hiding its two children works (`hudB2`).
+- Our digits first drew with a black box behind each one: the text style used an opaque black for the font's dark texels. The game's own text uses a transparent black, so the Mario font's built-in outline shows and the rest of each glyph cell stays clear (`hudA2` vs `hudA3`).
+- `va_codemod.py --shared` wrapped a memory-range constant in `riivolution.cpp` (issues.md).
+
+**Evidence** (portable copy `build_nsmbw/portable_lives`, 1-1, 16:9)
+- Unlimited time: `nsmbw_utime1.err.log`: the clock word written once at course start (0x1F4000 = 500) and not again in 15 s.
+- `hudA3.png` (Infinite lives, Unlimited time, Death counter, Level timer; mask 0x63): no lives row and no clock; the badge, miss mark and "1" in the lives row after one death; the score moved left; the timer with the clock icon in the clock's place.
+- `hudB2.png` (mask 0x03): coins and Star Coins moved up a row, score at the right edge, no clock.
+- `hudC2.png` (mask 0x00): the game's HUD unchanged, timer under the clock, deaths under the timer.
+- `hudD.png` (coins and score hidden, mask 0x14): Star Coins moved up into the coins row, no score, clock kept.
+- Not tested: co-op (per-player entries, and whether the game turns lives slots back on), collecting a coin with coins hidden (the game might show `N_coin_00` again), 4:3 and 21:9 (our rows are measured at 16:9, and the options canvas now follows the picture's shape), the F10 rows on screen, the USA build (tables regenerated, not built).
+
+**What's next**
+- Two-player run with every switch, and a run that collects coins with coins hidden.
+- 4:3 and 21:9 screenshots; anchor the rows to the HUD's edges if they drift.
+- A personal best under the timer (the plan recommended later; not asked for yet).
+
 ## 2026-12-09 — RecompLauncher support
 
 **What I did**
@@ -2582,3 +2608,4 @@ Contributed by HodgkinsStudios in PRs ral1009/NSMBWiicompiled#25-#33. The code, 
 **What's next**
 - Someone with each disc runs the merged tree before any version is packaged (futureplans section 3).
 - (Done the same day: RecompLauncher's `--prepare` was merged into the new parser; see the 2026-12-09 entry.)
+
