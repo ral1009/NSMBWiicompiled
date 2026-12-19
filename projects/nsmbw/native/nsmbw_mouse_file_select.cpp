@@ -2,7 +2,7 @@
 // structural copy of build/nsmbw-d_basesNP/functions/func_80783C10.cpp with one EDIT: the mouse
 // jumps straight to a file (2026-12-12, docs/futureplans.md 7f). The state reads the remote into
 // r29 = the new index (left -1 / right +1, clamped to the three files 0 left, 1 centre, 2 right;
-// 3 and 4 are other buttons), then at 0x80783D54 compares it with the current index (+0x2A4) and,
+// 3 Free Mode and 4 Coin Battle below them), then at 0x80783D54 compares it with the current index (+0x2A4) and,
 // when they differ, saves the old one (+0x2A8), writes the new one and changes to the
 // button-change state, which animates old -> new. The EDIT replaces r29 there with the mouse's
 // target, so one change goes straight to it with the game's own sound and animations.
@@ -330,7 +330,7 @@ loc_80783D54:
 {
     r0 = MemoryInline::FlatRead32((r3 + 676));
     // EDIT: the mouse wants another file: go straight there (nsmbw_menu_mouse.cpp).
-    if (const int32_t jump = NsmbwMenuMouseTakeJump(3); jump >= 0 && jump <= 2) r29 = static_cast<uint32_t>(jump);
+    if (const int32_t jump = NsmbwMenuMouseTakeJump(3); jump >= 0 && jump <= 4) r29 = static_cast<uint32_t>(jump);
     SetCRResident(cr, xer, 0, static_cast<int32_t>(r29), static_cast<int32_t>(r0));
 }
 

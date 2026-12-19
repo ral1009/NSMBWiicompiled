@@ -85,9 +85,10 @@ Dolphin texture packs for NSMBW work without changes. Install one during setup, 
 
 ### Keyboard, gamepads and multiplayer
 - Every SDL-supported gamepad works: Xbox, PlayStation, Switch Pro and most others.
+- Mouse buttons (left, right, middle and the two side buttons) can be bound like keys: pick a keyboard slot in Options > Controls and click.
 - Buttons are bound separately for levels, the world map and menus, so jump and confirm can sit on different buttons. A binding can also be a combination: hold the buttons together when binding.
 - On-screen button prompts show the buttons you actually press, for the controller you last used.
-- **Mouse in menus.** Point at a button in the game's own menus to select it, click to press it, right-click to go back; the wheel moves through lists. It works in file select, the title's player count, the world-map menu, Items, the pause menu and yes / no windows (more to come). It moves the game's own cursor, so sounds and animations are the game's.
+- **Mouse in menus.** Point at a button in the game's own menus to select it, click to press it, right-click to go back; the wheel moves through lists. It works in file select (Free Mode and Coin Battle included), the player count, the Free Mode / Coin Battle course list, the world-map menu, Items, the pause menu and yes / no windows. On Select World, click the island in front to pick it and click left or right of it (or turn the wheel) to turn the ring. It moves the game's own cursor, so sounds and animations are the game's.
 - Each connected gamepad is a player, up to four, and the keyboard is player 1. Other players can share the keyboard too: set their controller to Keyboard and give them keys of their own.
 
 | | |
@@ -153,7 +154,7 @@ Later:
 - **21:9 is experimental.** It shows more of each level and of the world map, with the HUD at the screen edges and the world unstretched. Rooms narrower than the 21:9 view (most bonus rooms and some pipe rooms) are zoomed in so their walls reach the screen edges; the camera scrolls up and down in them, so a little of the ceiling is off screen until you climb. Aspect ratio changes apply after a restart. 16:10 is not supported (it uses 16:9 with thin bars); 4:3 is the game's own mode, with black bars above and below.
 - **5K and 6K are not available with frame interpolation on**, because they ran badly on the hardware tested.
 - **No Wii Remote support.** Use a keyboard or gamepad.
-- **The mouse doesn't work in every game menu yet.** Add/Drop Players, character select, Select World, the Free Mode and Coin Battle course lists, continue / game over and the hint movies still need the keyboard or a gamepad. To turn the mouse off in menus, start the game with the environment variable `NSMBW_MENU_MOUSE=0`.
+- **The mouse doesn't work in every game menu yet.** Add/Drop Players, character select, continue / game over and the hint-movie list still need the keyboard or a gamepad. To turn the mouse off in menus, start the game with the environment variable `NSMBW_MENU_MOUSE=0`.
 - Only the PAL and USA discs, revision 1, are supported by the download. Other versions build from source as experimental builds, untested by this project.
 - **v0.3.0 and earlier deleted a disc image kept inside the game's `disc` folder** when you picked it (issue #10, fixed in 0.3.1). If you used one of those versions that way, re-copy the image.
 - **With an HD texture pack, text is only in HD in English.** Each language has its own font files, and packs are made for the English ones.

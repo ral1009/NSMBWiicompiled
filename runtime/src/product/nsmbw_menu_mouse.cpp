@@ -55,6 +55,7 @@
 // projects/nsmbw/native/nsmbw_select_cursor_pane.cpp
 extern "C" uint32_t NsmbwSelectCursorSlotPane(uint32_t slot);
 extern "C" uint32_t g_nsmbwCurrentSceneProfile;
+extern "C" bool NsmbwControlsMouseButtonBound(int button); // nsmbw_controls.cpp
 
 namespace nsmbw_menu_mouse {
 namespace {
@@ -98,6 +99,10 @@ struct MenuDef {
     // index is the button's place in `jumpOrder`), ByX (left to right on screen).
     enum class Jump { None, ByName, ByX } jump = Jump::None;
     std::vector<const char*> jumpOrder = {};
+    // Game-object profiles whose layouts also hold this menu's buttons, when they are not all in the
+    // selected button's layout: file select's three files are one layout each (profile 724) and its
+    // Free Mode / Coin Battle buttons are in the manager's layout (profile 725).
+    std::vector<uint16_t> layoutProfiles = {};
 };
 // Jump ids, shared with the native side: 1 world-map menu (nsmbw_map_options.cpp), 2 pause
 // (nsmbw_pause_options.cpp), 3 file select, 4 player count, 5 Items (nsmbw_mouse_*.cpp).
@@ -117,8 +122,15 @@ const std::vector<MenuDef>& Menus() {
         // World map > Items (stock items): seven items in a row; left to right 00, 01, 02, 06, 04, 05, 03.
         {"stock items", {"P_buttonBase_00", "P_buttonBase_01", "P_buttonBase_02", "P_buttonBase_03", "P_buttonBase_04", "P_buttonBase_05", "P_buttonBase_06"},
          false, MenuDef::Jump::ByX},
-        // File select: three files, each its own layout (centre, right, left).
-        {"file select", {"N_dateFile_00"}, true, MenuDef::Jump::ByX},
+        // File select: three files, each its own layout (centre, right, left), and below them Free Mode
+        // (W_multiButton_00) and Coin Battle (W_multiCoin_00) in the manager's layout. Its index: files
+        // 0 left, 1 centre, 2 right; 3 Free Mode, 4 Coin Battle (0x80783C10).
+        {"file select", {"N_dateFile_00", "W_multiButton_00", "W_multiCoin_00"}, false, MenuDef::Jump::ByX, {}, {724, 725}},
+        // Free Mode / Coin Battle > number of players (2-4), the same layout as the one-player count.
+        // (Steps only: its selection isn't 0x807AC7A0, whose jump it didn't take, 2026-12-17.)
+        {"player count (multiplayer)", {"P_2_02", "P_3_02", "P_4_02"}},
+        // Free Mode / Coin Battle course list: a 5 x 2 grid of course cards, each its own layout.
+        {"course list", {"N_courseInfo_00"}, true},
     };
     return menus;
 }
@@ -163,7 +175,9 @@ JumpTarget JumpFor(const MenuDef& m, int slot, const std::string& name, float cx
         for (size_t i = 0; i < m.jumpOrder.size(); ++i) {
             if (name == m.jumpOrder[i]) t = {id, int32_t(i)};
         }
-    } else { // ByX: how many buttons are left of this one
+    } else if (id == kJumpFileSelect && name != "N_dateFile_00") {
+        t = {id, name == "W_multiButton_00" ? 3 : name == "W_multiCoin_00" ? 4 : -1};
+    } else { // ByX: how many buttons of the same kind are left of this one
         int32_t rank = 0;
         for (float x : allCx) rank += x < cx - 1.0f ? 1 : 0;
         t = {id, rank};
@@ -240,6 +254,18 @@ bool ShownInTree(uint32_t pane) {
     return true;
 }
 
+// Whether any direct child of the pane is visible (a hidden menu keeps its root visible and hides
+// its top-level panes, or the other way round).
+bool HasShownChild(uint32_t pane) {
+    const uint32_t head = pane + kPaneChildNode;
+    uint32_t node = Memory::Read32(head);
+    for (int n = 0; n < 256 && node != head && InGuestRam(node); ++n) {
+        if (Memory::Read8(node - kPaneLink + kPaneFlag) & 1) return true;
+        node = Memory::Read32(node);
+    }
+    return false;
+}
+
 uint32_t RootOf(uint32_t pane) {
     for (int depth = 0; depth < 32; ++depth) {
         const uint32_t parent = Memory::Read32(pane + kPaneParent);
@@ -278,6 +304,36 @@ void ForEachObject(F&& f) {
         if (InGuestRam(owner) && !f(owner, uint16_t(Memory::Read32(owner + 8u) >> 16))) return;
         node = Memory::Read32(node + 4u);
     }
+}
+
+// Root panes held by game objects of these profiles: words pointing at a pane named "RootPane" with
+// no parent. Each object is read up to kOwnerScanBytes (a neighbour's roots may be found too; a
+// menu's button names keep those out).
+std::vector<uint32_t> RootsOwnedBy(const std::vector<uint16_t>& profiles, std::vector<uint32_t>* owners = nullptr) {
+    // Each object is read up to the next object's start (at most kOwnerScanBytes), so a neighbour's
+    // layouts are not counted as its own.
+    std::vector<std::pair<uint32_t, uint16_t>> objs;
+    ForEachObject([&](uint32_t owner, uint16_t profile) {
+        objs.push_back({owner, profile});
+        return true;
+    });
+    std::sort(objs.begin(), objs.end());
+    std::vector<uint32_t> roots;
+    for (size_t k = 0; k < objs.size(); ++k) {
+        const auto [owner, profile] = objs[k];
+        if (std::find(profiles.begin(), profiles.end(), profile) == profiles.end()) continue;
+        const uint32_t size = k + 1 < objs.size() ? std::min<uint32_t>(objs[k + 1].first - owner, kOwnerScanBytes) : kOwnerScanBytes;
+        for (uint32_t off = 0; off + 4 <= size; off += 4) {
+            const uint32_t r = Memory::Read32(owner + off);
+            if (!InGuestRam(r) || Memory::Read32(r + kPaneParent) != 0) continue;
+            if (ReadName(r + kPaneName) != "RootPane") continue;
+            if (std::find(roots.begin(), roots.end(), r) == roots.end()) {
+                roots.push_back(r);
+                if (owners) owners->push_back(owner);
+            }
+        }
+    }
+    return roots;
 }
 
 std::vector<uint32_t> SiblingRoots(uint32_t root) {
@@ -393,7 +449,13 @@ std::vector<Button> MenuButtons(int slot) noexcept {
         lastUnknown = selectedName;
         return out;
     }
-    for (const uint32_t r : menu->siblingLayouts ? SiblingRoots(root) : std::vector<uint32_t>{root}) {
+    std::vector<uint32_t> roots = menu->siblingLayouts ? SiblingRoots(root) : std::vector<uint32_t>{root};
+    if (!menu->layoutProfiles.empty()) {
+        for (const uint32_t r : RootsOwnedBy(menu->layoutProfiles)) {
+            if (std::find(roots.begin(), roots.end(), r) == roots.end()) roots.push_back(r);
+        }
+    }
+    for (const uint32_t r : roots) {
         int budget = 2048;
         ForEachPane(r, budget, [&](uint32_t pane) {
             const std::string name = ReadName(pane + kPaneName);
@@ -505,7 +567,64 @@ void DumpMenuIndex() {
     snapshots = std::move(next);
 }
 
+// NSMBW_DUMP_PROFILE_LAYOUTS=<profile>[,<profile>...]: logs each layout owned by objects of those
+// profiles (f_profile_name order: COURSE_SELECT_MENU 693 ... ) whenever its root pane turns
+// visible, with its shown panes - for menus without the shared cursor, whose objects exist from the
+// scene's start and are only shown when opened.
+void DumpProfileLayouts() {
+    static const std::vector<uint16_t> profiles = [] {
+        std::vector<uint16_t> v;
+        const char* s = std::getenv("NSMBW_DUMP_PROFILE_LAYOUTS");
+        while (s && *s) {
+            char* end = nullptr;
+            v.push_back(uint16_t(std::strtoul(s, &end, 10)));
+            if (end == s) break;
+            s = *end == ',' ? end + 1 : end;
+        }
+        return v;
+    }();
+    if (profiles.empty()) return;
+    static double next = 0;
+    const double now = ImGui::GetTime();
+    if (now < next) return;
+    next = now + 0.25;
+    static std::map<uint32_t, bool> shown;
+    std::vector<uint32_t> owners;
+    const std::vector<uint32_t> roots = RootsOwnedBy(profiles, &owners);
+    for (size_t i = 0; i < roots.size(); ++i) {
+        const uint32_t root = roots[i];
+        const bool visible = ShownInTree(root) && HasShownChild(root);
+        bool& was = shown[root];
+        if (visible == was) continue;
+        was = visible;
+        std::printf("[menu-mouse] profile layout %08X (object %08X, profile %u) %s\n", root, owners[i],
+                    uint16_t(Memory::Read32(owners[i] + 8u) >> 16), visible ? "shown:" : "hidden");
+        if (!visible) continue;
+        struct Item { uint32_t pane; int depth; };
+        std::vector<Item> stack{{root, 0}};
+        int budget = 600;
+        while (!stack.empty() && --budget > 0) {
+            const Item it = stack.back();
+            stack.pop_back();
+            if ((Memory::Read8(it.pane + kPaneFlag) & 1) == 0) continue;
+            Rect r;
+            if (LivePaneRect(it.pane, r) && r.x1 - r.x0 > 1 && r.y1 - r.y0 > 1) {
+                std::printf("[menu-mouse]   %*s%s (%.0f,%.0f)-(%.0f,%.0f)\n", it.depth * 2, "", r.name.c_str(), r.x0, r.y0, r.x1, r.y1);
+            }
+            std::vector<uint32_t> children;
+            const uint32_t head = it.pane + kPaneChildNode;
+            uint32_t node = Memory::Read32(head);
+            for (int n = 0; n < 256 && node != head && InGuestRam(node); ++n) {
+                children.push_back(node - kPaneLink);
+                node = Memory::Read32(node);
+            }
+            for (auto c = children.rbegin(); c != children.rend(); ++c) stack.push_back({*c, it.depth + 1});
+        }
+    }
+}
+
 void DebugDraw(ImVec2 mouseWindow) {
+    DumpProfileLayouts();
     static const bool dump = EnvOn("NSMBW_DUMP_MENU_PANES");
     if (dump) DumpMenuPanes();
     static const bool dumpIndex = EnvOn("NSMBW_DUMP_MENU_INDEX");
@@ -590,7 +709,7 @@ namespace {
 
 constexpr uint32_t kRight = 0x4, kLeft = 0x8, kUp = 0x2, kDown = 0x1, kConfirm = 0x100, kBack = 0x200;
 
-enum class EventKind { Hover, Click, Back, Wheel };
+enum class EventKind { Hover, Click, Back, Wheel, Press }; // Press: one press of `wheel`'s bits (Select World)
 struct Event {
     EventKind kind;
     int slot = -1;
@@ -631,7 +750,7 @@ bool DriverEnabled() {
 // NSMBW_DEBUG_MENU_MOUSE=<x>,<y>[@<seconds>][!|?][;...]: a scripted fake mouse in window pixels.
 // Each entry moves the mouse there that many seconds after the first world map, or the scene named
 // by NSMBW_DEBUG_MENU_MOUSE_SCENE (from the start
-// without '@'); '!' also left-clicks, '?' right-clicks.
+// without '@'); '!' also left-clicks, '?' right-clicks, 'u' / 'd' turn the wheel up / down.
 struct FakeStep {
     float x = 0, y = 0, at = 0;
     bool timed = false;
@@ -651,7 +770,7 @@ const std::vector<FakeStep>& FakeScript() {
                 f.timed = true;
                 s += used;
             }
-            if (*s == '!' || *s == '?') f.button = *s++;
+            if (*s == '!' || *s == '?' || *s == 'u' || *s == 'd') f.button = *s++;
             v.push_back(f);
             if (*s == ';') ++s;
         }
@@ -681,6 +800,8 @@ bool FakeMouse(ImVec2& pos, SdlMouse& m) {
         m.moved = true;
         if (f.button == '!') m.click = true;
         if (f.button == '?') m.back = true;
+        if (f.button == 'u') m.wheel += 1;
+        if (f.button == 'd') m.wheel -= 1;
         if (LogDriver()) std::printf("[menu-mouse] fake mouse (%.0f,%.0f)%s\n", f.x, f.y, f.button == '!' ? " click" : f.button == '?' ? " right click" : "");
         ++next;
     }
@@ -692,6 +813,38 @@ void Push(Event e) {
     std::lock_guard lock(g_eventMutex);
     if (g_events.size() > 64) g_events.erase(g_events.begin());
     g_events.push_back(std::move(e));
+}
+
+// Select World (2026-12-17): the worlds are a 3D ring of islands with the chosen one in front, so
+// there are no buttons to point at; its 2D layer (WORLD_SELECT_GUIDE, profile 690) has only the
+// title, prompts and world number. The mouse uses the screen's own controls: a click on the front
+// island presses 2 (picks it), a click left or right of it presses left / right (turns the ring), a
+// click on the Back prompt or a right click presses 1, and the wheel turns the ring. The front
+// island's area, (-100,-190)-(100,20) in layout units, is measured from a 16:9 screenshot.
+constexpr uint16_t kProfileWorldSelectGuide = 690;
+
+bool FeedSelectWorld(ImVec2 p, const SdlMouse& m) {
+    uint32_t guide = 0;
+    for (const uint32_t root : RootsOwnedBy({kProfileWorldSelectGuide})) {
+        if (ShownInTree(root) && HasShownChild(root)) guide = root;
+    }
+    if (guide == 0) return false;
+    if (!(m.click || m.back || m.wheel != 0)) return true;
+    Rect back;
+    const uint32_t backPane = FindPane(guide, "P_backBase");
+    const bool onBack = backPane != 0 && ShownInTree(backPane) && LivePaneRect(backPane, back) && p.x >= back.x0 &&
+                        p.x <= back.x1 && p.y >= back.y0 && p.y <= back.y1;
+    uint32_t bits = 0;
+    if (m.back || (m.click && onBack)) bits = kBack;
+    else if (m.wheel != 0) bits = m.wheel > 0 ? kLeft : kRight;
+    else if (p.x >= -100 && p.x <= 100 && p.y >= -190 && p.y <= 20) bits = kConfirm;
+    else if (p.y >= -190 && p.y <= 120) bits = p.x < 0 ? kLeft : kRight;
+    if (bits == 0) return true;
+    if (LogDriver()) std::printf("[menu-mouse] select world: press 0x%X\n", bits);
+    Event e{EventKind::Press};
+    e.wheel = int(bits);
+    Push(std::move(e));
+    return true;
 }
 
 // Render thread: turn this frame's mouse into events for the game thread.
@@ -718,14 +871,19 @@ void FeedDriver(ImVec2 mouseWindow, const SdlMouse& m) {
         const uint32_t selected = SlotPane(hoverSlot);
         if (const MenuDef* menu = selected != 0 ? MenuFor(ReadName(selected + kPaneName)) : nullptr) {
             std::vector<float> allCx;
-            for (const Button& b : MenuButtons(hoverSlot)) allCx.push_back((b.rect.x0 + b.rect.x1) * 0.5f);
+            for (const Button& b : MenuButtons(hoverSlot)) {
+                if (b.rect.name == hover.rect.name) allCx.push_back((b.rect.x0 + b.rect.x1) * 0.5f);
+            }
             const JumpTarget j = JumpFor(*menu, hoverSlot, hover.rect.name, e.cx, allCx);
             e.jumpMenu = j.menu;
             e.jumpIndex = j.index;
         }
         Push(std::move(e));
     }
-    if (menuSlot < 0) return; // right click and wheel only while a game menu shows its cursor
+    if (menuSlot < 0) { // no shared cursor: Select World, if it shows
+        FeedSelectWorld(p, m);
+        return; // otherwise right click and wheel only while a game menu shows its cursor
+    }
     if (m.back) Push({EventKind::Back, menuSlot});
     if (m.wheel != 0) Push({EventKind::Wheel, menuSlot, {}, 0, 0, 0, m.wheel > 0 ? 1 : -1});
 }
@@ -861,6 +1019,7 @@ uint32_t DriverBits() {
                 break;
             case EventKind::Back: d.queued.push_back(kBack); break;
             case EventKind::Wheel: d.queued.push_back(e.wheel > 0 ? kUp : kDown); break;
+            case EventKind::Press: d.queued.push_back(uint32_t(e.wheel)); break;
             }
         }
         g_events.clear();
@@ -905,7 +1064,7 @@ uint32_t DriverBits() {
     if (!d.queued.empty()) {
         const uint32_t bits = d.queued.front();
         d.queued.erase(d.queued.begin());
-        if (LogDriver()) std::printf("[menu-mouse] press 0x%X (%s) at frame %u\n", bits, bits == kBack ? "back" : "wheel", d.frame);
+        if (LogDriver()) std::printf("[menu-mouse] press 0x%X (%s) at frame %u\n", bits, bits == kBack ? "back" : bits == kConfirm ? "confirm" : "step", d.frame);
         Hold(bits, 2, 12, active ? current : 0);
         return d.holdBits;
     }
@@ -948,6 +1107,9 @@ uint32_t DriverBits() {
 } // namespace
 
 void OnSdlEvent(const SDL_Event& e) noexcept {
+    // A mouse button the player has bound to an action (Options > Controls) does that action
+    // instead (nsmbw_controls.cpp).
+    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && NsmbwControlsMouseButtonBound(e.button.button)) return;
     switch (e.type) {
     case SDL_EVENT_MOUSE_MOTION: g_sdl.moved = true; break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:

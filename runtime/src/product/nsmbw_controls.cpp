@@ -49,9 +49,11 @@
 #include <SDL3/SDL_guid.h>
 #include <SDL3/SDL_joystick.h>
 #include <SDL3/SDL_keyboard.h>
+#include <SDL3/SDL_mouse.h>
 #include <SDL3/SDL_scancode.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <array>
 #include <cstdlib>
@@ -169,6 +171,30 @@ constexpr KeyName kKeyNames[] = {
     {SDL_SCANCODE_F5, "f5"}, {SDL_SCANCODE_F6, "f6"}, {SDL_SCANCODE_F7, "f7"}, {SDL_SCANCODE_F8, "f8"},
     {SDL_SCANCODE_F9, "f9"}, {SDL_SCANCODE_F10, "f10"}, {SDL_SCANCODE_F11, "f11"}, {SDL_SCANCODE_F12, "f12"},
 };
+
+// Mouse buttons as keyboard-side controls (2026-12-18, developer request): "mouse_left", "mouse_right",
+// "mouse_middle", "mouse_x1", "mouse_x2" (the side buttons). They belong to whoever plays on the
+// keyboard and combine with keys like any key. Their state is kept from SDL's button events
+// (HandleEvents, the window's thread) and read by ReadWpad on the game thread, hence the atomic.
+constexpr struct {
+    uint8_t button; // SDL_BUTTON_*
+    const char* name;
+} kMouseNames[] = {{SDL_BUTTON_LEFT, "mouse_left"}, {SDL_BUTTON_RIGHT, "mouse_right"}, {SDL_BUTTON_MIDDLE, "mouse_middle"},
+                   {SDL_BUTTON_X1, "mouse_x1"}, {SDL_BUTTON_X2, "mouse_x2"}};
+std::atomic<uint32_t> g_mouseButtons{0}; // SDL_BUTTON_MASK bits of the buttons held
+
+std::string MouseToName(uint8_t button) {
+    for (const auto& m : kMouseNames) {
+        if (m.button == button) return m.name;
+    }
+    return "";
+}
+int NameToMouse(const std::string& name) { // SDL button, or 0 when the name isn't a mouse button
+    for (const auto& m : kMouseNames) {
+        if (name == m.name) return m.button;
+    }
+    return 0;
+}
 
 std::string KeyToName(SDL_Scancode code) {
     if (code >= SDL_SCANCODE_A && code <= SDL_SCANCODE_Z) return std::string(1, char('a' + (code - SDL_SCANCODE_A)));
@@ -477,6 +503,7 @@ bool PadPartDown(SDL_Gamepad* pad, const std::string& part) {
     return pad != nullptr && c != nullptr && PadControlDown(pad, *c);
 }
 bool KeyPartDown(const bool* keys, int numKeys, const std::string& part) {
+    if (const int button = NameToMouse(part); button != 0) return (g_mouseButtons.load() & SDL_BUTTON_MASK(button)) != 0;
     const SDL_Scancode code = NameToKey(part);
     return keys != nullptr && code != SDL_SCANCODE_UNKNOWN && code < numKeys && keys[code];
 }
@@ -961,6 +988,11 @@ void CaptureCombo(const SDL_Event& e) {
     if (g_capture.key) {
         if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) down = KeyToName(e.key.scancode);
         if (e.type == SDL_EVENT_KEY_UP) up = KeyToName(e.key.scancode);
+        // A mouse button joins a key binding too. The click that opened this capture (on the
+        // slot) came in an earlier event batch, before the capture began; its release only ends
+        // nothing, since it was never held here.
+        if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) down = MouseToName(e.button.button);
+        if (e.type == SDL_EVENT_MOUSE_BUTTON_UP) up = MouseToName(e.button.button);
     } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP) {
         for (const auto& c : kPadControls) {
             if (c.kind == PadKind::Button && c.id == e.gbutton.button) {
@@ -993,6 +1025,14 @@ void CaptureCombo(const SDL_Event& e) {
 }
 
 void HandleEvents(const AuroraEvent* events) noexcept {
+    // Mouse buttons held, for bindings that use them (every batch, capturing or not).
+    for (const AuroraEvent* ev = events; ev != nullptr && ev->type != AURORA_NONE; ++ev) {
+        if (ev->type != AURORA_SDL_EVENT) continue;
+        const SDL_Event& e = ev->sdl;
+        if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) g_mouseButtons.fetch_or(SDL_BUTTON_MASK(e.button.button));
+        else if (e.type == SDL_EVENT_MOUSE_BUTTON_UP) g_mouseButtons.fetch_and(~SDL_BUTTON_MASK(e.button.button));
+        else if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST) g_mouseButtons.store(0); // a release we won't see
+    }
     std::lock_guard lock(g_mutex);
     if (!g_capture.active) return;
     for (const AuroraEvent* ev = events; ev != nullptr && ev->type != AURORA_NONE; ++ev) {
@@ -1014,6 +1054,8 @@ void HandleEvents(const AuroraEvent* events) noexcept {
                 return;
             }
             captured = ""; // Delete: clear the slot
+        } else if (g_capture.key && e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && !MouseToName(e.button.button).empty()) {
+            captured = MouseToName(e.button.button);
         } else if (g_capture.key && e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
             if (e.key.scancode == SDL_SCANCODE_F10 && !g_capture.optionsMenu) continue; // the F10 bar's own key
             captured = e.key.scancode == SDL_SCANCODE_ESCAPE && g_capture.slot > 0 ? "" : KeyToName(e.key.scancode);
@@ -1330,6 +1372,27 @@ extern "C" uint32_t NsmbwControlsPlayerCount() {
 // True while the pause window's Restart is under way (projects/nsmbw/native/nsmbw_practice.cpp):
 // no player input from the press until the course is back.
 extern "C" bool NsmbwRestartBlocksInput();
+
+// Whether a mouse button (SDL_BUTTON_*) is part of any player's binding in the current context: the
+// mouse-in-menus driver (nsmbw_menu_mouse.cpp) then leaves that button alone, so one click doesn't
+// both press the bound action and click a menu button.
+extern "C" bool NsmbwControlsMouseButtonBound(int button) {
+    using namespace nsmbw_controls;
+    const std::string name = MouseToName(uint8_t(button));
+    if (name.empty()) return false;
+    const Context c = CurrentContext();
+    std::lock_guard lock(g_mutex);
+    for (uint32_t p = 0; p < kPlayers; ++p) {
+        for (const auto& b : g_bindings[p][size_t(c)]) {
+            for (const auto& binding : b.key) {
+                for (const auto& part : Parts(binding)) {
+                    if (part == name) return true;
+                }
+            }
+        }
+    }
+    return false;
+}
 
 extern "C" uint32_t NsmbwControlsReadWpad(uint32_t chan) {
     using namespace nsmbw_controls;

@@ -2769,3 +2769,68 @@ Contributed by HodgkinsStudios in PRs ral1009/NSMBWiicompiled#25-#33. The code, 
 - Items: Star -> Mushroom (6 away) in 4 frames. `shots/mm16x9/mm16x9_s110_0.png`: Mushroom highlighted, Star back to normal.
 - Pause (1-1): Continue -> Exit (3 away) in 4 frames; click on Continue: one change, then 2.
 - Not tested: the USA build (tables regenerated, not built), 21:9 / 4:3, a real mouse, Items with an empty slot.
+
+## 2026-12-17 — Mouse in the game's menus: Free Mode / Coin Battle, and a survey of the rest
+
+**What I did**
+- The developer asked for the remaining menus. They fall into two groups: menus that use the shared cursor (only table entries needed) and screens that draw their own highlight (each needs its own design). This entry covers the first group and the survey of the second.
+- File select's **Free Mode** (`W_multiButton_00`) and **Coin Battle** (`W_multiCoin_00`) buttons are in the file-select manager's layout (profile 725), not in the files' layouts (profile 724). Menu entries can now name the game-object profiles whose layouts hold their buttons (`layoutProfiles`, `RootsOwnedBy`, which reads each object only up to the next object's start). The jump indices are 3 and 4 (the file-select EDIT now allows up to 4).
+- Free Mode / Coin Battle's **multiplayer count** (`P_2_02`, `P_3_02`, `P_4_02`): steps only. It did not take the player-count jump, so its selection is another function, not found yet.
+- The Free Mode **course list**: a 5 x 2 grid of course cards (`N_courseInfo_00`), each its own layout, owned by MULTI_COURSE_SELECT_CONTENTS objects (profile 739, root pointer at +0x90). Steps only.
+- New test dump: `NSMBW_DUMP_PROFILE_LAYOUTS=<profiles>` logs a layout of those profiles each time its root turns visible. It's for screens without the shared cursor, whose objects exist from the scene's start. Profile numbers follow `d_profile.hpp`'s order (line - 3): WORLD_SELECT 689, WORLD_SELECT_GUIDE 690, COURSE_SELECT_MENU 693, NUMBER_OF_PEOPLE_CHANGE 694, STOCK_ITEM 695, SELECT_PLAYER 700, MULTI_COURSE_SELECT 701, DATE_FILE 724, FILE_SELECT 725, CONTINUE 726, MODEL_PLAY_MANAGER 729, CHARACTER_CHANGE_SELECT_BASE..INDICATOR 735-738, MULTI_COURSE_SELECT_CONTENTS 739, GAMEOVER 9.
+
+**Evidence** (portable copy, 16:9, fake mouse)
+- File select: centre file -> Coin Battle, Coin Battle -> left file, left file -> Free Mode, each one change (`jump taken: menu 3 index 4 / 0 / 3`); the click on Free Mode opened the multiplayer count.
+- Multiplayer count: `P_2_02` -> `P_4_02` in two steps of 4 frames, and back.
+- Course list (reached with a scripted player 2 joining): 1-1 -> 7-1 by right, right, down, right, and 7-1 -> 4-5 by up, right; about 7 frames a step, and some steps dropped by the menu and resent after 12 frames.
+
+**What I learned (the screens without the shared cursor)**
+- **Add/Drop Players, the Free Mode join screen and character select** are one card per player: a CHARACTER_CHANGE_SELECT_BASE layout each (profile 735, `N_CCButton_00` / `W_buttonEntry_00`), with an arrow (737), contents (736) and indicators (738), under NUMBER_OF_PEOPLE_CHANGE (694). Mouse plan: player 1's card only; click = 2 (OK / join), wheel or left / right of the card = change character, right click = 1.
+- **Select World** is a 3D ring of islands; its 2D layout (profile 690) has only the guide text and prompts. Mouse plan: no button rectangles; clicking left or right of the front island turns the ring, clicking the front island picks it, and the wheel turns it.
+- Not reached yet: the hint-movie list (MODEL_PLAY_*), continue / game over.
+
+**What's next**
+- The card screens, then Select World, then the hint list and continue / game over. A jump for the course list (each step costs 7-19 frames).
+
+## 2026-12-17 — Mouse in the game's menus: card screens and Select World
+
+**What I did**
+- **Removed 2026-12-18:** the developer found the card-screen handling below "completely broken" and asked for it to be taken out. `PlayerOneCard`, `FeedCardScreen` and the profile-735 constant are gone from `nsmbw_menu_mouse.cpp`; with no shared cursor, only Select World is handled now. What was broken wasn't specified and wasn't investigated. The tests below passed with the fake mouse only, and that wasn't enough to show it works for a real player. Add/Drop Players and character select need keys or a gamepad again.
+- **Card screens** (Add/Drop Players, the Free Mode / Coin Battle join screen, story mode's character select): one card per player, each a CHARACTER_CHANGE_SELECT_BASE layout (profile 735) shown only while the screen is open, with the card pane `N_CCButton_00`. There is no shared cursor, so the mouse sends player 1's own presses for player 1's card (the leftmost):
+  - **Click on the card:** 2 (OK / join).
+  - **Click just left or right of it, where the arrows are:** left / right, which changes the character.
+  - **Wheel:** up = left, down = right.
+  - **Right click:** 1.
+- After player 1 confirms, its card layout is hidden (the character stands there with Drop under it) and a second 2 closes the screen. So player 1's place is remembered while any card is still shown, and a click there sends that 2.
+- **Select World**: a 3D ring of islands with no buttons; its 2D layer (WORLD_SELECT_GUIDE, profile 690) has only the title, prompts and world number. While that layer shows:
+  - **Click on the front island** ((-100,-190)-(100,20) in layout units, measured from a 16:9 screenshot): 2.
+  - **Click left or right of it:** left / right, which turns the ring.
+  - **Click on the Back prompt, or right click:** 1.
+  - **Wheel:** turns the ring.
+- These go through the driver's press queue (`EventKind::Press`), like back and wheel. `NSMBW_DEBUG_MENU_MOUSE` entries can now end in `u` / `d` (wheel up / down).
+
+**Evidence** (portable copy, 16:9, fake mouse)
+- Add/Drop: opened by clicking it in the map menu (one jump, then 2). A click right of player 1's card, wheel down / up and a card click changed the character and confirmed (`card screen: player 1's card (-212,-144)-(-117,92), press 0x4 / 0x8 / 0x100`). A second click on the same place closed the screen, and the map showed Luigi as player 1 (`shots/mm16x9/mm16x9_s110_0.png` of that run).
+- Story character select (file -> "1" by mouse): the card was found at the centre, (-48,-144)-(48,92); two wheel-downs changed the character (screenshot: Yellow Toad, arrows both sides).
+- Select World: right, right, wheel up (left), then a click on the front island; a new world-map scene was created and World 2 loaded (World 1 + 2 - 1).
+- Not tested: the Free Mode join screen with the mouse (same layout), 21:9 / 4:3 for Select World's fixed front-island area, real mouse.
+
+**What's next**
+- The hint-movie list and continue / game over (not reached in tests yet); jumps for the course list and the multiplayer count.
+
+## 2026-12-18 — Mouse buttons as bindable controls
+
+**What I did**
+- The developer asked for mouse buttons to be mappable. In `runtime/src/product/nsmbw_controls.cpp` they are five new keyboard-side control names: `mouse_left`, `mouse_right`, `mouse_middle`, `mouse_x1`, `mouse_x2` (the side buttons). They work in any key slot, alone or in a combination with keys, and belong to whoever plays on the keyboard.
+- **State:** a button counts as held from SDL's button-down event to its button-up event. `HandleEvents` records them on the window's thread; `ReadWpad` reads them on the game thread through a `std::atomic`. *Atomic*: a variable two threads can read and write without a lock, each seeing a whole value. Losing window focus clears them, since the release would never arrive.
+- **Rebinding:** a key slot's capture (Options > Controls) also accepts a mouse click. The click on the slot that starts the capture belongs to an earlier batch of events, so it isn't captured itself.
+- **Labels:** the controls screen draws them as LMB, RMB, MMB, M4, M5 (no icons: Kenney's pack, which our glyphs come from, isn't on this PC).
+- **Mouse in menus:** a mouse button bound to an action in the current context (course / map / menu) is ignored by the menu-mouse driver (`NsmbwControlsMouseButtonBound`), so one click doesn't both press the action and click a menu button.
+
+**What broke**
+- First build: my new export sat outside the `nsmbw_controls` namespace, so its names were undeclared (a compiler error); fixed with `using namespace nsmbw_controls;`, as the other exports there do.
+- Not a code problem: two sessions built `build_nsmbw` at once (~80 clang processes); the developer asked to close them. Builds are now one session at a time, capped with `-- -j 8`.
+
+**Evidence** (portable copy `portable_lives`)
+- With `map.enter.key = z,mouse_middle` in its `nsmbw_controls.ini`, a middle click posted to the game window (`WM_MBUTTONDOWN` / `UP`, which works without focus) while parked on the world map: `p1 scene=3 context=map ... actions=0x0100`, then the course intro and the course were created. No self-test press happened in between. The file was restored afterwards.
+- 2026-12-19: the developer bound a mouse button in Options > Controls and confirmed it works ("It works"). Still not checked individually: the menu driver skipping a bound button, the side buttons.

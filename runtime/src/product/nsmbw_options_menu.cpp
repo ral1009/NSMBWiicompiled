@@ -1567,6 +1567,12 @@ void DrawControl(const draw::Canvas& c, const std::string& name, bool key, float
     }
     std::string text = name;
     if (key && text.size() >= 2 && text[0] == 'f' && text[1] >= '1' && text[1] <= '9') text[0] = 'F';
+    // Mouse buttons (nsmbw_controls.cpp kMouseNames) have no glyph: the usual short names.
+    static const std::pair<const char*, const char*> kMouseLabels[] = {
+        {"mouse_left", "LMB"}, {"mouse_right", "RMB"}, {"mouse_middle", "MMB"}, {"mouse_x1", "M4"}, {"mouse_x2", "M5"}};
+    for (const auto& [id, label] : kMouseLabels) {
+        if (key && text == id) text = label;
+    }
     c.Text(text, x, y, size * 0.6f, {.outline = true});
 }
 
