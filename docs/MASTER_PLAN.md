@@ -2987,3 +2987,14 @@ Contributed by HodgkinsStudios in PRs ral1009/NSMBWiicompiled#25-#33. The code, 
 
 **What's next**
 - Not checked: two players' number tags on the emoji, 4:3, a high render scale (the 128 px image is drawn at about 50 px at 1080p).
+
+## 2026-12-19 — Our menu and HUD overlay art follows the HD textures switch live
+
+**What I did**
+- Developer question: does any of our UI work or look different with HD textures off? Work: no. Everything is laid out in the game texture's own coordinates, and an HD version has the same layout at a higher resolution. Look: yes. The options menu (window and button frames, cursor, both fonts), the level timer's clock icon and the HUD-style digits are disc textures. They use the HD pack's version when the switch is on and the pack has one. The death counter's skull is our own image and doesn't change.
+- Found while answering: a mid-game switch didn't reach that art, because `Tinted` cached its first choice for the session (issues.md 2026-12-19). The cache key now includes the switch. A lookup made while the switch is off would find nothing and be kept, so the pack lookup now happens only while it's on.
+- `NSMBW_LOG_MENU_ART=1` logs each art texture built, with its size and whether it came from the HD pack or the disc.
+
+**Evidence**
+- `portable_hud` (the HD pack linked into `nsmbw_data\texture_replacements\SMN`), 1-1 at 16:9. F10 opened on Graphics > HD textures by the test variables, and the switch selected once. The config then read `texture_replacements = false`. Log `nsmbw_hdlive2.err.log`: before the switch, `built 136x136 from the HD pack` (clock) and `256x4096` (Mario font). The open menu rebuilt its art `from the disc` straight after the switch. After closing, `built 34x34 from the disc` and `64x1024 from the disc`.
+- Screenshots at the test's 640x480 window look the same before and after: at that size the difference is too small to show. The log is the evidence.

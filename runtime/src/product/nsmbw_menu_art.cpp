@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -373,7 +374,8 @@ struct Pixels {
     std::vector<uint8_t> rgba;
 };
 
-// The HD pack's version of an image, looked up once (empty when the pack is off or lacks it).
+// The HD pack's version of an image, looked up once (empty when the pack lacks it). Called only
+// while HD textures is on: a lookup made while it is off finds nothing, and the cache would keep that.
 const Pixels& HdVersion(const Image& image) {
     static std::map<const Image*, Pixels> cache;
     if (const auto it = cache.find(&image); it != cache.end()) return it->second;
@@ -396,10 +398,16 @@ const Pixels& HdVersion(const Image& image) {
 } // namespace
 
 ImTextureID Tinted(const Image& image, uint32_t black, uint32_t white) noexcept {
-    static std::map<std::tuple<const Image*, uint32_t, uint32_t>, ImTextureID> cache;
-    const auto key = std::make_tuple(&image, black, white);
+    // Keyed on the HD switch too (2026-12-19): the cache used to keep whichever version was drawn
+    // first for the whole session, so switching HD textures in F10 changed the game's textures at
+    // once but not this art (options menu, timer clock, HUD-style digits) until a restart. Both
+    // versions stay cached, so switching back and forth uploads nothing new.
+    const bool hdOn = aurora_get_texture_replacements_enabled();
+    static std::map<std::tuple<const Image*, uint32_t, uint32_t, bool>, ImTextureID> cache;
+    const auto key = std::make_tuple(&image, black, white, hdOn);
     if (const auto it = cache.find(key); it != cache.end()) return it->second;
-    const Pixels& hd = HdVersion(image);
+    static const Pixels kNone;
+    const Pixels& hd = hdOn ? HdVersion(image) : kNone;
     const bool useHd = !hd.rgba.empty();
     const std::vector<uint8_t>& src = useHd ? hd.rgba : image.rgba;
     const uint32_t w = useHd ? hd.width : uint32_t(image.width), h = useHd ? hd.height : uint32_t(image.height);
@@ -412,6 +420,11 @@ ImTextureID Tinted(const Image& image, uint32_t black, uint32_t white) noexcept 
     }
     const ImTextureID id = w > 0 ? aurora_imgui_add_texture(w, h, px.data()) : ImTextureID{};
     cache.emplace(key, id);
+    // NSMBW_LOG_MENU_ART=1: one line per texture built, with the version it came from.
+    static const bool log = std::getenv("NSMBW_LOG_MENU_ART") != nullptr;
+    if (log)
+        std::fprintf(stderr, "[nsmbw][menu-art] built %ux%u from %s (HD textures %s, tint %08X-%08X)\n", w, h,
+                     useHd ? "the HD pack" : "the disc", hdOn ? "on" : "off", black, white);
     return id;
 }
 

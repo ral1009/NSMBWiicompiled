@@ -1316,6 +1316,13 @@ the affected translations and shard manifest. Both map to the same USA addresses
 - **Fix:** jump EDITs in copies of 0x8079AF70 / 0x8079B1C0 (`nsmbw_mouse_course_list*.cpp`); `nsmbw_menu_mouse.cpp` computes the card index from the grid, skips cards the game won't select, and handles arrow clicks (jump to the row's end card, then press that way, resent until the page changes). Verified: corner to corner in 4 frames; four arrow clicks turned four pages.
 - **Scope:** NSMBW-specific (this menu's code and layout).
 
+## 2026-12-19 - Options menu and HUD overlay art ignored a mid-game HD textures switch
+
+- **Symptom:** found by reading the code (developer question, does our UI change with HD textures off?): switching HD textures in F10 changed the game's textures at once, but the options menu's frames, cursor and fonts, the level timer's clock icon and the HUD-style digits kept the version first drawn until a restart.
+- **Root cause:** `nsmbw_menu_art.cpp`'s `Tinted` cached each texture by image and tint only, and `HdVersion` cached the pack lookup per image, so the HD-or-disc choice made at the first draw stayed for the session.
+- **Fix:** `Tinted`'s cache key includes the current switch (`aurora_get_texture_replacements_enabled`), and the pack lookup is made only while it is on. Both versions stay cached. `NSMBW_LOG_MENU_ART=1` logs each texture built and its source; run `hdlive2` showed the clock 136x136 / font 256x4096 from the pack before the switch and 34x34 / 64x1024 from the disc after it, the menu rebuilt while still open.
+- **Scope:** NSMBW-specific (our overlay art).
+
 ## Open / unconfirmed items
 
 Not fixed, or fixed by a guess. Listed so the scope split later does not miss them.
