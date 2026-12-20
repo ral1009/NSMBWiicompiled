@@ -78,6 +78,7 @@ constexpr uint32_t kPaneLink = 0x04;      // this pane's node in its parent's ch
 constexpr uint32_t kPaneSize = 0x4C;
 constexpr uint32_t kPaneGlbMtx = 0x84;
 constexpr uint32_t kPaneBasePos = 0xBA;
+constexpr uint32_t kPaneGlbAlpha = 0xB9; // the alpha after its parents' (nw4r::lyt::Pane mGlbAlpha)
 constexpr uint32_t kPaneFlag = 0xBB;
 constexpr uint32_t kPaneName = 0xBC;
 
@@ -105,8 +106,9 @@ struct MenuDef {
     std::vector<uint16_t> layoutProfiles = {};
 };
 // Jump ids, shared with the native side: 1 world-map menu (nsmbw_map_options.cpp), 2 pause
-// (nsmbw_pause_options.cpp), 3 file select, 4 player count, 5 Items, 6 course list (nsmbw_mouse_*.cpp).
-enum JumpMenu : uint32_t { kJumpNone = 0, kJumpMapMenu = 1, kJumpPause = 2, kJumpFileSelect = 3, kJumpPlayerCount = 4, kJumpItems = 5, kJumpCourseList = 6 };
+// (nsmbw_pause_options.cpp), 3 file select, 4 player count, 5 Items, 6 course list, 7 hint movie list
+// (nsmbw_mouse_*.cpp).
+enum JumpMenu : uint32_t { kJumpNone = 0, kJumpMapMenu = 1, kJumpPause = 2, kJumpFileSelect = 3, kJumpPlayerCount = 4, kJumpItems = 5, kJumpCourseList = 6, kJumpHintList = 7 };
 const std::vector<MenuDef>& Menus() {
     static const std::vector<MenuDef> menus = {
         // World-map menu (Star Coins / Add-Drop / Save / Options / Title Screen: 01, 02, 03, 05, 04;
@@ -135,9 +137,10 @@ const std::vector<MenuDef>& Menus() {
         {"course list", {"N_courseInfo_00"}, true, MenuDef::Jump::ByX},
         // Hint movie list (the hint block in World 1's small course; MODEL_PLAY_*, 2026-12-19): five
         // entries a page stacked vertically, each its own layout (MODEL_PLAY_DATE, profile 731), the
-        // cursor on P_model1_00 in each. Steps only. It confirms with A, not 2: nsmbw_controls.cpp
-        // swaps the two while it is open, the mouse's presses included.
-        {"hint movie list", {"P_model1_00"}, true},
+        // cursor on P_model1_00 in each; the other page's five sit off to the left. Index 0-4 from the
+        // top (dModelPlayManager_c +2704; jumps, nsmbw_mouse_hint_list*.cpp). It confirms with A, not
+        // 2: nsmbw_controls.cpp swaps the two while it is open, the mouse's presses included.
+        {"hint movie list", {"P_model1_00"}, true, MenuDef::Jump::ByX},
     };
     return menus;
 }
@@ -197,9 +200,25 @@ JumpTarget JumpFor(const MenuDef& m, int slot, const std::string& name, float cx
                         : std::strcmp(m.name, "stock items") == 0 ? kJumpItems
                         : std::strcmp(m.name, "file select") == 0 ? kJumpFileSelect
                         : std::strcmp(m.name, "course list") == 0 ? kJumpCourseList
+                        : std::strcmp(m.name, "hint movie list") == 0 ? kJumpHintList
                                                                    : kJumpNone;
     if (id == kJumpNone) return t;
     if (id == kJumpCourseList) return {id, CourseCardIndex(cx, cy, all)};
+    if (id == kJumpHintList) {
+        // The page shown is the column centred on x = 0 inside the list's clip area
+        // (N_scissorArea_00, y -198..198); its entries counted from the top. The other page's
+        // entries are parked outside it, still shown but clipped. -1 for those and while a page
+        // slides past.
+        auto onPage = [](const ImVec2& c) { return std::fabs(c.x) <= 20.0f && std::fabs(c.y) <= 198.0f; };
+        if (!onPage(ImVec2(cx, cy))) return {id, -1};
+        std::vector<float> rows; // distinct rows above this one
+        for (const ImVec2& c : all) {
+            if (!onPage(c) || c.y <= cy + 1.0f) continue;
+            if (std::none_of(rows.begin(), rows.end(), [&](float y) { return std::fabs(y - c.y) < 1.0f; })) rows.push_back(c.y);
+        }
+        const int32_t above = int32_t(rows.size());
+        return {id, above <= 4 ? above : -1};
+    }
     if (m.jump == MenuDef::Jump::ByName) {
         for (size_t i = 0; i < m.jumpOrder.size(); ++i) {
             if (name == m.jumpOrder[i]) t = {id, int32_t(i)};
@@ -489,6 +508,9 @@ std::vector<Button> MenuButtons(int slot) noexcept {
         ForEachPane(r, budget, [&](uint32_t pane) {
             const std::string name = ReadName(pane + kPaneName);
             if (name.empty() || !InMenu(*menu, name) || !ShownInTree(pane)) return;
+            // Fully transparent: the hint list parks its other page's entries exactly on top of the
+            // shown ones, faded out (2026-12-19).
+            if (Memory::Read8(pane + kPaneGlbAlpha) == 0) return;
             Button b;
             b.pane = pane;
             b.selected = pane == selected;
@@ -966,6 +988,7 @@ void FeedDriver(ImVec2 mouseWindow, const SdlMouse& m) {
             // A course card off this page (the next page's, or one scrolling past) or one without a
             // course is no target.
             if (j.menu == kJumpCourseList && !CourseCardSelectable(CourseListObject(), j.index)) e.pane = 0;
+            if (j.menu == kJumpHintList && j.index < 0) e.pane = 0;
         }
         if (e.pane != 0) Push(std::move(e));
     }

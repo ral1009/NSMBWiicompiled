@@ -2998,3 +2998,17 @@ Contributed by HodgkinsStudios in PRs ral1009/NSMBWiicompiled#25-#33. The code, 
 **Evidence**
 - `portable_hud` (the HD pack linked into `nsmbw_data\texture_replacements\SMN`), 1-1 at 16:9. F10 opened on Graphics > HD textures by the test variables, and the switch selected once. The config then read `texture_replacements = false`. Log `nsmbw_hdlive2.err.log`: before the switch, `built 136x136 from the HD pack` (clock) and `256x4096` (Mario font). The open menu rebuilt its art `from the disc` straight after the switch. After closing, `built 34x34 from the disc` and `64x1024 from the disc`.
 - Screenshots at the test's 640x480 window look the same before and after: at that size the difference is too small to show. The log is the evidence.
+
+## 2026-12-19 — Mouse in the game's menus: the hint movie list jumps
+
+**What I did**
+- Developer asked for a jump in the hint-movie list too. Its key wait is 0x807965F0 (`dModelPlayManager_c`, found as the only code that switches to the "cursor moving" state the controls already knew; 0x807968C0 has the same code). Up / down go through 0x80795FC0 with the current entry (+2704, 0-4; page +2696, page count +2736), which moves down only to an entry whose word at +468 + 32 * (page * 5 + entry) is set. Both are now structural copies with one EDIT (`projects/nsmbw/native/nsmbw_mouse_hint_list.cpp`, `..._repeat.cpp`) that replaces the result with the mouse's target (jump id 7) under that same rule.
+- The driver takes the entry's index from its row on the page shown.
+
+**What broke / what was found**
+- The first build never jumped: hovering entry 4 or 5 sent nothing. The button log showed why: once a page settles, the list parks the other page's five entries exactly on top of the shown ones, still flagged visible but fully transparent. So "rows above" counted double (index 6 and 8, out of range), and the hover could pick the hidden copy. `MenuButtons` now skips any button whose computed alpha (nw4r `Pane` +0xB9, mGlbAlpha) is 0, for every menu, and rows are counted once each.
+
+**Evidence** (portable_test, same scripted route as the previous entry)
+- Entry 1 -> 4, 4 -> 1, 1 -> 5 (after a page turn), 5 -> 2: one `jump taken: menu 7` each, reached 3 frames after the press (stepping took about 17 frames per entry). Right and left arrow clicks still turn the page.
+- Regression: the course-list test (file select, player count, course list jumps and arrows) behaves as before the alpha rule.
+- Not checked: 4:3 / 21:9, a real mouse.
