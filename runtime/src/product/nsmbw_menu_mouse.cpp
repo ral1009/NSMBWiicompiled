@@ -133,6 +133,11 @@ const std::vector<MenuDef>& Menus() {
         // next page's ten are laid out off-screen to the right). Index 0-4 top row, 5-9 bottom
         // (dMultiCourseSelect_c +0x4F4); jumps since 2026-12-19 (nsmbw_mouse_course_list*.cpp).
         {"course list", {"N_courseInfo_00"}, true, MenuDef::Jump::ByX},
+        // Hint movie list (the hint block in World 1's small course; MODEL_PLAY_*, 2026-12-19): five
+        // entries a page stacked vertically, each its own layout (MODEL_PLAY_DATE, profile 731), the
+        // cursor on P_model1_00 in each. Steps only. It confirms with A, not 2: nsmbw_controls.cpp
+        // swaps the two while it is open, the mouse's presses included.
+        {"hint movie list", {"P_model1_00"}, true},
     };
     return menus;
 }
@@ -902,17 +907,22 @@ bool CourseCardSelectable(uint32_t list, int32_t index) {
     return (InGuestRam(a) && (Memory::Read8(a + kPaneFlag) & 1)) || (InGuestRam(b) && (Memory::Read8(b + kPaneFlag) & 1));
 }
 
-uint32_t CourseListArrowAt(ImVec2 p) {
+// The hint movie list's page arrows are in MODEL_PLAY_ARROW's layout (profile 732), with the same
+// pane names; there left / right turn the page from any entry (dModelPlayManager_c KeyWait ->
+// LeftRightMoveEndWait, 2026-12-19), so a click only presses that way.
+constexpr uint16_t kProfileModelPlayArrow = 732;
+
+// Which page arrow (kLeft / kRight) of the layouts owned by `profile` is shown at p, or 0.
+uint32_t PageArrowAt(uint16_t profile, ImVec2 p) {
     static const char* const left[] = {"P_arrowCL_00", "P_arrowL_00"};
     static const char* const right[] = {"P_arrowCR_00", "P_arrowR_00"};
-    for (const uint32_t root : RootsOwnedBy({kProfileMultiCourseSelect})) {
+    for (const uint32_t root : RootsOwnedBy({profile})) {
         if (!ShownInTree(root)) continue;
         for (int side = 0; side < 2; ++side) {
             for (const char* name : side == 0 ? left : right) {
                 const uint32_t pane = FindPane(root, name);
                 Rect r;
                 if (pane == 0 || !ShownInTree(pane) || !LivePaneRect(pane, r)) continue;
-                if (LogDriver()) std::printf("[menu-mouse] course list arrow %s (%.0f,%.0f)-(%.0f,%.0f)\n", name, r.x0, r.y0, r.x1, r.y1);
                 constexpr float kPad = 12.0f; // the arrows are small: a little slack around them
                 if (p.x >= r.x0 - kPad && p.x <= r.x1 + kPad && p.y >= r.y0 - kPad && p.y <= r.y1 + kPad) {
                     return side == 0 ? kLeft : kRight;
@@ -961,10 +971,19 @@ void FeedDriver(ImVec2 mouseWindow, const SdlMouse& m) {
     }
     if (m.click && menuSlot >= 0 && hoverSlot < 0) {
         const uint32_t selected = SlotPane(menuSlot);
-        if (selected != 0 && ReadName(selected + kPaneName) == "N_courseInfo_00") {
-            if (const uint32_t dir = CourseListArrowAt(p)) {
+        const std::string name = selected != 0 ? ReadName(selected + kPaneName) : std::string();
+        if (name == "N_courseInfo_00") {
+            if (const uint32_t dir = PageArrowAt(kProfileMultiCourseSelect, p)) {
                 if (LogDriver()) std::printf("[menu-mouse] course list: %s arrow clicked\n", dir == kLeft ? "left" : "right");
                 Event e{EventKind::PageArrow, menuSlot};
+                e.wheel = int(dir);
+                Push(std::move(e));
+                return;
+            }
+        } else if (name == "P_model1_00") {
+            if (const uint32_t dir = PageArrowAt(kProfileModelPlayArrow, p)) {
+                if (LogDriver()) std::printf("[menu-mouse] hint list: %s arrow clicked\n", dir == kLeft ? "left" : "right");
+                Event e{EventKind::Press, menuSlot};
                 e.wheel = int(dir);
                 Push(std::move(e));
                 return;

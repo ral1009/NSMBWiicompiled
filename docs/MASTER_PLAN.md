@@ -2958,3 +2958,16 @@ Contributed by HodgkinsStudios in PRs ral1009/NSMBWiicompiled#25-#33. The code, 
 
 **What's next**
 - The developer checks it in play.
+
+## 2026-12-19 — Mouse in the game's menus: the hint movie list
+
+**What I did**
+- Developer asked for the hint-movie list (opened by the hint block in World 1's small course, left of the start). It uses the shared cursor (slot 0) on `P_model1_00`, one in each of ten entry layouts (MODEL_PLAY_DATE, profile 731; five entries a page, stacked vertically). It is now a sibling-layout entry in `Menus()` (`runtime/src/product/nsmbw_menu_mouse.cpp`): hover steps the cursor there, click presses, right click goes back, the wheel moves up / down. The list confirms with A, not 2; `nsmbw_controls.cpp` already swaps the two while it is open, and the mouse's presses pass through that swap.
+- Page arrows: `P_arrowL_00` / `P_arrowR_00` in MODEL_PLAY_ARROW's layout (profile 732). Here left / right turn the page from any entry (`dModelPlayManager_c::StateID_KeyWait -> LeftRightMoveEndWait`), so a click on an arrow just presses that way. The course list's arrow finder became `PageArrowAt(profile, point)` for both.
+
+**Evidence** (portable_test save, scripted route: eight map taps left, 2, walk right with jumps to the block; fake mouse timed from the map)
+- Hover entry 4, then 1, then 5 after a page turn, then 2: each logged `reached P_model1_00`, with one `ButtonAnimeEndWait` per entry moved. Right and left arrow clicks: one `LeftRightMoveEndWait` each. Wheel down: one entry.
+- Steps only: about 17 frames per entry, and every other step press arrives while the menu is still animating and is dropped (sent 3 frames after the previous one, harmless). Not checked: 4:3 / 21:9, a real mouse, playing a movie by click.
+
+**What's next**
+- A jump for this list (as the course list's) if stepping feels slow; its index field isn't found yet.
