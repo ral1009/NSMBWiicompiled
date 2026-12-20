@@ -57,10 +57,25 @@ Press **F10**, or choose **Options** in the pause menu or the world-map menu. Th
 
 - **Graphics:** windowed, borderless or fullscreen; resolution from native (528p) up to 6K; aspect ratio (16:9, an experimental 21:9, or the game's own letterboxed 4:3); frame interpolation; HD textures
 - **Audio:** separate volumes for music, sound effects and menu sounds
-- **Controls:** pick which controller each player uses, and rebind any button, including to combinations such as L + R
-- **System:** the game's language, the title screen's look, the power-up freeze, an FPS counter, the Wii's CRT anti-flicker blur (copy filter, off by default), and **Quit game**
+- **Gameplay:** infinite lives, unlimited time, player collision, the power-up freeze, a death counter and level timer, and which HUD parts are shown (coins, Star Coins, score)
+- **Input:** pick which controller each player uses, motion tilt, and rebind any button, including to combinations such as L + R
+- **System:** the game's language, the title screen's look, Riivolution mods, an FPS counter, the Wii's CRT anti-flicker blur (copy filter, off by default), and **Quit game**
 
 To quit: press **+** (keyboard: **=** or **Esc**) twice on the title screen (the first press shows a prompt), select **Quit game** twice in the options menu, or close the window. Progress since your last save is lost, as on the Wii.
+
+### Assists and practice tools
+Under **Gameplay** in the options menu:
+- **Infinite lives** (losing a life doesn't lower your count) and **Unlimited time** (the course clock doesn't count down). The lives count and clock leave the HUD while they are on.
+- **Player collision** off lets players walk through each other in co-op.
+- **Death counter** (per course) and **Level timer** (stops at the goal pole), drawn in the HUD's own style.
+- **Show coins / Star Coins / score** hide parts of the HUD; changes apply at once, even mid-course.
+- **Restart** in the pause menu starts the course again straight away, without the map or the lives screen; coins, score, lives, power-ups and Star Coins go back to what you had when you entered it.
+
+### Riivolution mods
+Riivolution mods that replace or patch the game's files (level packs, graphics, text) work. Install them from the setup window (**Mods...**; hold **Shift** while starting the game to open it) or manage them in game with **F9** (or **Options → System → Mods**): turn them on, order them and set their options, then restart. Tested with *Riivolution: Wario & Waluigi* and *Primm Level Pack*. Mods that change the game's code (Kamek / Newer-style code patches) are not supported, because the code is translated ahead of time; their code parts are skipped and logged.
+
+### Updates
+From 0.4.0 on, the game checks GitHub for a newer release when it starts. If there is one, you can download and install it (the download is checked before anything is replaced, and the game restarts into the new version), skip that version, or be asked again next time. Your saves and settings are not touched.
 
 ### Your disc's languages
 Choose **Language** in the options menu (System) and restart: English, French, German, Spanish or Italian, whichever your disc has (the PAL disc has all five, the USA disc English, French and Spanish). The options menu follows the same language.
@@ -85,7 +100,8 @@ Dolphin texture packs for NSMBW work without changes. Install one during setup, 
 
 ### Keyboard, gamepads and multiplayer
 - Every SDL-supported gamepad works: Xbox, PlayStation, Switch Pro and most others.
-- Mouse buttons (left, right, middle and the two side buttons) can be bound like keys: pick a keyboard slot in Options > Controls and click.
+- **Motion tilt.** Controllers with an accelerometer (Switch Pro, Joy-Con, DualShock 4, DualSense, Steam Controller; not Xbox) can tilt platforms by tilting the controller and spin by shaking it. Turn it on per player in **Options → Input** (Off / Low / Medium / High). New and lightly tested: please report which way platforms tilt for you.
+- Mouse buttons (left, right, middle and the two side buttons) can be bound like keys: pick a keyboard slot in Options > Input and click.
 - Buttons are bound separately for levels, the world map and menus, so jump and confirm can sit on different buttons. A binding can also be a combination: hold the buttons together when binding.
 - On-screen button prompts show the buttons you actually press, for the controller you last used.
 - **Your own button icons.** Put a folder of PNGs in the `glyphs` folder next to your `Config.toml` and pick it in **Options → Input → Button prompts**. Icons you don't make come from a built-in set, so one file is enough. File names and settings are in `PLAYING.txt`.
@@ -102,12 +118,13 @@ After choosing the number of players, every player, player 1 included, picks Mar
 ![Four players choosing their characters, with Luigi as player 1](docs/images/character-select.webp)
 
 ### Small changes to the game
+- **Restart** in the pause menu (see [Assists and practice tools](#assists-and-practice-tools)).
 - **Exit** in the pause menu works in any course, even one you haven't cleared yet.
 - **Save** on the world map always saves fully and keeps playing. The original only offers Quick Save until the final boss is beaten.
 - The Wii Remote strap and "hold the remote sideways" screens are skipped.
 - The opening cutscene and hint movies can be skipped: press **-** once to show the prompt, then again to skip.
 - The options menu pauses the whole game, sound and hint-movie replays included.
-- **Optional: no power-up freeze.** The game stops everything for about a second while a player grows, shrinks or changes power-up, and while another player dies. Turn off **Power-up freeze** in the options menu (System) and the level keeps moving. On by default.
+- **Optional: no power-up freeze.** The game stops everything for about a second while a player grows, shrinks or changes power-up, and while another player dies. Turn off **Power-up freeze** in the options menu (Gameplay) and the level keeps moving. On by default.
 - **Save backups.** Your save is copied to a `SaveBackups` folder each time you start the game; the last 10 copies are kept.
 
 ### Screenshots
@@ -120,7 +137,7 @@ After choosing the number of players, every player, player 1 included, picks Mar
 
 ## Controls
 
-Defaults; change them in **Options → Controls**.
+Defaults; change them in **Options → Input**.
 
 | Action | Gamepad | Keyboard |
 |---|---|---|
@@ -135,13 +152,11 @@ Defaults; change them in **Options → Controls**.
 | Switch options tab | LB / RB | Q / E |
 
 ## Future Plans
-Next release (0.4.0):
-- Riivolution mod support
-- Rumble and gyro tilt on controllers that have them
-- Assist options, starting with infinite lives
-- A toggle for players bumping into each other in co-op
+Next:
+- Rumble on controllers that have it
 - Game speed and hold-to-fast-forward
-- Practice tools: instant restart, level timer, death counter, input display
+- An input display for practice
+- Mouse support on the remaining menus (Add/Drop Players, character select)
 
 Later:
 - The other game versions (Japan, Korea, Taiwan, PAL and USA revision 2) in the download. They can already be built from source as experimental builds ([docs/BUILDING.md](docs/BUILDING.md#experimental-versions-usa-rev-2-pal-rev-2-japan-korea-taiwan), by HodgkinsStudios)
