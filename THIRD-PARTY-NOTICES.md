@@ -103,6 +103,15 @@ Source: <https://github.com/ToruNiina/toml11/tree/v4.4.0>. Full license text:
 Copyright (c) Antoine Aubry and contributors.
 Referenced by `translator/src/Translator.Core`. Source: <https://github.com/aaubry/YamlDotNet>
 
+### Microsoft Fluent Emoji - MIT
+
+Copyright (c) Microsoft Corporation.
+The death counter's skull icon is the "Skull" emoji in its 3D style, scaled to 128 px, in
+`projects/nsmbw/assets/hud/skull_3d.png` and embedded in the NSMBW game library
+(`runtime/src/product/nsmbw_hud_icons.inc`). License text:
+`projects/nsmbw/assets/hud/LICENSE-fluentui-emoji.txt`, shipped in release zips as
+`licenses/FluentEmoji-LICENSE.txt`. Source: <https://github.com/microsoft/fluentui-emoji>
+
 ### libco - ISC (valgrind.h: BSD-style)
 
 Copyright byuu and the higan team.

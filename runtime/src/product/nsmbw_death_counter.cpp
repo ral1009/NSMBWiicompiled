@@ -10,8 +10,8 @@
 //     who is in the game, at that row's slots, each a skull and that player's count (with two or
 //     more players a small player-number tag on the skull);
 //   - otherwise one total, with the skull, on the first row under the game's left items.
-// The skull is drawn from shapes (2026-12-19), the size of the coin icon and centred where it is;
-// it is not game art. Numbers are in the HUD's own Mario font.
+// The skull is Microsoft's Fluent Emoji skull (MIT) with a dark outline, the size of the coin icon
+// and centred where it is (2026-12-19). Numbers are in the HUD's own Mario font.
 //
 // Where deaths come from: the decRest override (projects/nsmbw/native/nsmbw_infinite_lives.cpp)
 // calls NsmbwDeathCounterRecord once per life the game takes, on the game thread. That function is
@@ -33,6 +33,7 @@
 
 #include "memory.h"
 
+#include <aurora/imgui.h>
 #include <imgui.h>
 
 #include <algorithm>
@@ -42,6 +43,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <utility>
 
 extern "C" uint32_t g_nsmbwCurrentSceneProfile;
 
@@ -78,31 +80,28 @@ constexpr ImU32 kPlayerColour[4] = {IM_COL32(229, 50, 45, 255), IM_COL32(47, 168
                                     IM_COL32(47, 125, 225, 255)};
 constexpr ImU32 kOutline = IM_COL32(16, 32, 44, 255); // the HUD art's dark outline
 
-// The skull icon (developer request 2026-12-19: "a skull emoji or something", the size of the HUD's
-// other icons, at their x). Drawn from shapes, not an image: a white cranium and jaw over a dark
-// copy grown by the outline width, dark eyes, nose and tooth gaps. `h` units tall, centred at (x, y).
+#include "nsmbw_hud_icons.inc" // kSkullPng
+
+// The skull icon (developer request 2026-12-19: "a skull emoji", the size of the HUD's other icons,
+// at their x). Microsoft's Fluent Emoji "Skull" in its 3D style (MIT; picked by the developer from
+// nine open emoji, 2026-12-19), embedded as a 128 px PNG (projects/nsmbw/assets/hud/,
+// gen_hud_icons.py). The game's HUD icons have a dark outline and the emoji has none, so the outline
+// is the image drawn in the outline colour at eight offsets underneath. `h` units square, centred at
+// (x, y).
 void Skull(const draw::Canvas& c, float x, float y, float h) {
+    static const ImTextureID texture = aurora_imgui_add_texture_png(kSkullPng, sizeof(kSkullPng), nullptr, nullptr);
+    if (!texture) return;
     ImDrawList* dl = ImGui::GetForegroundDrawList();
-    const float s = c.Scale(), u = h * s;                // the icon's height in pixels
-    const ImVec2 p = c.Px(x, y);                          // centre, pixels (y down from here on)
-    const float top = p.y - u / 2, r = u * 0.40f;         // cranium radius
-    const ImVec2 head{p.x, top + r};
-    const float jawW = r * 1.25f, jawTop = head.y + r * 0.45f, jawBot = top + u;
-    const float o = std::max(1.5f, u * 0.08f);            // outline width
-    const auto shape = [&](float grow, ImU32 col) {
-        dl->AddCircleFilled(head, r + grow, col, 32);
-        dl->AddRectFilled({p.x - jawW / 2 - grow, jawTop - grow}, {p.x + jawW / 2 + grow, jawBot + grow}, col,
-                          r * 0.25f + grow);
+    const ImVec2 p = c.Px(x, y);
+    const float half = h * c.Scale() / 2;
+    const float o = std::max(1.5f, half * 0.12f); // outline width, pixels
+    const auto at = [&](float dx, float dy, ImU32 tint) {
+        dl->AddImage(texture, {p.x - half + dx, p.y - half + dy}, {p.x + half + dx, p.y + half + dy}, {0, 0}, {1, 1}, tint);
     };
-    shape(o, kOutline);
-    shape(0, IM_COL32_WHITE);
-    const float ey = head.y + r * 0.12f, ex = r * 0.42f, er = r * 0.30f; // eye sockets
-    dl->AddCircleFilled({p.x - ex, ey}, er, kOutline, 16);
-    dl->AddCircleFilled({p.x + ex, ey}, er, kOutline, 16);
-    const float ny = ey + er * 1.05f, nw = r * 0.16f;                     // nose
-    dl->AddTriangleFilled({p.x, ny}, {p.x - nw, ny + nw * 1.6f}, {p.x + nw, ny + nw * 1.6f}, kOutline);
-    const float t = std::max(1.0f, u * 0.05f), ty0 = jawBot - (jawBot - jawTop) * 0.55f; // tooth gaps
-    for (float dx : {-jawW / 6, jawW / 6}) dl->AddLine({p.x + dx, ty0}, {p.x + dx, jawBot}, kOutline, t);
+    constexpr float kD = 0.7071f;
+    for (const auto [dx, dy] : {std::pair{1.f, 0.f}, {-1.f, 0.f}, {0.f, 1.f}, {0.f, -1.f}, {kD, kD}, {-kD, kD}, {kD, -kD}, {-kD, -kD}})
+        at(dx * o, dy * o, kOutline);
+    at(0, 0, IM_COL32_WHITE);
 }
 
 // A small disc with the player number, at the skull's lower right when more than one player plays.

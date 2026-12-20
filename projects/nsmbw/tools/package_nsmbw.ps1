@@ -172,6 +172,7 @@ if ($Private) {
 Copy-Item (Join-Path $dolphin 'DolphinTool.exe') $pkg
 New-Item -ItemType Directory (Join-Path $pkg 'licenses') | Out-Null
 Copy-Item (Join-Path $root 'LICENSE') (Join-Path $pkg 'licenses\NSMBWCompiled-LICENSE.txt')
+Copy-Item (Join-Path $root 'projects\nsmbw\assets\hud\LICENSE-fluentui-emoji.txt') (Join-Path $pkg 'licenses\FluentEmoji-LICENSE.txt') # the death counter's skull
 Get-ChildItem $dolphin -Filter 'COPYING*' | ForEach-Object { Copy-Item $_.FullName (Join-Path $pkg "licenses\Dolphin-$($_.Name).txt") }
 $commit = (git -C $root rev-parse --short HEAD).Trim()
 if (git -C $root status --porcelain --untracked-files=no) { $commit += '-dirty' }

@@ -2971,3 +2971,19 @@ Contributed by HodgkinsStudios in PRs ral1009/NSMBWiicompiled#25-#33. The code, 
 
 **What's next**
 - A jump for this list (as the course list's) if stepping feels slow; its index field isn't found yet.
+
+## 2026-12-19 — Death counter: the skull is now an emoji (Microsoft Fluent, MIT)
+
+**What I did**
+- The developer found the shape-drawn skull (entry above) ugly and asked for a real emoji. I gathered nine freely licensed skull emoji on a comparison page: Microsoft Fluent Emoji 3D / Color / Flat (MIT), Twemoji (CC-BY 4.0) and OpenMoji (CC BY-SA 4.0), each also as skull and crossbones. Each sat in a mock HUD row, plain and with an outline. Google's Noto files could not be fetched. The developer picked **Fluent 3D, with outline**.
+- The emoji is `projects/nsmbw/assets/hud/skull_3d.png`, scaled from 256 to 128 px with System.Drawing's high-quality bicubic. Its license is beside it. `projects/nsmbw/tools/gen_hud_icons.py` writes it as a byte array into `runtime/src/product/nsmbw_hud_icons.inc`.
+- `nsmbw_death_counter.cpp`'s `Skull` uploads it once with `aurora_imgui_add_texture_png`. The emoji has no outline, but the game's HUD icons do, so the image is drawn first eight times in the outline colour, offset in eight directions by 12% of its half size. Then it is drawn on top normally. *Tint*: ImGui multiplies each texel by the colour given, so a dark tint turns the white skull into a dark silhouette with the same edges. Size and position are unchanged.
+- License: MIT needs the copyright and license text kept with copies. `THIRD-PARTY-NOTICES.md` has an entry, and `package_nsmbw.ps1` copies the text into the zip as `licenses\FluentEmoji-LICENSE.txt`.
+
+**Evidence** (`build_nsmbw\shots\`, `portable_hud`, 1-1)
+- `emojiA.png` / `emojiA_zoom.png`: 21:9 with Infinite lives and the death counter. The outlined emoji skull is in the lives row, in the coin's column and at the coin's height, with its count beside it.
+- `emojiB.png`: 16:9 without Infinite lives. The skull is on the row under the Star Coins, in the same column.
+- These shots used `PrintWindow` with `PW_RENDERFULLCONTENT`, which captures the game's window even when another window covers it. `shot.ps1` copies the screen, so it captured whatever was in front twice today.
+
+**What's next**
+- Not checked: two players' number tags on the emoji, 4:3, a high render scale (the 128 px image is drawn at about 50 px at 1080p).
