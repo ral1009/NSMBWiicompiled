@@ -4,12 +4,11 @@
 // mLevel1 (+12 / +13, d_info.hpp). It is not reset on the world map: in single player every death
 // returns to the map (2026-11-30: death, createRoot(profile=0x3), course again).
 //
-// Where it is drawn (nsmbw_hud_slots.h):
-//   - with Infinite lives the HUD has no lives row (nsmbw_layout_patch.cpp), and the counter takes
-//     it: one entry per player who is in the game, at that row's slots, each a player badge with a
-//     small miss mark and that player's count;
-//   - otherwise one total, right-aligned on the right column under the score / timer, after a miss
-//     mark.
+// Where it is drawn (nsmbw_hud_slots.h; corner stacking since 2026-12-17): in the picture's top-left
+// corner, measured from its left edge.
+//   - when the HUD kept the lives row for it (Infinite lives + Death counter): one entry per player who is in the game, at that row's slots, each a player badge with
+//     a small miss mark and that player's count;
+//   - otherwise one total, with the miss mark, on the first row under the game's left items.
 // The badge and the miss mark are generated placeholders (coloured circles), not game art. Numbers
 // are in the HUD's own Mario font.
 //
@@ -35,6 +34,7 @@
 
 #include <imgui.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -104,31 +104,33 @@ void Draw() noexcept {
     if (!settings_overlay::settings::DeathCounter()) return;
     if (g_nsmbwCurrentSceneProfile != kProfileStage || !InNormalPlay()) return;
     if (!art::Load()) return;
-    const draw::Canvas c;
+    const draw::Canvas c = slots::HudCanvas();
     const art::Font& font = art::MarioFont();
-    const float size = slots::kNumberSize, icon = slots::kIconSize;
+    const float k = slots::Scale(); // 1, or larger in the game's 4:3 mode
+    const float size = slots::kNumberSize * k, icon = slots::kIconSize * k;
+    const float left = -c.HalfWidthUnits(); // the picture's left edge
     const bool thisCourse = CurrentCourse() == g_course; // a new course shows 0 until its first death
-    const draw::TextStyle left{.font = &font, .white = draw::kWhite, .align = draw::Align::Left};
+    const draw::TextStyle style{.font = &font, .white = draw::kWhite, .align = draw::Align::Left};
+    const uint32_t mask = slots::ServedMask();
 
-    if (slots::DeathsInLivesRow()) {
+    if (mask & slots::kLivesRowUsed) { // the HUD kept the (hidden) lives row for us
         int slot = 0;
         for (int i = 0; i < 4; ++i) {
             uint32_t entry = 0;
             if (!Memory::TryRead32(kPlayerEntryAddr + uint32_t(i) * 4, entry) || entry == 0) continue;
-            const float x = slots::kLivesIconX[slot++], y = slots::kRowY[0];
+            const float x = left + slots::kLivesIconInset[slot++] * k, y = slots::kRowY[0] * k;
             Badge(c, i, x, y, icon);
             MissMark(c, x + icon * 0.4f, y - icon * 0.35f, icon * 0.55f);
             const uint32_t n = thisCourse ? g_playerDeaths[size_t(i)].load() : 0;
-            c.Text(std::to_string(n), x + icon * 0.75f, y, size, left);
+            c.Text(std::to_string(n), x + icon * 0.75f, y, size, style);
         }
         return;
     }
-    const int row = slots::Rows().deaths;
-    if (row < 0) return;
-    const std::string text = std::to_string(thisCourse ? g_courseDeaths.load() : 0);
-    const float w = c.Measure(text, size, &font), y = slots::kRowY[row];
-    c.Text(text, slots::kRightEdge - w, y, size, left);
-    MissMark(c, slots::kRightEdge - w - icon / 2 - 3, y, icon);
+    // Otherwise one total on the first free row of the top-left corner.
+    const int row = std::min(slots::LeftRowsUsed(mask), 3);
+    const float x = left + slots::kLeftIconInset * k, y = slots::kRowY[row] * k;
+    MissMark(c, x, y, icon);
+    c.Text(std::to_string(thisCourse ? g_courseDeaths.load() : 0), x + icon * 0.75f, y, size, style);
 }
 
 } // namespace nsmbw_death_counter

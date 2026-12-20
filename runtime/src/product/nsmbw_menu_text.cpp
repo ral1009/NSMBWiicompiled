@@ -124,7 +124,6 @@ constexpr Entry kEntries[] = {
     {"Show coins", "Münzen zeigen", "Afficher les pièces", "Mostrar monedas", "Mostra monete"},
     {"Show Star Coins", "Sternmünzen zeigen", "Afficher les pièces étoile", "Mostrar monedas estrella", "Mostra monete stella"},
     {"Show score", "Punkte zeigen", "Afficher le score", "Mostrar puntos", "Mostra punteggio"},
-    {"Applies from the next course", "Ab dem nächsten Level", "Dès le prochain niveau", "Desde el próximo nivel", "Dal prossimo livello"},
     {"Player collision", "Spieler-Kollision", "Collision joueurs", "Choque entre jugadores", "Collisione giocatori"},
     {"Off: players pass through each other", "Aus: Spieler gehen durcheinander durch", "Non : les joueurs se traversent", "No: los jugadores se atraviesan", "No: i giocatori si attraversano"},
     {"Level timer", "Level-Timer", "Chrono du niveau", "Cronómetro del nivel", "Cronometro livello"},

@@ -1,32 +1,67 @@
 #pragma once
 
-// Where the level timer and the death counter sit on the course HUD (plan with mockup, 2026-12-02:
-// docs/MASTER_PLAN.md). Shared by nsmbw_level_timer.cpp and nsmbw_death_counter.cpp so the two never
-// take the same row, and kept in step with the HUD layout variant nsmbw_layout_patch.cpp serves
-// (the same settings decide both).
+#include "nsmbw_menu_draw.h"
+
+#include <cstdint>
+
+// Where the level timer and the death counter sit on the course HUD. Shared by nsmbw_level_timer.cpp,
+// nsmbw_death_counter.cpp and nsmbw_layout_patch.cpp (which serves the HUD layout).
 //
-// Units are nsmbw_menu_draw canvas units: 608 across the 16:9 frame, origin at its centre, y up.
-// Measured from 16:9 screenshots of 1-1 (2026-12-02): the HUD's top row (lives on the left, score
-// and clock on the right) is at screen height 9.2% from the top, coins at 16.5%, Star Coins at 23.7%;
-// the clock's number ends at 95% of the width; the lives icons sit at layout x -266 / -193 / -118 / -41
-// (N_areaZanki_00's four slots). Not checked at 4:3 or 21:9, where the HUD's edges move.
+// Rule (developer, 2026-12-17, after the first version broke at 21:9 and when switches changed
+// mid-course): each stat stacks in a top corner of the picture, under whatever the game's HUD
+// shows there - the level timer top-right, the death counter top-left. Positions are measured from
+// the picture's edges, not from the centre, because the game's HUD panes (N_proportionL_00 /
+// N_proportionR_00) follow the edges at every aspect ratio.
+//
+// Which rows the game's HUD uses comes from the mask nsmbw_hud_live.cpp applied to the HUD on screen
+// this frame (ServedMask), so the overlay and the game's HUD always agree. (Before 2026-12-18 the HUD
+// changed only at the next course load and the overlay followed the switches at once, which drew the
+// timer over the score after a mid-course change.)
 namespace nsmbw_hud_slots {
-constexpr float kRowY[3] = {139.5f, 114.6f, 89.9f};
-constexpr float kRightEdge = 273.6f;
-constexpr float kLivesIconX[4] = {-266.0f, -193.0f, -118.0f, -41.0f};
-// Text colours as the HUD's: transparent black (draw::kClear, the TextStyle default) so the Mario
-// font's own dark outline shows and the empty part of each glyph cell stays clear; an opaque black
-// drew a box behind every digit (hudA2 / hudC shots, 2026-12-02). Sizes matched to the score's.
-constexpr float kNumberSize = 21.0f; // Mario font size of the HUD's numbers
+
+// The HUD's parts as nsmbw_hud_live.cpp applies them.
+enum : uint32_t {
+    kNoLives = 1,        // lives row hidden
+    kNoClock = 2,        // clock hidden
+    kNoCoins = 4,
+    kNoStars = 8,
+    kNoScore = 16,
+    kTimerInClock = 32,  // the score moved left to leave the clock's place to the level timer
+    kLivesRowUsed = 64,  // lives hidden but the row kept for the death counter (left items not moved up)
+};
+
+// Canvas units (nsmbw_menu_draw: 342 units tall, y up, origin at the picture's centre). Rows measured
+// from 16:9 screenshots of 1-1 (2026-12-02): the HUD's top row at 9.2% of the height from the top,
+// coins at 16.5%, Star Coins at 23.7%; one more row below at the same spacing.
+constexpr float kRowY[4] = {139.5f, 114.6f, 89.9f, 65.2f};
+// Horizontal positions as distances from the picture's edges (608 - 2 x 273.6 at 16:9): the clock's
+// number ends 30.4 units from the right edge; the lives icons sit 38 / 111 / 186 / 263 units from the
+// left edge (N_areaZanki_00's four slots at layout x -266 / -193 / -118 / -41).
+constexpr float kRightInset = 30.4f;
+constexpr float kLivesIconInset[4] = {38.0f, 111.0f, 186.0f, 263.0f};
+constexpr float kLeftIconInset = 38.0f; // the left column's icons (coin, lives)
+// Text colours as the HUD's: transparent black (the TextStyle default) so the Mario font's own dark
+// outline shows; an opaque black drew a box behind every digit (2026-12-02). Sizes match the score.
+constexpr float kNumberSize = 21.0f;
 constexpr float kIconSize = 15.0f;
 
-// The right column, top row first. Row 0 is the score / clock row; the level timer takes the
-// clock's place there when the clock is removed (Unlimited time), else the row under it; the death
-// counter (when it isn't in the lives row) takes the next row down.
-struct RightRows {
-    int timer = -1;  // -1: not drawn
-    int deaths = -1;
-};
-RightRows Rows() noexcept;            // nsmbw_level_timer.cpp
-bool DeathsInLivesRow() noexcept;     // Infinite lives + Death counter: per player, in the lives row
+// The game's 4:3 mode (F10 > Graphics > Aspect ratio "4:3 (letterboxed)") draws its HUD larger, about
+// the picture's top corners: measured 2026-12-17 in the same 640x480 window (ar169 / ar43 shots), the
+// score, coin and Star Coin rows sit 1.133 / 1.133 / 1.131 times as far above the centre, the Star
+// Coins are 80 px wide instead of 69, while the coin icon's left edge (x 37 / 38) and the end of the
+// clock's digits (614 / 616) stay put. Where 1.133 comes from in the game's 4:3 layout code is not
+// known; it is a measurement. Scale() is that factor in 4:3 mode and 1 otherwise; rows, sizes and the
+// left insets are multiplied by it, the right inset is not.
+constexpr float kScale43 = 1.133f;
+float Scale() noexcept;
+
+// The canvas for the course HUD: the running picture's shape (21:9 wider than the window's 16:9
+// area, letterboxed), as the options menu lays out, so HalfWidthUnits() is the picture's half width.
+nsmbw_menu_draw::Canvas HudCanvas() noexcept;
+// The mask applied to the HUD on screen; 0 (the game's own HUD) when there is no course HUD.
+uint32_t ServedMask() noexcept;
+
+// Rows in each top corner, counted from the top, that the game's HUD uses with that mask.
+int LeftRowsUsed(uint32_t mask) noexcept;
+int RightRowsUsed(uint32_t mask) noexcept;
 } // namespace nsmbw_hud_slots

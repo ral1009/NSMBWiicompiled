@@ -71,10 +71,10 @@ void SetPlayerCollision(bool enabled) noexcept;
 bool LevelTimer() noexcept;
 void SetLevelTimer(bool enabled) noexcept;
 // NSMBW: the course clock stays at its start value (nsmbw_unlimited_time.cpp; default off). Also
-// removes the clock from the course HUD from the next course loaded.
+// removes the clock from the course HUD at once (nsmbw_hud_live.cpp).
 bool UnlimitedTime() noexcept;
 void SetUnlimitedTime(bool enabled) noexcept;
-// NSMBW: parts of the course HUD shown (default all; nsmbw_layout_patch.cpp, from the next course).
+// NSMBW: parts of the course HUD shown (default all; nsmbw_hud_live.cpp, at once).
 bool HudCoins() noexcept;
 void SetHudCoins(bool shown) noexcept;
 bool HudStarCoins() noexcept;

@@ -2770,6 +2770,31 @@ Contributed by HodgkinsStudios in PRs ral1009/NSMBWiicompiled#25-#33. The code, 
 - Pause (1-1): Continue -> Exit (3 away) in 4 frames; click on Continue: one change, then 2.
 - Not tested: the USA build (tables regenerated, not built), 21:9 / 4:3, a real mouse, Items with an empty slot.
 
+## 2026-12-17 — Level timer and death counter stack in the picture's top corners
+
+**What I did**
+- Developer report: the HUD overlay from 2026-12-02 was broken at 21:9 and when a switch was turned off and back on. Asked for it to be positioned from the screen's corners and to stack in the top-right and top-left corners.
+- The level timer now stacks top-right, right-aligned to where the clock's number ends. It takes the clock's place only when the served layout left that place to it; otherwise it goes on the first row under the game's score and clock. The death counter moved to the top-left. With the lives row kept for it, it shows one entry per player there; otherwise it shows one total on the first row under the coins and Star Coins.
+- Both draw on a canvas the shape of the running picture (`nsmbw_hud_slots::HudCanvas`) and measure x from its left or right edge. Rows are decided by the HUD layout actually served for the course (`NsmbwHudServedMask` from nsmbw_layout_patch.cpp; the mask bits now live in `nsmbw_hud_slots.h` for both sides), not by the current switches.
+- Tests in a separate copy, `build_nsmbw\portable_hud` (another session tests in `portable_lives`).
+
+**What broke** (root causes, issues.md 2026-12-17)
+- The default canvas is always the centred 16:9 area, and our x positions were fixed numbers measured at 16:9, so at 21:9 the overlay stayed in the middle while the game's HUD follows the picture's edges.
+- The rows followed the F10 switches immediately, but the HUD layout only changes at the next course load, so a mid-course change drew the timer over the score.
+
+**Evidence** (`build_nsmbw\shots\`)
+- 21:9, normal HUD (`uwA`): deaths under the Star Coins at the left edge, timer under the clock at the right edge.
+- 21:9, Infinite lives + Unlimited time (`uwB`, mask 0x63): P1's badge and count in the lives row, timer in the clock's place, score moved left.
+- 21:9, course started with Unlimited time and no timer (mask 0x02, score alone at the right edge), timer switched on in F10 mid-course (`uwToggle_before` / `uwToggle_after`): the timer appears on the row under the score.
+- 16:9 (`ar169`): unchanged from before.
+
+**What I learned**
+- *Served state vs settings*: anything drawn next to a part of the game that only changes at a load (here the HUD layout) has to follow what was loaded, not the setting, or the two disagree until the next load.
+
+**What's next**
+- (Done the same day.) 4:3: the game's 4:3 mode draws its HUD larger, measured from the picture's top corners. Measured from `ar169` / `ar43` in the same 640x480 window, by scanning for the gold coin pixels and the white digits: the score, coin and Star Coin rows sit 1.133 / 1.133 / 1.131 times as far above the centre (in canvas units: 140.1 -> 158.7, 114.5 -> 129.7, 90.3 -> 102.1), the Star Coins are 80 px wide instead of 69, while the coin icon's left edge (x 37 / 38) and the end of the clock's digits (614 / 616) stay put. `nsmbw_hud_slots::Scale()` is 1.133 in 4:3 mode: rows, sizes and left insets are multiplied by it, the right inset is not. Where 1.133 comes from in the game's code is not known; it is a measured constant. Verified `ar43b` (normal HUD: timer under the clock, deaths under the Star Coins, digits the score's size) and `ar43c` (mask 0x63: P1's deaths in the lives row, timer in the clock's place, the score just left of it). Not tested: 4:3 mode in a 16:9 window (`NSMBW_KEEP_WINDOW=1` with a 1280x720 config still opened 640x480).
+- Still not tested: two players, collecting coins with coins hidden, the USA build.
+
 ## 2026-12-17 — Mouse in the game's menus: Free Mode / Coin Battle, and a survey of the rest
 
 **What I did**
@@ -2835,30 +2860,32 @@ Contributed by HodgkinsStudios in PRs ral1009/NSMBWiicompiled#25-#33. The code, 
 - With `map.enter.key = z,mouse_middle` in its `nsmbw_controls.ini`, a middle click posted to the game window (`WM_MBUTTONDOWN` / `UP`, which works without focus) while parked on the world map: `p1 scene=3 context=map ... actions=0x0100`, then the course intro and the course were created. No self-test press happened in between. The file was restored afterwards.
 - 2026-12-19: the developer bound a mouse button in Options > Controls and confirmed it works ("It works"). Still not checked individually: the menu driver skipping a bound button, the side buttons.
 
-## 2026-12-19 — Mouse in the game's menus: course list jumps and page arrows
+
+## 2026-12-18 — HUD switches apply live, mid-course
 
 **What I did**
-- Developer report: on the Free Mode / Coin Battle course list the cursor didn't keep up with the mouse, and the left / right page arrows weren't clickable.
-- **Jump straight to a card.** The course list's key wait (`dMultiCourseSelect_c`, 0x8079AF70) and its key-repeat state (0x8079B1C0) are structural copies with one EDIT each (`projects/nsmbw/native/nsmbw_mouse_course_list.cpp`, `..._repeat.cpp`). Both call 0x807994A0, which turns the pressed direction into the next card index (+0x4F4: 0-4 top row, 5-9 bottom; the page is +1280; the previous index goes to +0x4F8). The EDIT replaces that result with the mouse's target (jump id 6), only when the game's own pick kept the page and only for a card the game itself would select.
-- **Which card the mouse is on.** The index comes from the card's place in the 5 x 2 grid, with the column spacing measured from the cards (the game's 4:3 mode scales layouts). The next page's ten cards are laid out off-screen to the right and are never a target.
-- **Page arrows.** They are `P_arrowL_00` / `P_arrowR_00` beside the world title, in the MULTI_COURSE_SELECT layout (profile 701). With keys the page turns when the cursor is on a row's last card and the player presses on (`NextPageBeforeButtonReturn` -> `NextPageScroll`). So a click on an arrow jumps to that row's end card, then presses that way.
-- The animation fast-forward's layout lookup (`LytBaseFor`) now caches every layout instead of one; stepping across cards used to rescan every game object for each card, every frame.
+- Developer question: why does a HUD switch need the course restarted? Because the switches worked by serving a modified copy of the HUD layout file (`Layout/gameScene/gameScene.arc`), and the game reads that file once, when the course starts. Asked to make it live.
+- `runtime/src/product/nsmbw_hud_live.cpp` replaces the file copies. Every frame, on the game thread (called from `nsmbw_practice.cpp`'s tick), it finds the game's course HUD in memory and sets the parts directly: each pane's visible flag (bit 0 of the byte at +0xBB) and its position (+0x2C / +0x30), the same hides and moves as before.
+  - *Finding it*: the HUD is a game object of profile 708 (GAMEDISPLAY). The code walks the game's list of live objects (0x80377D34) for it, then finds the pointer in it to the layout's root pane (a pane named "RootPane" with no parent, whose tree contains `N_areaZanki_00`). Seen in the run: object 0x81547520, root pane 0x8161A110 at +0x90. Walking the live list each frame is what keeps it from writing into a HUD that was freed when its course ended.
+  - It writes each moved pane as the layout's own position plus our offset, read when the HUD is first found, and only re-shows a part it hid itself, so anything the game shows or hides on its own is left alone.
+- The timer and death counter read the mask applied that frame (`NsmbwHudAppliedMask`), so they always match the HUD on screen.
+- The HUD part of `nsmbw_layout_patch.cpp` is removed (the file is back to its pre-HUD contents), and so are the "Applies from the next course" notes in F10.
 
-**What broke / what was found**
-- *Cards without a course.* A page with fewer courses (World 3's bottom row) keeps the missing cards' `N_courseInfo_00` panes shown, so the mouse targeted them. The game refused the jump, and the driver stepped right off the row's end, which turned the page. The driver now uses the game's own test (0x807994A0: one of the card's panes at +584 / +588 shown) for hover targets and for the right arrow's row end.
-- *Lost page-turn press.* The press that turns the page, sent 7 frames after the jump to the row's end, was dropped every time: the menu is in its key-repeat state then. The driver now resends it (up to 4 times) while the page hasn't changed and the cursor is still on that card.
+**What broke**
+- Cutting the old code out of `nsmbw_layout_patch.cpp`, my edit also removed the three pause / map / selector functions at the end of the file. The diff against the pre-HUD version showed it, and they were restored before any build.
+- My builds and the mouse session's ran in `build_nsmbw` at the same time and broke each other (clang exiting with "No error"). The developer had them stopped. We now build one at a time with `-j 8` and message each other when a build has exited.
 
-**Evidence** (16:9, portable copy, scripted fake mouse, `NSMBW_LOG_MENU_MOUSE`)
-- Corner to corner (card 0 -> 9): 4 frames with the jump; 88 frames stepping before.
-- Arrow clicks right, right, left, left: pages 0 -> 1 -> 2 -> 1 -> 0, four `keyWait -> NextPageBeforeButtonReturn` transitions; each turn needed one resend (`page not turned yet: press ... again`). Hovering cards afterwards jumped (cards 8 and 7 on page 0).
-- Hover on World 3's missing bottom-right card: no target, no steps.
-- Not checked: 4:3 and 21:9, Coin Battle's list (same class), with a real mouse.
+**Evidence** (`build_nsmbw\portable_hud`, 1-1, 16:9; F10 driven by `NSMBW_OPTIONS_MENU_TEST`)
+- `liveTime_before` / `_after`: Unlimited time switched on mid-course (mask 0x00 -> 0x22 in the log): the clock went, the score moved left, the timer moved up into the clock's place.
+- `liveCoins_after`: Show coins switched off mid-course (0x22 -> 0x26): the coin count went, the Star Coins moved up.
+- `liveCoinPick_run_2` / `_after`: with coins hidden, Mario collected 3 coins (count 61 afterwards, was 58; score +300) and the count stayed hidden; Show coins switched back on mid-course (0x26 -> 0x22): the count came back and the Star Coins moved down.
 
 **What I learned**
-- *Double-buffered pages:* the list holds 20 card layouts, the page shown and the next one parked off-screen, and swaps them on a turn, so "every shown button" includes ten the player can't see.
+- *Live objects vs files*: a layout file is only a recipe; once loaded, the game builds a tree of pane objects in memory, and changing those objects changes the screen on the next frame.
 
 **What's next**
-- The developer tries it with a real mouse.
+- The title screen also has a GAMEDISPLAY object, and the switches are applied to it too: harmless on the title (its HUD isn't shown), but the title's idle demo would show the switched HUD. Not checked.
+- Still not tested: two players, Infinite lives switched mid-course with the death counter, 21:9 and 4:3 with live changes.
 
 ## 2026-12-19 — Multiplayer: map followers, Free Mode / Coin Battle character select, course-in voices
 

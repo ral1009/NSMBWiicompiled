@@ -352,7 +352,7 @@ std::vector<Row> BuildRows(int tab) {
                         [](int v) { settings::SetInfiniteLives(v != 0); }, {},
                         T("On: losing a life doesn't lower your lives")});
         // The course clock stays at its start value (nsmbw_unlimited_time.cpp); the HUD's clock goes
-        // from the next course loaded (nsmbw_layout_patch.cpp).
+        // at once (nsmbw_hud_live.cpp).
         rows.push_back({T("Unlimited time"), Kind::Toggle, {}, settings::UnlimitedTime() ? 1 : 0,
                         [](int v) { settings::SetUnlimitedTime(v != 0); }, {},
                         T("On: the course clock doesn't count down")});
@@ -375,14 +375,13 @@ std::vector<Row> BuildRows(int tab) {
                         [](int v) { settings::SetLevelTimer(v != 0); }, {},
                         T("Stops at the goal pole")});
         // Parts of the course HUD (2026-12-02, developer request; the tab scrolls past five rows).
-        // Applied when a course loads: the HUD is a layout file, served in the matching variant
-        // (nsmbw_layout_patch.cpp, HudLayout).
+        // Applied to the game's HUD panes every frame (nsmbw_hud_live.cpp), so they change at once.
         rows.push_back({T("Show coins"), Kind::Toggle, {}, settings::HudCoins() ? 1 : 0,
-                        [](int v) { settings::SetHudCoins(v != 0); }, {}, T("Applies from the next course")});
+                        [](int v) { settings::SetHudCoins(v != 0); }});
         rows.push_back({T("Show Star Coins"), Kind::Toggle, {}, settings::HudStarCoins() ? 1 : 0,
-                        [](int v) { settings::SetHudStarCoins(v != 0); }, {}, T("Applies from the next course")});
+                        [](int v) { settings::SetHudStarCoins(v != 0); }});
         rows.push_back({T("Show score"), Kind::Toggle, {}, settings::HudScore() ? 1 : 0,
-                        [](int v) { settings::SetHudScore(v != 0); }, {}, T("Applies from the next course")});
+                        [](int v) { settings::SetHudScore(v != 0); }});
         break;
     }
     default: break;

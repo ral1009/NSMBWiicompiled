@@ -263,6 +263,7 @@ if(MKW_BUILD_NSMBW)
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_title_quit.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_death_counter.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_level_timer.cpp"
+        "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_hud_live.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_menu_mouse.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_title_biome.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_menu_text.cpp"
@@ -389,6 +390,7 @@ if(MKW_BUILD_NSMBW)
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_title_quit.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_death_counter.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_level_timer.cpp"
+        "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_hud_live.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_menu_mouse.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_title_biome.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_menu_text.cpp")
@@ -466,7 +468,7 @@ if(MKW_BUILD_NSMBW)
     # The release version, set only here. It goes into the exe's version resource (further down),
     # the launcher's update check compares it with the newest GitHub release tag v<version>
     # (nsmbw_launcher_update.cpp), and package_nsmbw.ps1 reads this line to name the zip.
-    set(NSMBW_VERSION_DOT "0.3.1")
+    set(NSMBW_VERSION_DOT "0.4.0")
     string(REPLACE "." "," NSMBW_VERSION_COMMA "${NSMBW_VERSION_DOT},0")
     target_compile_definitions(NSMBWCompiled PRIVATE NSMBW_VERSION="${NSMBW_VERSION_DOT}")
     target_link_libraries(NSMBWCompiled PRIVATE mkw::toml11 mkw::pugixml)  # pugixml: the mod menu reads Riivolution XML

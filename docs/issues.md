@@ -1273,12 +1273,20 @@ the affected translations and shard manifest. Both map to the same USA addresses
 - **Verified:** P1 build unchanged in behaviour (same run as above). Not built or run for E2: the developer has no USA rev 2 disc.
 - **Scope:** Unconfirmed (no E2 run; NSMBW-specific constant).
 
-## 2026-12-19 - Course list: the mouse's cursor lagged behind, page arrows not clickable
+## 2026-12-17 - Level timer and death counter misplaced at 21:9 and after a mid-course switch
 
-- **Symptom:** developer report: on the Free Mode / Coin Battle course list the cursor didn't keep up with the mouse, and the left / right page arrows weren't clickable.
-- **Root cause:** the list had no jump, so the driver moved one card per d-pad step (7-19 frames each, up to 88 frames corner to corner). The arrows were not in the menu table. Two more found while fixing: the driver targeted cards without a course (their `N_courseInfo_00` stays shown; the game's own test is the card's panes at +584 / +588), and the page-turn press right after a jump was dropped by the menu's key-repeat state.
-- **Fix:** jump EDITs in copies of 0x8079AF70 / 0x8079B1C0 (`nsmbw_mouse_course_list*.cpp`); `nsmbw_menu_mouse.cpp` computes the card index from the grid, skips cards the game won't select, and handles arrow clicks (jump to the row's end card, then press that way, resent until the page changes). Verified: corner to corner in 4 frames; four arrow clicks turned four pages.
-- **Scope:** NSMBW-specific (this menu's code and layout).
+- **Symptom:** developer report: the HUD overlay was "completely broken in ultrawide", and broke when a switch was turned off and back on.
+- **Root cause:** two separate faults in `nsmbw_level_timer.cpp` / `nsmbw_death_counter.cpp`. (1) Both drew on the default `nsmbw_menu_draw::Canvas`, always the centred 16:9 area, at fixed x positions measured at 16:9 (±273 units). At 21:9 the game's HUD follows the picture's edges (`N_proportionL_00` / `_R_00`), so ours stayed in the middle. (2) They chose their rows from the current F10 switches, but the HUD layout only changes at the next course load (the file is read when the STAGE scene is created). After a mid-course change the two disagreed, e.g. the timer turned on with the clock removed was drawn in the clock's place, where that course's layout had put the score.
+- **Fix:** the overlay draws on a canvas the shape of the running picture (`nsmbw_hud_slots::HudCanvas`, the options menu's rule) and measures x from its edges (`kRightInset`, `kLivesIconInset`). Rows come from the layout actually served (`NsmbwHudServedMask`, nsmbw_layout_patch.cpp; superseded 2026-12-18: the HUD changes live and the rows read `NsmbwHudAppliedMask`, nsmbw_hud_live.cpp). The timer stacks top-right, in the clock's place only when that layout left it, otherwise under the game's row. The death counter stacks top-left (lives row per player when that layout kept it, otherwise under the coins / Star Coins). Verified at 21:9: `uwA` (normal HUD), `uwB` (mask 0x63), `uwToggle_before/after` (timer switched on mid-course: on the row under the score). 16:9 unchanged (`ar169`).
+- **Scope:** NSMBW-specific (our overlay).
+- **Later the same day (4:3):** the game's 4:3 mode draws its HUD 1.133x larger from the picture's top corners (measured from `ar169` / `ar43`: three rows agree to 0.2%, edges unchanged); `nsmbw_hud_slots::Scale()` applies that to our rows, sizes and left insets. Verified `ar43b`, `ar43c`. The factor is measured, not derived from the game's code: **Unconfirmed** why it is 1.133. 4:3 mode in a 16:9 window not tested.
+
+## 2026-12-19 - Lives count shown under the death counter with Infinite lives
+
+- **Symptom:** developer report: with Infinite lives on, turning the death counter on brought the game's lives count back, with our per-player deaths drawn over it.
+- **Root cause:** `nsmbw_hud_live.cpp` made the lives pane (`N_areaZanki_00`) visible whenever the death counter used the lives row (`kLivesRowUsed`). Using the row only needs its space kept free, which the row offsets already do; the pane itself should stay hidden.
+- **Fix:** the lives pane is hidden whenever Infinite lives is on; `kLivesRowUsed` now only stops the coins and Star Coins moving up into the row. Verified `liveDeaths_after` (death counter switched on mid-course, mask 0x01 -> 0x41): badge and "0" only, no Mario x99.
+- **Scope:** NSMBW-specific (our HUD switches).
 
 ## 2026-12-19 - World map showed no follower for a player playing Mario when player 1 was not Mario
 
@@ -1300,6 +1308,13 @@ the affected translations and shard manifest. Both map to the same USA addresses
 - **Root cause:** the game's sound archive. The map plays the voice correctly for the character (`dWmSeManager_c` 0x801050E0 -> `SndObjctPly` 0x8019AAB0 on that character's object), but in `wii_mj2d_sound.brsar` the entries `SE_VOC_{LU,KO,KO2}_CS_COURSE_IN` and `_CS_COURSE_IN_HARD` have volume 0 (Mario's 124): the original game never had anyone but Mario alone on the map. Their `_CS_COURSE_IN_MULTI` entries are audible (64 / 84 / 64). Evidence: a temporary per-voice log in `ax_mix.cpp` showed Mario's course-in voice mixed (peak 26475) and nothing mixed for Luigi, although the game's request had started a sound.
 - **Fix:** `projects/nsmbw/native/nsmbw_map_voice.cpp`, a structural copy of 0x801050E0: for a character other than Mario, VOICE_CS_COURSE_IN (5) and _HARD (7) are played as VOICE_CS_COURSE_IN_MULTI (6). Verified in the mixer: Luigi's voice mixed (peak 13355), Blue Toad's (peak 11242); `NSMBW_LOG_P1_CHARACTER=1` logs each substitution. Not checked by ear.
 - **Scope:** NSMBW-specific (game data that assumes Mario is player 1). Same archive, also volume 0 for Luigi and both Toads: `PLAYER_DECIDE` (the Start Game voice our 0x807A1B60 copy plays for player 1's character), `GAME_OVER`; and `CLEAR_HELPED` for the Toads. Not changed.
+
+## 2026-12-19 - Course list: the mouse's cursor lagged behind, page arrows not clickable
+
+- **Symptom:** developer report: on the Free Mode / Coin Battle course list the cursor didn't keep up with the mouse, and the left / right page arrows weren't clickable.
+- **Root cause:** the list had no jump, so the driver moved one card per d-pad step (7-19 frames each, up to 88 frames corner to corner). The arrows were not in the menu table. Two more found while fixing: the driver targeted cards without a course (their `N_courseInfo_00` stays shown; the game's own test is the card's panes at +584 / +588), and the page-turn press right after a jump was dropped by the menu's key-repeat state.
+- **Fix:** jump EDITs in copies of 0x8079AF70 / 0x8079B1C0 (`nsmbw_mouse_course_list*.cpp`); `nsmbw_menu_mouse.cpp` computes the card index from the grid, skips cards the game won't select, and handles arrow clicks (jump to the row's end card, then press that way, resent until the page changes). Verified: corner to corner in 4 frames; four arrow clicks turned four pages.
+- **Scope:** NSMBW-specific (this menu's code and layout).
 
 ## Open / unconfirmed items
 
@@ -1351,6 +1366,7 @@ Not fixed, or fixed by a guess. Listed so the scope split later does not miss th
 - Animated tiles at 528p (2026-11-15): ? blocks and coins copied into the tileset atlas at the render scale can't show HD-pack art at native resolution (32x32 copy). By design; HD at any higher scale.
 - Presenter creep on the world map (2026-11-15): the presenter's GPU wait climbs 0.02 -> ~1.8 ms and Present 0.2 -> ~3.8 ms over ~30 s, then stays until a scene change. Not the refresh mismatch (it ramps with Match display too), not textures/caches, GPU work, GPU clock or present mode. With fixed 180 FPS it makes groups late (11 one-period slides in 240 s); with Match display there were none. Cause unknown.
 - Options menu (2026-10-29): the map window's final position, the lighter outlines, the prompts inside the window and the X / Z key migration are built but not yet seen on screen.
+- HUD overlay in 4:3 mode (2026-12-17): the 1.133 scale (`nsmbw_hud_slots.h` kScale43) is measured from screenshots, not traced in the game's code; untested in a 16:9 window.
 - Experimental versions E2, P2, J1, J2, K, W (2026-12-12, PRs #28-#33 by HodgkinsStudios): contributor-reported as fully playable on their integrated branch; none built or run by this project (no discs). Their address maps rest on the community map plus bounded `d_basesNP` BSS corrections and per-version audits; the IPC wrapper override is left out for J/K/W on audit evidence only.
 - Player 1 character (2026-11-15): not yet seen - a file saved with a non-Mario player 1 started from the title, the custom-TPL Mario portrait in the selector, and USA with the selector overrides. The selector voices (0x80771090, 0x807A1B60) are checked by log only, not by ear. (The other players' map models: fixed 2026-12-19. Free Mode / Coin Battle character select: fixed 2026-12-19.)
 - Voices that are volume 0 in the sound archive for Luigi and the Toads (2026-12-19): `GAME_OVER`, `CLEAR_HELPED` (Toads) not changed. `PLAYER_DECIDE` (game setup Start Game): the 0x807A1B60 copy now plays `SE_VOC_{LU,KO,KO2}_CS_DECIDE_JOIN` (882 / 953 / 1023; volume 124 / 127 / 127, same sound file 162) instead. Verified in the mixer (temporary per-voice log): player 1 Yellow Toad, Start Game -> `decide voice 1023`, a voice mixed at peak 30735 (Mario's 803: 22428), then the world map loaded (VoiceEndWait waited on it). Not heard by ear.

@@ -67,7 +67,7 @@ struct RuntimeUserConfig {
     std::optional<bool> levelTimer;
     // NSMBW: [gameplay] unlimited_time - true stops the course clock (nsmbw_unlimited_time.cpp) and
     // removes it from the HUD; hud_coins / hud_star_coins / hud_score - false removes that part of
-    // the course HUD (nsmbw_layout_patch.cpp, from the next course loaded).
+    // the course HUD (nsmbw_hud_live.cpp, at once).
     std::optional<bool> unlimitedTime;
     std::optional<bool> hudCoins;
     std::optional<bool> hudStarCoins;
