@@ -44,6 +44,11 @@ constexpr float kLeftIconInset = 38.0f; // the left column's icons (coin, lives)
 // outline shows; an opaque black drew a box behind every digit (2026-12-02). Sizes match the score.
 constexpr float kNumberSize = 21.0f;
 constexpr float kIconSize = 15.0f;
+// The coin icon (N_coin_00), measured 2026-12-19 from a 21:9 screenshot of 1-1 (picture 857 px tall,
+// 2.506 px per unit): 17.6 x 20.7 units, centred 43.9 units from the left edge, 6 right of the
+// lives icon's 38. The death counter's skull uses that height and centre.
+constexpr float kSkullSize = 20.0f;
+constexpr float kCoinIconDx = 6.0f;
 
 // The game's 4:3 mode (F10 > Graphics > Aspect ratio "4:3 (letterboxed)") draws its HUD larger, about
 // the picture's top corners: measured 2026-12-17 in the same 640x480 window (ar169 / ar43 shots), the

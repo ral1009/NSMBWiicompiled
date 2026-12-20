@@ -2944,3 +2944,17 @@ Contributed by HodgkinsStudios in PRs ral1009/NSMBWiicompiled#25-#33. The code, 
 
 **What's next**
 - The developer tries it with a real mouse.
+
+## 2026-12-19 — Death counter: a skull icon at the coin icon's size and x
+
+**What I did**
+- Developer report, with a 21:9 screenshot: the death counter looked out of place. Its icon was a small coloured player badge with a red miss mark, smaller than the HUD's icons and left of the coin icon. Asked for a skull, the other icons' size, at their x.
+- `nsmbw_death_counter.cpp` now draws a skull made from shapes (`Skull`): white cranium and jaw over a dark copy grown by the outline width, with dark eyes, nose and tooth gaps. The dark is the HUD art's outline colour. It replaces both the badge and the miss mark. With two or more players, each player's skull gets a small number tag in that player's colour.
+- Size and place come from the coin icon, measured in the developer's screenshot. The picture was 857 px tall (2.506 px per canvas unit). The coin is 17.6 x 20.7 units, centred 43.9 units from the left edge. So the skull is 20 units tall (`kSkullSize`), centred 6 units right of the lives icon's inset (`kCoinIconDx`, `nsmbw_hud_slots.h`). Both are scaled by the 4:3 factor like everything else.
+
+**Evidence**
+- `build_nsmbw\shots\skullA_t50.png`: 21:9 in `portable_hud`, Infinite lives + death counter, 1-1. The skull is the coin's height and in the same column, with the count beside it.
+- Not checked: the total (lives shown) layout at 16:9. Its run reached the course, but the game window was behind another window when the screenshot was taken. Also not checked: two players' tags and 4:3.
+
+**What's next**
+- The developer checks it in play.
