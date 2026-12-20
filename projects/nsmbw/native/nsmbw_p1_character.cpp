@@ -25,6 +25,11 @@
 //   0x809352A0  file-start reset, char per slot {0,1,3,2}   read by 0x807A1E80, 0x807A0440
 //   0x80933CC0  a slot's starting char {0,1,3,2}             read by 0x807714C0
 //   0x80933D20  slot -> starting position {0,3,2,1}          read by 0x8076FEE0
+//   0x8093CDF0  world-map follower k -> character {0,1,3,2}  read by 0x808EB7D0
+// The last one: the map builds three followers (WM_SUBPLAYER, params 1-3, spawned by 0x80902BD0),
+// one per *character* - Luigi, Yellow Toad, Blue Toad - and shows the ones whose character is in
+// play. With player 1 not Mario, Mario had no follower (a player 2 playing Mario walked invisibly)
+// and player 1's own character had one (2026-12-19 log: followers p1 m1, p2 m3, p3 m2).
 // So the file-start reset keeps player 1's character, and no other slot starts on it. (Every reader
 // found through the REL's relocation table; all load the tables from memory.) Re-checked every frame
 // from mPlayerType[0] (NsmbwP1CharacterTick), so a character loaded from a save takes effect before
@@ -50,6 +55,7 @@ namespace {
 constexpr uint32_t kPlayerTypeAddr = NSMBW_VA(0x80355160u);  // daPyMng_c::mPlayerType[4]
 constexpr uint32_t kPlayerEntryAddr = NSMBW_VA(0x80355150u); // daPyMng_c::mPlayerEntry[4]: slot is in the game
 constexpr uint32_t kResetTable = NSMBW_VA(0x809352A0u);
+constexpr uint32_t kMapFollowerTable = NSMBW_VA(0x8093CDF0u);
 constexpr uint32_t kStartCharTable = NSMBW_VA(0x80933CC0u);
 constexpr uint32_t kStartPosTable = NSMBW_VA(0x80933D20u);
 constexpr uint32_t kPosToCharTable = NSMBW_VA(0x80933D00u); // carousel position -> character
@@ -107,7 +113,7 @@ bool Holds(uint32_t addr, const std::array<uint32_t, 4>& w) {
 }
 bool TablesMatch(uint32_t c, bool mario) {
     const Wanted w = WantedFor(c, mario);
-    return Holds(kResetTable, w.chars) && Holds(kStartCharTable, w.chars) && Holds(kStartPosTable, w.startPos) &&
+    return Holds(kResetTable, w.chars) && Holds(kMapFollowerTable, w.chars) && Holds(kStartCharTable, w.chars) && Holds(kStartPosTable, w.startPos) &&
            Holds(kPosToCharTable, w.posToChar) && Holds(kCharToPosTable, w.charToPos);
 }
 void Write(uint32_t addr, const std::array<uint32_t, 4>& w) {
@@ -137,6 +143,7 @@ void ApplyTables(uint32_t c) {
     if (uint32_t(g_applied) == c && g_appliedMario == mario && TablesMatch(c, mario)) return;
     const Wanted w = WantedFor(c, mario);
     Write(kResetTable, w.chars);
+    Write(kMapFollowerTable, w.chars);
     Write(kStartCharTable, w.chars);
     Write(kStartPosTable, w.startPos);
     Write(kPosToCharTable, w.posToChar);
@@ -2234,7 +2241,11 @@ loc_807A0DE8:
     r0 = MemoryInline::FlatRead32((r31 + 900));
     // EDIT: on the world map player 1 starts not joined inside the screen (dInfo_c keeps its 3), so
     // selector 0 runs for it like for a joining player and player 1 can pick another character.
-    if (OnWorldMap() && OnePlayerSelect(r30)) r0 = 0;
+    // Also in game setup: story mode's StartMember already wrote 0 to dInfo_c+0x384, but Free Mode /
+    // Coin Battle (mGameFlag bit 0x10) run the inlined reset 0x800BB180 just above, which puts 3 back,
+    // and player 1's slot then opened as joined: a Mario figure was placed at its spot and stayed
+    // behind player 1's chosen character (2026-12-19, shots/fm5_t62_0.png).
+    if (OnePlayerSelect(r30)) r0 = 0;
     MemoryInline::FlatWrite32((r30 + 1680), r0);
 }
 
@@ -5050,8 +5061,12 @@ PPC_NATIVE_OVERRIDE_VOID(807AC7A0, NsmbwSelectPlayerDecide_807AC7A0, (CpuContext
 // dNumberOfPeopleChange_c's ButtonSelect (0x807A1B60) has the cursor in +1736: 0 Start Game, 1 Back.
 //   - Start Game played SE_VOC_MA_PLAYER_DECIDE (803, 804 when small) whoever player 1 is, and
 //     dScGameSetup_c's VoiceEndWait (0x80919130) waits while 803 plays. EDIT: player 1's own
-//     character's decide voice (Luigi 875, Blue Toad 946, Yellow Toad 1016; only Mario has a small
-//     variant; names from the disc's wii_mj2d_sound.brsar), and VoiceEndWait waits on that one.
+//     character's decide voice, and VoiceEndWait waits on that one. For Luigi and the Toads that is
+//     SE_VOC_xx_CS_DECIDE_JOIN (Luigi 882, Blue Toad 953, Yellow Toad 1023), not _PLAYER_DECIDE
+//     (875 / 946 / 1016, used until 2026-12-19): in the disc's wii_mj2d_sound.brsar the latter have
+//     volume 0 (Mario's 114), so Start Game was silent for them. CS_DECIDE_JOIN is the counterpart -
+//     volume 0 only for Mario, 124 / 127 / 127 for the others, same sound file (162) - and only
+//     Mario has a small variant.
 //   - Back ends the screen with +1736 = 1, and dScGameSetup_c's ConnectionCheck (0x80918D10) then
 //     goes back to StartMember ("Number of Players"). With player 1 choosing, Back should return to
 //     the character select (developer report 2026-11-15). ButtonSelect's Back marks
@@ -5079,7 +5094,7 @@ uint32_t Player1Character(uint32_t screen) {
 }
 
 uint32_t DecideVoice(uint32_t screen, bool small) {
-    static constexpr uint32_t kVoice[4] = {803, 875, 946, 1016}; // MA, LU, KO (Blue), KO2 (Yellow)
+    static constexpr uint32_t kVoice[4] = {803, 882, 953, 1023}; // MA _PLAYER_DECIDE; LU, KO (Blue), KO2 (Yellow) _CS_DECIDE_JOIN // nsmbw-va: not an address
     const uint32_t ch = SelectorOffersMario() ? Player1Character(screen) : 0u;
     const uint32_t voice = (ch == 0 && small) ? 804u : kVoice[ch];
     g_decideVoice = voice;

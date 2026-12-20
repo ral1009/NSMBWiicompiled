@@ -2859,3 +2859,61 @@ Contributed by HodgkinsStudios in PRs ral1009/NSMBWiicompiled#25-#33. The code, 
 
 **What's next**
 - The developer tries it with a real mouse.
+
+## 2026-12-19 — Multiplayer: map followers, Free Mode / Coin Battle character select, course-in voices
+
+**What I did**
+- Developer report, three items: no character voices entering a level when player 1 isn't Mario; Add/Drop Players doesn't update the character models on the world map; choosing player 1's character in Free Mode / Coin Battle is broken. All tested in a portable copy (`build_nsmbw\portable_mp`) with scripted presses (`NSMBW_TEST_INPUT` for players 1 and 2, the fake mouse for the file-select buttons).
+- **Map followers** (`projects/nsmbw/native/nsmbw_p1_character.cpp`): the table 0x8093CDF0 is now rewritten with the same Mario <-> player-1 swap as the three start tables.
+- **Free Mode / Coin Battle**: the EDIT in the Add/Drop setup copy (0x807A0DB0) that opens player 1's slot as not joined now applies in game setup too, not only on the map.
+- **Voices**: not reproduced in this first pass (the game-side request looked right); found and fixed later the same day, see the end of this entry.
+- Temporary diagnostics (a logging copy of `SndObjctPly` 0x8019AAB0, per-frame logs of the map's sound objects and followers) were removed again before the final build; the shard manifest was regenerated after removing the override file.
+
+**What broke / what was found**
+- *Followers are per character.* The map spawns three followers (WM_SUBPLAYER, params 1-3, 0x80902BD0). Each picks its model from 0x8093CDF0 = {0,1,3,2} by its parameter, so they are Luigi, Yellow Toad and Blue Toad, and the ones whose character is in play are shown. Log: `subs p1 m1, p2 m3, p3 m2`. Mario has none, because in the original game he is always player 1. With player 1 as Yellow Toad and player 2 as Mario, the map showed Yellow Toad alone (`mpm9_t93`). Changes among Luigi and the Toads already worked without any reload (player 2 Blue Toad -> Luigi, `mpm8_t90`), and dropping a player removed its follower (`mpm4_t76`).
+- *Free Mode / Coin Battle.* The setup copy runs an inlined reset (0x800BB180) when `mGameFlag` bit 0x10 is set: player types back to {0,1,3,2}, player 1 joined. That undid game setup's "player 1 not joined" for the selector, so player 1's slot opened joined, a Mario figure was placed there, and it stayed behind the character player 1 then chose (`fm5_t62`: Luigi with Mario behind him). The pick itself did reach the level.
+- *Voices.* The map plays player voices through `dWmSeManager_c` (0x801050E0), which keeps one `SndObjctPly` per character (logged characters 0 1 2 3) and picks one by the model's character byte (+337 of the model, set from the model type; player 1's map model was already fixed on 2026-11-15). Logged through the temporary copy: with player 1 as Luigi alone, and as Yellow Toad with player 2, the course-in voice (VOICE_CS_COURSE_IN 5 / _MULTI 6) was requested on that character's object and its sound stayed attached ~50-67 frames, like Mario's. So the logic plays it; nothing found that silences it. The one missing voice was the missing Mario follower's.
+- Also seen: on the map's Add/Drop, player 1's open card counts as not joined, so player 2 could confirm Mario while player 1 was still Mario; player 1's Mario confirm was then refused until it moved (`mpm6_t83`). That is the rule the game uses between players 2-4, left as is.
+
+**Evidence**
+- Followers: same script before/after; after, `subs p1 m1, p2 m0, p3 m2` and Mario walks behind Yellow Toad (`mpm10_t90`, rerun on the clean build `fin1_t90`); entering 1-1 then played both course-in voices (Yellow Toad's and Mario's).
+- Free Mode: screen slot states at open `0 0 0 0` (were `3 0 0 0`), Luigi alone on the 2 Players screen (`fm8_t31`, clean build `fin2_t31`), 1-1 played as Luigi + Yellow Toad (`fm7_t42`). Coin Battle: the same screen, then the arena as Luigi + Yellow Toad (`cb3_t36`).
+- Not checked: voices by ear (no audio capture in the runtime), 3-4 players, USA.
+
+**What I learned**
+- *Per-character vs per-player objects:* the map's followers and its voice objects exist once per character, not per player slot, so any table that maps "the other players" to characters must leave out player 1's character, whoever that is.
+
+**What's next**
+- The developer to check voices by ear (single player as Luigi; two players with someone as Mario) and say whether the report was a different case.
+
+**Later the same day (voices, single player)**
+- The developer said the silent voice was alone as Luigi / a Toad. A temporary per-voice log in the mixer (`ax_mix.cpp`: each voice's sample peak over its first 60 frames) showed the difference: with Mario the course-in voice was mixed (peak 26475); with Luigi no voice was mixed at all, although the game had started the sound.
+- Cause, from the sound archive (parsed `wii_mj2d_sound.brsar`'s sound table): `SE_VOC_{LU,KO,KO2}_CS_COURSE_IN` and `_HARD` have volume 0, Mario's 124; the `_MULTI` versions are audible for everyone. *Volume 0 in the archive* means the sound "plays" with no output, which is why the game's own logic looked right.
+- Fix: `projects/nsmbw/native/nsmbw_map_voice.cpp` (structural copy of 0x801050E0) plays _MULTI for non-Mario characters. Mixer after: Luigi peak 13355, Blue Toad peak 11242. Diagnostics removed again.
+- Same data problem: `PLAYER_DECIDE`, the Start Game voice our 0x807A1B60 copy plays for player 1's character, is volume 0 for Luigi and the Toads. It now plays their `CS_DECIDE_JOIN` (Luigi 882, Blue Toad 953, Yellow Toad 1023; volume 124 / 127 / 127, same sound file), which is volume 0 only for Mario - the same line recorded once per character. Mixer: Yellow Toad's 1023 mixed at peak 30735 (Mario's 803: 22428), and the map loaded after it. Scripting note: in game setup the self-test stops at file select, then the 2nd scripted press picks the file, the 3rd picks "1", and player 1's card opens ~20 frames later.
+- Not changed: `GAME_OVER` (Luigi, Toads) and `CLEAR_HELPED` (Toads), also volume 0.
+
+## 2026-12-19 — Mouse in the game's menus: course list jumps and page arrows
+
+**What I did**
+- Developer report: on the Free Mode / Coin Battle course list the cursor didn't keep up with the mouse, and the left / right page arrows weren't clickable.
+- **Jump straight to a card.** The course list's key wait (`dMultiCourseSelect_c`, 0x8079AF70) and its key-repeat state (0x8079B1C0) are structural copies with one EDIT each (`projects/nsmbw/native/nsmbw_mouse_course_list.cpp`, `..._repeat.cpp`). Both call 0x807994A0, which turns the pressed direction into the next card index (+0x4F4: 0-4 top row, 5-9 bottom; the page is +1280; the previous index goes to +0x4F8). The EDIT replaces that result with the mouse's target (jump id 6), only when the game's own pick kept the page and only for a card the game itself would select.
+- **Which card the mouse is on.** The index comes from the card's place in the 5 x 2 grid, with the column spacing measured from the cards (the game's 4:3 mode scales layouts). The next page's ten cards are laid out off-screen to the right and are never a target.
+- **Page arrows.** They are `P_arrowL_00` / `P_arrowR_00` beside the world title, in the MULTI_COURSE_SELECT layout (profile 701). With keys the page turns when the cursor is on a row's last card and the player presses on (`NextPageBeforeButtonReturn` -> `NextPageScroll`). So a click on an arrow jumps to that row's end card, then presses that way.
+- The animation fast-forward's layout lookup (`LytBaseFor`) now caches every layout instead of one; stepping across cards used to rescan every game object for each card, every frame.
+
+**What broke / what was found**
+- *Cards without a course.* A page with fewer courses (World 3's bottom row) keeps the missing cards' `N_courseInfo_00` panes shown, so the mouse targeted them. The game refused the jump, and the driver stepped right off the row's end, which turned the page. The driver now uses the game's own test (0x807994A0: one of the card's panes at +584 / +588 shown) for hover targets and for the right arrow's row end.
+- *Lost page-turn press.* The press that turns the page, sent 7 frames after the jump to the row's end, was dropped every time: the menu is in its key-repeat state then. The driver now resends it (up to 4 times) while the page hasn't changed and the cursor is still on that card.
+
+**Evidence** (16:9, portable copy, scripted fake mouse, `NSMBW_LOG_MENU_MOUSE`)
+- Corner to corner (card 0 -> 9): 4 frames with the jump; 88 frames stepping before.
+- Arrow clicks right, right, left, left: pages 0 -> 1 -> 2 -> 1 -> 0, four `keyWait -> NextPageBeforeButtonReturn` transitions; each turn needed one resend (`page not turned yet: press ... again`). Hovering cards afterwards jumped (cards 8 and 7 on page 0).
+- Hover on World 3's missing bottom-right card: no target, no steps.
+- Not checked: 4:3 and 21:9, Coin Battle's list (same class), with a real mouse.
+
+**What I learned**
+- *Double-buffered pages:* the list holds 20 card layouts, the page shown and the next one parked off-screen, and swaps them on a turn, so "every shown button" includes ten the player can't see.
+
+**What's next**
+- The developer tries it with a real mouse.
