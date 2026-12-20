@@ -2834,3 +2834,28 @@ Contributed by HodgkinsStudios in PRs ral1009/NSMBWiicompiled#25-#33. The code, 
 **Evidence** (portable copy `portable_lives`)
 - With `map.enter.key = z,mouse_middle` in its `nsmbw_controls.ini`, a middle click posted to the game window (`WM_MBUTTONDOWN` / `UP`, which works without focus) while parked on the world map: `p1 scene=3 context=map ... actions=0x0100`, then the course intro and the course were created. No self-test press happened in between. The file was restored afterwards.
 - 2026-12-19: the developer bound a mouse button in Options > Controls and confirmed it works ("It works"). Still not checked individually: the menu driver skipping a bound button, the side buttons.
+
+## 2026-12-19 — Mouse in the game's menus: course list jumps and page arrows
+
+**What I did**
+- Developer report: on the Free Mode / Coin Battle course list the cursor didn't keep up with the mouse, and the left / right page arrows weren't clickable.
+- **Jump straight to a card.** The course list's key wait (`dMultiCourseSelect_c`, 0x8079AF70) and its key-repeat state (0x8079B1C0) are structural copies with one EDIT each (`projects/nsmbw/native/nsmbw_mouse_course_list.cpp`, `..._repeat.cpp`). Both call 0x807994A0, which turns the pressed direction into the next card index (+0x4F4: 0-4 top row, 5-9 bottom; the page is +1280; the previous index goes to +0x4F8). The EDIT replaces that result with the mouse's target (jump id 6), only when the game's own pick kept the page and only for a card the game itself would select.
+- **Which card the mouse is on.** The index comes from the card's place in the 5 x 2 grid, with the column spacing measured from the cards (the game's 4:3 mode scales layouts). The next page's ten cards are laid out off-screen to the right and are never a target.
+- **Page arrows.** They are `P_arrowL_00` / `P_arrowR_00` beside the world title, in the MULTI_COURSE_SELECT layout (profile 701). With keys the page turns when the cursor is on a row's last card and the player presses on (`NextPageBeforeButtonReturn` -> `NextPageScroll`). So a click on an arrow jumps to that row's end card, then presses that way.
+- The animation fast-forward's layout lookup (`LytBaseFor`) now caches every layout instead of one; stepping across cards used to rescan every game object for each card, every frame.
+
+**What broke / what was found**
+- *Cards without a course.* A page with fewer courses (World 3's bottom row) keeps the missing cards' `N_courseInfo_00` panes shown, so the mouse targeted them. The game refused the jump, and the driver stepped right off the row's end, which turned the page. The driver now uses the game's own test (0x807994A0: one of the card's panes at +584 / +588 shown) for hover targets and for the right arrow's row end.
+- *Lost page-turn press.* The press that turns the page, sent 7 frames after the jump to the row's end, was dropped every time: the menu is in its key-repeat state then. The driver now resends it (up to 4 times) while the page hasn't changed and the cursor is still on that card.
+
+**Evidence** (16:9, portable copy, scripted fake mouse, `NSMBW_LOG_MENU_MOUSE`)
+- Corner to corner (card 0 -> 9): 4 frames with the jump; 88 frames stepping before.
+- Arrow clicks right, right, left, left: pages 0 -> 1 -> 2 -> 1 -> 0, four `keyWait -> NextPageBeforeButtonReturn` transitions; each turn needed one resend (`page not turned yet: press ... again`). Hovering cards afterwards jumped (cards 8 and 7 on page 0).
+- Hover on World 3's missing bottom-right card: no target, no steps.
+- Not checked: 4:3 and 21:9, Coin Battle's list (same class), with a real mouse.
+
+**What I learned**
+- *Double-buffered pages:* the list holds 20 card layouts, the page shown and the next one parked off-screen, and swaps them on a turn, so "every shown button" includes ten the player can't see.
+
+**What's next**
+- The developer tries it with a real mouse.

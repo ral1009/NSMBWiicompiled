@@ -1273,6 +1273,13 @@ the affected translations and shard manifest. Both map to the same USA addresses
 - **Verified:** P1 build unchanged in behaviour (same run as above). Not built or run for E2: the developer has no USA rev 2 disc.
 - **Scope:** Unconfirmed (no E2 run; NSMBW-specific constant).
 
+## 2026-12-19 - Course list: the mouse's cursor lagged behind, page arrows not clickable
+
+- **Symptom:** developer report: on the Free Mode / Coin Battle course list the cursor didn't keep up with the mouse, and the left / right page arrows weren't clickable.
+- **Root cause:** the list had no jump, so the driver moved one card per d-pad step (7-19 frames each, up to 88 frames corner to corner). The arrows were not in the menu table. Two more found while fixing: the driver targeted cards without a course (their `N_courseInfo_00` stays shown; the game's own test is the card's panes at +584 / +588), and the page-turn press right after a jump was dropped by the menu's key-repeat state.
+- **Fix:** jump EDITs in copies of 0x8079AF70 / 0x8079B1C0 (`nsmbw_mouse_course_list*.cpp`); `nsmbw_menu_mouse.cpp` computes the card index from the grid, skips cards the game won't select, and handles arrow clicks (jump to the row's end card, then press that way, resent until the page changes). Verified: corner to corner in 4 frames; four arrow clicks turned four pages.
+- **Scope:** NSMBW-specific (this menu's code and layout).
+
 ## Open / unconfirmed items
 
 Not fixed, or fixed by a guess. Listed so the scope split later does not miss them.

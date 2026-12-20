@@ -105,8 +105,8 @@ struct MenuDef {
     std::vector<uint16_t> layoutProfiles = {};
 };
 // Jump ids, shared with the native side: 1 world-map menu (nsmbw_map_options.cpp), 2 pause
-// (nsmbw_pause_options.cpp), 3 file select, 4 player count, 5 Items (nsmbw_mouse_*.cpp).
-enum JumpMenu : uint32_t { kJumpNone = 0, kJumpMapMenu = 1, kJumpPause = 2, kJumpFileSelect = 3, kJumpPlayerCount = 4, kJumpItems = 5 };
+// (nsmbw_pause_options.cpp), 3 file select, 4 player count, 5 Items, 6 course list (nsmbw_mouse_*.cpp).
+enum JumpMenu : uint32_t { kJumpNone = 0, kJumpMapMenu = 1, kJumpPause = 2, kJumpFileSelect = 3, kJumpPlayerCount = 4, kJumpItems = 5, kJumpCourseList = 6 };
 const std::vector<MenuDef>& Menus() {
     static const std::vector<MenuDef> menus = {
         // World-map menu (Star Coins / Add-Drop / Save / Options / Title Screen: 01, 02, 03, 05, 04;
@@ -129,8 +129,10 @@ const std::vector<MenuDef>& Menus() {
         // Free Mode / Coin Battle > number of players (2-4), the same layout as the one-player count.
         // (Steps only: its selection isn't 0x807AC7A0, whose jump it didn't take, 2026-12-17.)
         {"player count (multiplayer)", {"P_2_02", "P_3_02", "P_4_02"}},
-        // Free Mode / Coin Battle course list: a 5 x 2 grid of course cards, each its own layout.
-        {"course list", {"N_courseInfo_00"}, true},
+        // Free Mode / Coin Battle course list: a 5 x 2 grid of course cards, each its own layout (the
+        // next page's ten are laid out off-screen to the right). Index 0-4 top row, 5-9 bottom
+        // (dMultiCourseSelect_c +0x4F4); jumps since 2026-12-19 (nsmbw_mouse_course_list*.cpp).
+        {"course list", {"N_courseInfo_00"}, true, MenuDef::Jump::ByX},
     };
     return menus;
 }
@@ -149,7 +151,27 @@ struct JumpTarget {
     uint32_t menu = kJumpNone;
     int32_t index = -1;
 };
-JumpTarget JumpFor(const MenuDef& m, int slot, const std::string& name, float cx, const std::vector<float>& allCx) {
+// The course list's card index from the card's centre: five columns centred on x = 0 (82.6 layout
+// units apart at 16:9, 2026-12-17 pane dump; the spacing is measured from the cards, as the game's
+// 4:3 mode scales its layouts), top row 0-4, bottom row 5-9. -1 for the next page's cards, laid out
+// off-screen to the right, and while a page scrolls.
+int32_t CourseCardIndex(float cx, float cy, const std::vector<ImVec2>& all) {
+    float pitch = 0, yMin = cy, yMax = cy;
+    for (const ImVec2& a : all) {
+        yMin = std::min(yMin, a.y);
+        yMax = std::max(yMax, a.y);
+        for (const ImVec2& b : all) {
+            const float dx = std::fabs(a.x - b.x);
+            if (std::fabs(a.y - b.y) < 1.0f && dx > 1.0f && (pitch == 0 || dx < pitch)) pitch = dx;
+        }
+    }
+    if (pitch <= 0 || yMax - yMin < 1.0f) return -1;
+    const float col = std::round(cx / pitch) + 2.0f;
+    if (col < 0.0f || col > 4.0f || std::fabs(cx - (col - 2.0f) * pitch) > pitch * 0.1f) return -1;
+    return int32_t(col) + (cy > (yMin + yMax) * 0.5f ? 0 : 5);
+}
+
+JumpTarget JumpFor(const MenuDef& m, int slot, const std::string& name, float cx, float cy, const std::vector<ImVec2>& all) {
     JumpTarget t;
     if (m.jump == MenuDef::Jump::None) return t;
     if (std::strcmp(m.name, "world-map menu / pause") == 0) {
@@ -169,8 +191,10 @@ JumpTarget JumpFor(const MenuDef& m, int slot, const std::string& name, float cx
     const uint32_t id = std::strcmp(m.name, "player count") == 0 ? kJumpPlayerCount
                         : std::strcmp(m.name, "stock items") == 0 ? kJumpItems
                         : std::strcmp(m.name, "file select") == 0 ? kJumpFileSelect
+                        : std::strcmp(m.name, "course list") == 0 ? kJumpCourseList
                                                                    : kJumpNone;
     if (id == kJumpNone) return t;
+    if (id == kJumpCourseList) return {id, CourseCardIndex(cx, cy, all)};
     if (m.jump == MenuDef::Jump::ByName) {
         for (size_t i = 0; i < m.jumpOrder.size(); ++i) {
             if (name == m.jumpOrder[i]) t = {id, int32_t(i)};
@@ -179,7 +203,7 @@ JumpTarget JumpFor(const MenuDef& m, int slot, const std::string& name, float cx
         t = {id, name == "W_multiButton_00" ? 3 : name == "W_multiCoin_00" ? 4 : -1};
     } else { // ByX: how many buttons of the same kind are left of this one
         int32_t rank = 0;
-        for (float x : allCx) rank += x < cx - 1.0f ? 1 : 0;
+        for (const ImVec2& c : all) rank += c.x < cx - 1.0f ? 1 : 0;
         t = {id, rank};
     }
     return t;
@@ -709,7 +733,9 @@ namespace {
 
 constexpr uint32_t kRight = 0x4, kLeft = 0x8, kUp = 0x2, kDown = 0x1, kConfirm = 0x100, kBack = 0x200;
 
-enum class EventKind { Hover, Click, Back, Wheel, Press }; // Press: one press of `wheel`'s bits (Select World)
+// Press: one press of `wheel`'s bits (Select World). PageArrow: the course list's left / right arrow
+// was clicked (`wheel` = kLeft or kRight).
+enum class EventKind { Hover, Click, Back, Wheel, Press, PageArrow };
 struct Event {
     EventKind kind;
     int slot = -1;
@@ -847,6 +873,56 @@ bool FeedSelectWorld(ImVec2 p, const SdlMouse& m) {
     return true;
 }
 
+// The Free Mode / Coin Battle course list's page arrows (2026-12-19), in the MULTI_COURSE_SELECT
+// layout (profile 701; pane names from the d_basesNP string table). Both are shown only when there
+// is a page that way. With keys a page turns when the cursor is on a row's last card and the player
+// presses on (dMultiCourseSelect_c::StateID_NextPageScroll), so a click on an arrow does the same:
+// the game thread jumps to the row's edge card first (DriverBits, PageArrow).
+constexpr uint16_t kProfileMultiCourseSelect = 701;
+constexpr uint32_t kCourseListIndex = 0x4F4; // dMultiCourseSelect_c: the card index on the page, 0-9
+constexpr uint32_t kCourseListCards = 732;   // its ten card objects (dMultiCourseSelectContents_c*)
+
+uint32_t CourseListObject() {
+    uint32_t found = 0;
+    ForEachObject([&](uint32_t owner, uint16_t profile) {
+        if (profile == kProfileMultiCourseSelect) found = owner;
+        return found == 0;
+    });
+    return found;
+}
+
+// Whether the game would put its cursor on card `index` of the page: 0x807994A0's own test, one of
+// the card's panes at +584 / +588 shown. A page with fewer courses keeps the missing cards'
+// N_courseInfo_00 shown (World 3's bottom row, 2026-12-19), so the pane alone doesn't tell.
+bool CourseCardSelectable(uint32_t list, int32_t index) {
+    if (list == 0 || index < 0 || index > 9) return false;
+    const uint32_t card = Memory::Read32(list + kCourseListCards + 4u * uint32_t(index));
+    if (!InGuestRam(card)) return false;
+    const uint32_t a = Memory::Read32(card + 584), b = Memory::Read32(card + 588);
+    return (InGuestRam(a) && (Memory::Read8(a + kPaneFlag) & 1)) || (InGuestRam(b) && (Memory::Read8(b + kPaneFlag) & 1));
+}
+
+uint32_t CourseListArrowAt(ImVec2 p) {
+    static const char* const left[] = {"P_arrowCL_00", "P_arrowL_00"};
+    static const char* const right[] = {"P_arrowCR_00", "P_arrowR_00"};
+    for (const uint32_t root : RootsOwnedBy({kProfileMultiCourseSelect})) {
+        if (!ShownInTree(root)) continue;
+        for (int side = 0; side < 2; ++side) {
+            for (const char* name : side == 0 ? left : right) {
+                const uint32_t pane = FindPane(root, name);
+                Rect r;
+                if (pane == 0 || !ShownInTree(pane) || !LivePaneRect(pane, r)) continue;
+                if (LogDriver()) std::printf("[menu-mouse] course list arrow %s (%.0f,%.0f)-(%.0f,%.0f)\n", name, r.x0, r.y0, r.x1, r.y1);
+                constexpr float kPad = 12.0f; // the arrows are small: a little slack around them
+                if (p.x >= r.x0 - kPad && p.x <= r.x1 + kPad && p.y >= r.y0 - kPad && p.y <= r.y1 + kPad) {
+                    return side == 0 ? kLeft : kRight;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
 // Render thread: turn this frame's mouse into events for the game thread.
 void FeedDriver(ImVec2 mouseWindow, const SdlMouse& m) {
     if (!(m.moved || m.click || m.back || m.wheel != 0)) return;
@@ -870,15 +946,30 @@ void FeedDriver(ImVec2 mouseWindow, const SdlMouse& m) {
                 (hover.rect.x0 + hover.rect.x1) * 0.5f, (hover.rect.y0 + hover.rect.y1) * 0.5f};
         const uint32_t selected = SlotPane(hoverSlot);
         if (const MenuDef* menu = selected != 0 ? MenuFor(ReadName(selected + kPaneName)) : nullptr) {
-            std::vector<float> allCx;
+            std::vector<ImVec2> all; // the centres of the menu's buttons with the hovered one's name
             for (const Button& b : MenuButtons(hoverSlot)) {
-                if (b.rect.name == hover.rect.name) allCx.push_back((b.rect.x0 + b.rect.x1) * 0.5f);
+                if (b.rect.name == hover.rect.name) all.push_back(ImVec2((b.rect.x0 + b.rect.x1) * 0.5f, (b.rect.y0 + b.rect.y1) * 0.5f));
             }
-            const JumpTarget j = JumpFor(*menu, hoverSlot, hover.rect.name, e.cx, allCx);
+            const JumpTarget j = JumpFor(*menu, hoverSlot, hover.rect.name, e.cx, e.cy, all);
             e.jumpMenu = j.menu;
             e.jumpIndex = j.index;
+            // A course card off this page (the next page's, or one scrolling past) or one without a
+            // course is no target.
+            if (j.menu == kJumpCourseList && !CourseCardSelectable(CourseListObject(), j.index)) e.pane = 0;
         }
-        Push(std::move(e));
+        if (e.pane != 0) Push(std::move(e));
+    }
+    if (m.click && menuSlot >= 0 && hoverSlot < 0) {
+        const uint32_t selected = SlotPane(menuSlot);
+        if (selected != 0 && ReadName(selected + kPaneName) == "N_courseInfo_00") {
+            if (const uint32_t dir = CourseListArrowAt(p)) {
+                if (LogDriver()) std::printf("[menu-mouse] course list: %s arrow clicked\n", dir == kLeft ? "left" : "right");
+                Event e{EventKind::PageArrow, menuSlot};
+                e.wheel = int(dir);
+                Push(std::move(e));
+                return;
+            }
+        }
     }
     if (menuSlot < 0) { // no shared cursor: Select World, if it shows
         FeedSelectWorld(p, m);
@@ -912,7 +1003,18 @@ struct Drive {
     int releaseFrames = 0;    // frames with nothing pressed before the next press
     bool stepping = false;    // the last press was a d-pad step towards the target
     uint32_t frame = 0;       // game frames, for the log
-    std::vector<uint32_t> queued; // one-shot presses (back, wheel)
+    struct Queued {
+        uint32_t bits = 0;
+        uint32_t jumpMenu = 0; // a step whose press also asks the menu for a jump
+        int32_t jumpIndex = -1;
+        bool pageTurn = false; // the course list's page-turn press: resent until the page changes
+    };
+    std::vector<Queued> queued; // one-shot presses (back, wheel, page arrows)
+    // A page-turn press in flight (course list): its direction, the page and card it was sent from,
+    // and how many more times it may be sent.
+    uint32_t turnDir = 0, turnPage = 0;
+    int32_t turnCard = -1;
+    int turnTries = 0;
 };
 Drive g_drive;
 
@@ -933,10 +1035,17 @@ constexpr uint32_t kFrameEnd = 4, kFrameCurr = 8, kFrameRate = 16, kFrameFlags =
 
 // The LytBase_c whose root pane is `root`: found once per root by looking for the root pointer in
 // the live game objects (game thread only; its own cache, not SiblingRoots', which the render thread uses).
+// Cached per root (the course list steps across up to three card layouts a frame, 2026-12-19); an
+// entry is trusted only while that LytBase_c still points at the root, so a freed menu's slot is
+// looked up again.
 uint32_t LytBaseFor(uint32_t root) {
-    static uint32_t cachedRoot = 0, cachedLyt = 0;
-    if (root == cachedRoot) return cachedLyt;
-    cachedRoot = root;
+    static std::map<uint32_t, uint32_t> cache;
+    if (auto it = cache.find(root); it != cache.end()) {
+        if (it->second == 0 || Memory::Read32(it->second + kLytRootPane) == root) return it->second;
+        cache.erase(it);
+    }
+    if (cache.size() > 64) cache.clear();
+    uint32_t& cachedLyt = cache[root];
     cachedLyt = 0;
     ForEachObject([&](uint32_t owner, uint16_t) {
         for (uint32_t off = kLytRootPane; off < kOwnerScanBytes; off += 4) {
@@ -1017,9 +1126,29 @@ uint32_t DriverBits() {
                 d.cy = e.cy;
                 if (e.kind == EventKind::Click) d.press = true;
                 break;
-            case EventKind::Back: d.queued.push_back(kBack); break;
-            case EventKind::Wheel: d.queued.push_back(e.wheel > 0 ? kUp : kDown); break;
-            case EventKind::Press: d.queued.push_back(uint32_t(e.wheel)); break;
+            case EventKind::Back: d.queued.push_back({kBack}); break;
+            case EventKind::Wheel: d.queued.push_back({e.wheel > 0 ? kUp : kDown}); break;
+            case EventKind::Press: d.queued.push_back({uint32_t(e.wheel)}); break;
+            case EventKind::PageArrow: {
+                // Move to the edge card of the cursor's row (a jump), then press on: the page turns.
+                // Left turns the page from a row's first card; right from its last card with a course
+                // (0x807994A0: the next card missing counts as the row's end).
+                const uint32_t dir = uint32_t(e.wheel);
+                const uint32_t list = CourseListObject();
+                const int32_t index = list != 0 ? int32_t(Memory::Read32(list + kCourseListIndex)) : -1;
+                if (index < 0 || index > 9) break;
+                int32_t edge = (index / 5) * 5;
+                if (dir == kRight) {
+                    while (edge < (index / 5) * 5 + 4 && CourseCardSelectable(list, edge + 1)) ++edge;
+                }
+                if (LogDriver()) {
+                    std::printf("[menu-mouse] page arrow: card %d, page %u, row end %d\n", index, Memory::Read32(list + 1280), edge);
+                }
+                if (edge != index) d.queued.push_back({dir, kJumpCourseList, edge});
+                d.queued.push_back({dir, 0, edge, true});
+                Drop("page arrow");
+                break;
+            }
             }
         }
         g_events.clear();
@@ -1062,11 +1191,39 @@ uint32_t DriverBits() {
     }
     d.stepping = false;
     if (!d.queued.empty()) {
-        const uint32_t bits = d.queued.front();
+        const Drive::Queued q = d.queued.front();
         d.queued.erase(d.queued.begin());
-        if (LogDriver()) std::printf("[menu-mouse] press 0x%X (%s) at frame %u\n", bits, bits == kBack ? "back" : bits == kConfirm ? "confirm" : "step", d.frame);
-        Hold(bits, 2, 12, active ? current : 0);
+        if (LogDriver()) std::printf("[menu-mouse] press 0x%X (%s) at frame %u\n", q.bits, q.bits == kBack ? "back" : q.bits == kConfirm ? "confirm" : q.jumpMenu != 0 ? "jump" : "step", d.frame);
+        if (q.jumpMenu != 0) { // a step with a jump: waits for the cursor to land, as a step towards a target does
+            g_jumpMenu = q.jumpMenu;
+            g_jumpIndex = q.jumpIndex;
+            g_jumpAge = 0;
+            d.stepping = true;
+            Hold(q.bits, 1, 12, active ? current : 0);
+            return d.holdBits;
+        }
+        if (q.pageTurn) {
+            // After the jump the menu is in its key-repeat state for a few frames, which drops a new
+            // press (2026-12-19: every first page-turn press after a jump was lost); so the press is
+            // sent again while the page hasn't changed and the cursor is still on the row's end card.
+            const uint32_t list = CourseListObject();
+            d.turnDir = q.bits;
+            d.turnPage = list != 0 ? Memory::Read32(list + 1280) : 0;
+            d.turnCard = q.jumpIndex;
+            d.turnTries = 4;
+        }
+        Hold(q.bits, 2, 12, active ? current : 0);
         return d.holdBits;
+    }
+    if (d.turnTries > 0) {
+        const uint32_t list = CourseListObject();
+        if (list != 0 && Memory::Read32(list + 1280) == d.turnPage && int32_t(Memory::Read32(list + kCourseListIndex)) == d.turnCard) {
+            --d.turnTries;
+            if (LogDriver()) std::printf("[menu-mouse] page not turned yet: press 0x%X again at frame %u\n", d.turnDir, d.frame);
+            Hold(d.turnDir, 2, 12, active ? current : 0);
+            return d.holdBits;
+        }
+        d.turnTries = 0;
     }
     if (d.pane == 0 || !active) return 0; // nothing to do, or the cursor is between buttons
     if (current == d.pane) {
