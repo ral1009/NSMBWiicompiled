@@ -3039,3 +3039,26 @@ Contributed by HodgkinsStudios in PRs ral1009/NSMBWiicompiled#25-#33. The code, 
 
 **What's next**
 - Not checked: a real GameCube pad with `for = gamecube`, a keyboard pack on screen, the shake bubble with a pack, a pack name with characters the menu's font lacks.
+
+## 2026-12-19 — Every game version checked before 0.4.0
+
+**What I did**
+- Developer asked for every region version to be checked before the release. Only PAL rev 1 (P1) and USA rev 1 (E1) can be built and run here; the experimental E2, P2, J1, J2, K and W need their discs.
+- *Address check without discs* (scratch script, not in the repo): every P1 address in `runtime/` and `projects/nsmbw/native/` (2,184 uses in 151 files: override addresses, `NSMBW_FUNC`, `NSMBW_VA`, `NSMBW_VA_PAIR`, `NSMBW_SDA13/2`) converted through the address map with each version's `d_basesNP` BSS correction, the same check `gen_version_tables.py` and `nsmbw_va.h` make at build time. E1, E2 and P2: all convert. J1 and J2: one, the `IPCCltInit` override's small-data offset in `os_interrupt.cpp`, which is already compiled out for J1/J2/K/W. K and W were not checked: their maps are built from their discs (`k_address_map.py`, `w_address_map.py`).
+- The version-mapping unit tests (`test_version_mapping`, `test_p2_mapping`, `test_j1_mapping`, `test_j2_mapping`, `test_k_audit`, `test_w_audit`, `test_audit_e2_code`, `test_audit_reference_revisions`) all pass. They need the tools folder on Python's path, so run them from `projects/nsmbw/tools` without `-I`.
+- E1 rebuilt from scratch: `map_function_map.py E1 --prove` (36 functions differ and 2 are unmapped, the same as before; 3 new entries came from PAL seeds added since 2026-11-14, among them 0x802D3590), `gen_version_tables.py E1`, a full translation of the DOL and four RELs, and a build.
+
+**What broke**
+- The first E1 run crashed when it reached the world map: `missing_target 0x80105ab0` (issues.md 2026-12-19). The new map-voice override calls 0x80105BC0, and once the function that calls it is overridden, the translator never reaches it. PAL only worked because its `build/nsmbw` translation dates from 2026-11-06. Seeded in `function_map.txt`.
+- To catch the rest of this class, every `InvokeDirectCpu` / `InvokeIndirectCpu` target in `projects/nsmbw/native` was checked against the translated function files of each version: 103 targets, none missing for P1 or E1 after the seed.
+
+**Evidence**
+- E1 (`build_nsmbw-E1`, portable): title -> world map -> 1-1 -> world map, no crash; `[hud] course HUD found` in 1-1; screenshots show the map (Spanish, 180 FPS). The two screenshots taken during the run both landed on the map, so the level itself is seen only in the log.
+- P1 (`build_nsmbw`): 1-1 with the death counter, timer and moved score (`p1smoke_t50`).
+
+**What I learned**
+- *A stale translation can hide a missing seed*: `build/` keeps functions from older translations, so a fresh translation (another version, or the Linux build-from-disc) is the real test that an override's callees are still translated.
+
+**What's next**
+- Release DLLs (`build_release`, `build_release_compat`, `build_release-E1`, `build_release_compat-E1`) are still from 2026-11-29 / 2026-12-09 and need building. A fresh PAL translation was not run.
+- The target check could become a repo tool, so the next override that calls an otherwise unreached function fails before a build instead of in game.

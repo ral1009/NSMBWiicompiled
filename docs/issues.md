@@ -1330,6 +1330,13 @@ the affected translations and shard manifest. Both map to the same USA addresses
 - **Fix:** the template was rebuilt from the current `.cpp` (arrays and table swapped back for `@ARRAYS@` / `@TABLE@`); regenerating then reproduced the `.cpp` with only line-ending differences (`git diff -w` empty) before any other change.
 - **Scope:** NSMBW-specific (our code generator). The class is general: a generated file edited by hand loses the edit at the next regeneration.
 
+## 2026-12-19 - USA build crashed on reaching the world map (missing_target 0x80105AB0)
+
+- **Symptom:** a fresh USA (E1) translation and build crashed the first time the world map played a voice: `missing_target - guest address 0x80105ab0 was called but is not translated or registered (caller LR=0x8090a004)`. PAL ran normally.
+- **Root cause:** the map-voice override (`nsmbw_map_voice.cpp`, a structural copy of 0x801050E0, added in `82ef4d5`) calls the map-voice-to-VOICE_e function 0x80105BC0 (USA 0x80105AB0) with `InvokeDirectCpu`. The translator doesn't read native code, and once 0x801050E0 is overridden nothing it translates calls 0x80105BC0 any more, so a fresh translation leaves it out. PAL only had it because `build/nsmbw` was last translated on 2026-11-06, before the override existed; a fresh PAL translation (e.g. the Linux build-from-disc) would have crashed the same way. The class is the one in CLAUDE.md ("only called from native C++ ... has to be added to function_map.txt").
+- **Fix:** `projects/nsmbw/function_map.txt` seeds `80105BC0 func_80105BC0`; E1's function map, tables, translation and shards regenerated. A check of every `InvokeDirectCpu` / `InvokeIndirectCpu` target in `projects/nsmbw/native` against the translated functions now finds none missing for P1 or E1 (103 targets). Verified: the USA self-test reaches title, world map, 1-1 and back to the map with no crash, and the course HUD is found in 1-1; PAL reaches 1-1 with the new HUD (screenshot `p1smoke_t50`).
+- **Scope:** NSMBW-specific (one missing seed); the class is general to structural-copy overrides.
+
 ## Open / unconfirmed items
 
 Not fixed, or fixed by a guess. Listed so the scope split later does not miss them.
