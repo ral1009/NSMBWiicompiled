@@ -29,10 +29,13 @@
 // control has no glyph keep the game's own Wii icon; HOME, Nunchuk and Remote cells are left alone.
 //
 // Art: projects/nsmbw/assets/button_glyphs/, built from Kenney's CC0 "Input Prompts" by
-// projects/nsmbw/tools/import_kenney_glyphs.py.
+// projects/nsmbw/tools/import_kenney_glyphs.py. The player's own packs (<user data>\glyphs\<folder>\,
+// loaded by nsmbw_custom_glyphs.cpp) are styles after the built-in ones ("custom:<folder>"); a
+// control a pack has no file for is drawn from the pack's base set.
 
 #include "nsmbw_button_glyphs.h"
 #include "nsmbw_controls.h"
+#include "nsmbw_custom_glyphs.h"
 
 #include "runtime_config.h"
 
@@ -45,6 +48,7 @@
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_keyboard.h>
 
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -608,23 +612,26 @@ constexpr IconCell kCells[] = {
     {&kShakeHand[4], 0, 0, 80, 76, kSpin, true},
 };
 
-GlyphSet g_lastDevice = GlyphSet::Wii; // what "Auto" shows
-GlyphSet g_pinned = GlyphSet::Wii;     // NSMBW_GLYPH_TEST
+// A style the icons can be drawn in: the Wii art (index 0), the four built-in sets (1-4, the
+// enum's order), then each player pack from nsmbw_custom_glyphs, in folder order.
+struct Style {
+    std::string config; // [controller] button_icons: "xbox", "custom:<folder>"
+    std::string label;
+    GlyphSet base;      // the built-in set; for a pack, the one that fills in its missing files
+    const nsmbw_custom_glyphs::Pack* pack = nullptr;
+    std::vector<Glyph> glyphs; // a pack's own icons; never resized after setup (TextureFor keys by address)
+};
+constexpr int kStyleWii = 0, kStyleXbox = 1, kStyleKeyboard = 4;
+std::vector<Style> g_styles;
+
+int g_lastDevice = kStyleWii; // what "Auto" shows
+int g_pinned = -1;            // NSMBW_GLYPH_TEST
 bool g_initialized = false;
 std::string g_appliedSignature;
 bool g_log = false;
+int g_choice = 0; // 0 = Auto, else style g_choice - 1
 
-struct Choice {
-    const char* config;
-    const char* label;
-};
-constexpr Choice kChoices[] = {
-    {"auto", "Auto (last used device)"}, {"wii", "Wii Remote (original)"}, {"xbox", "Xbox"},
-    {"playstation", "PlayStation"},      {"switch", "Nintendo Switch"},    {"keyboard", "Keyboard"},
-};
-int g_choice = 0;
-
-const char* SetName(GlyphSet set) {
+const char* BuiltinName(GlyphSet set) {
     switch (set) {
     case GlyphSet::Xbox: return "xbox";
     case GlyphSet::PlayStation: return "playstation";
@@ -634,45 +641,116 @@ const char* SetName(GlyphSet set) {
     }
 }
 
-GlyphSet SetFromName(const char* name) {
-    for (GlyphSet set : {GlyphSet::Xbox, GlyphSet::PlayStation, GlyphSet::Switch, GlyphSet::Keyboard}) {
-        if (std::strcmp(name, SetName(set)) == 0) return set;
+bool IsWii(int style) { return g_styles[style].base == GlyphSet::Wii; }
+bool IsKeyboard(int style) { return g_styles[style].base == GlyphSet::Keyboard; }
+bool IsPad(int style) { return !IsWii(style) && !IsKeyboard(style); }
+
+// Every control name a built-in set has, plus the mouse buttons (the options menu asks for those).
+bool KnownControl(const std::string& control) {
+    if (control.rfind("mouse_", 0) == 0) return true;
+    for (const auto& glyph : kGlyphs) {
+        if (control == glyph.control) return true;
     }
-    return GlyphSet::Wii;
+    return false;
 }
 
-GlyphSet SetForGamepadType(SDL_GamepadType type) {
+void BuildStyles() {
+    static constexpr std::pair<GlyphSet, const char*> kBuiltins[] = {
+        {GlyphSet::Wii, "Wii Remote (original)"}, {GlyphSet::Xbox, "Xbox"},
+        {GlyphSet::PlayStation, "PlayStation"},   {GlyphSet::Switch, "Nintendo Switch"},
+        {GlyphSet::Keyboard, "Keyboard"},
+    };
+    for (const auto& [set, label] : kBuiltins) g_styles.push_back(Style{BuiltinName(set), label, set});
+    for (const auto& pack : nsmbw_custom_glyphs::Packs()) {
+        Style style{"custom:" + pack.folder, pack.name, GlyphSet::Xbox, &pack};
+        for (GlyphSet set : {GlyphSet::Xbox, GlyphSet::PlayStation, GlyphSet::Switch, GlyphSet::Keyboard}) {
+            if (pack.base == BuiltinName(set)) style.base = set;
+        }
+        style.glyphs.reserve(pack.files.size());
+        for (const auto& file : pack.files) {
+            style.glyphs.push_back(Glyph{style.base, file.control.c_str(), file.png.data(), file.png.size()});
+            if (!KnownControl(file.control)) {
+                std::fprintf(stderr, "[glyphs] %s/%s.png: not a control name the game asks for, unused\n",
+                             pack.folder.c_str(), file.control.c_str());
+            }
+        }
+        g_styles.push_back(std::move(style)); // moving the vector keeps its elements' addresses
+    }
+}
+
+int StyleFromConfig(const std::string& config) {
+    for (int i = 0; i < static_cast<int>(g_styles.size()); ++i) {
+        if (g_styles[i].config == config) return i;
+    }
+    return -1;
+}
+
+bool ContainsNoCase(const char* haystack, const std::string& lowerNeedle) {
+    if (haystack == nullptr) return false;
+    std::string lower(haystack);
+    for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return lower.find(lowerNeedle) != std::string::npos;
+}
+
+// The style "Auto" uses for a pad: the first pack that names its type or part of its name, else
+// the built-in set for its type.
+int StyleForGamepad(SDL_GamepadType type, const char* name) {
+    for (int i = kStyleKeyboard + 1; i < static_cast<int>(g_styles.size()); ++i) {
+        const auto* pack = g_styles[i].pack;
+        if (!IsPad(i)) continue;
+        for (SDL_GamepadType t : pack->forTypes) {
+            if (t == type) return i;
+        }
+        for (const auto& part : pack->forNames) {
+            if (ContainsNoCase(name, part)) return i;
+        }
+    }
     switch (type) {
     case SDL_GAMEPAD_TYPE_PS3:
     case SDL_GAMEPAD_TYPE_PS4:
     case SDL_GAMEPAD_TYPE_PS5:
-        return GlyphSet::PlayStation;
+        return static_cast<int>(GlyphSet::PlayStation);
     case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
     case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
     case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
     case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
-        return GlyphSet::Switch;
+        return static_cast<int>(GlyphSet::Switch);
     case SDL_GAMEPAD_TYPE_GAMECUBE:
-        return GlyphSet::Wii; // no GameCube set yet
+        return kStyleWii; // no built-in GameCube set; a pack with "for = gamecube" covers it
     default:
-        return GlyphSet::Xbox; // Xbox, and generic "standard" pads, which use Xbox labels
+        return kStyleXbox; // Xbox, and generic "standard" pads, which use Xbox labels
     }
 }
 
-const Glyph* FindGlyph(GlyphSet set, const std::string& control) {
-    if (control.empty()) return nullptr;
+int StyleForGamepadId(SDL_JoystickID id) { return StyleForGamepad(SDL_GetGamepadTypeForID(id), SDL_GetGamepadNameForID(id)); }
+
+// The keyboard's style under "Auto": a pack with "for = keyboard", else the built-in one.
+int KeyboardStyle() {
+    for (int i = kStyleKeyboard + 1; i < static_cast<int>(g_styles.size()); ++i) {
+        if (IsKeyboard(i) && g_styles[i].pack->forKeyboard) return i;
+    }
+    return kStyleKeyboard;
+}
+
+// The style's own icon for the control, else its base set's. A pack can hold one file.
+const Glyph* FindGlyph(int style, const std::string& control) {
+    if (control.empty() || style < 0) return nullptr;
+    const Style& s = g_styles[style];
+    for (const auto& glyph : s.glyphs) {
+        if (control == glyph.control) return &glyph;
+    }
     for (const auto& glyph : kGlyphs) {
-        if (glyph.set == set && control == glyph.control) return &glyph;
+        if (glyph.set == s.base && control == glyph.control) return &glyph;
     }
     return nullptr;
 }
 
 // Before any input: the pad on port 0 if there is one, else the keyboard.
-GlyphSet DefaultDevice() {
+int DefaultDevice() {
     const s32 index = PADGetIndexForPort(0);
-    if (index < 0) return GlyphSet::Keyboard;
+    if (index < 0) return KeyboardStyle();
     SDL_Gamepad* gamepad = PADGetSDLGamepadForIndex(static_cast<u32>(index));
-    return gamepad != nullptr ? SetForGamepadType(SDL_GetGamepadType(gamepad)) : GlyphSet::Keyboard;
+    return gamepad != nullptr ? StyleForGamepad(SDL_GetGamepadType(gamepad), SDL_GetGamepadName(gamepad)) : KeyboardStyle();
 }
 
 void NoteSdlEvent(const SDL_Event& event) {
@@ -680,16 +758,16 @@ void NoteSdlEvent(const SDL_Event& event) {
     case SDL_EVENT_KEY_DOWN:
         // F-keys drive the overlay (F10), not the game; don't let opening it flip the icons.
         if (!event.key.repeat && !(event.key.scancode >= SDL_SCANCODE_F1 && event.key.scancode <= SDL_SCANCODE_F12)) {
-            g_lastDevice = GlyphSet::Keyboard;
+            g_lastDevice = KeyboardStyle();
         }
         break;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-        g_lastDevice = SetForGamepadType(SDL_GetGamepadTypeForID(event.gbutton.which));
+        g_lastDevice = StyleForGamepadId(event.gbutton.which);
         break;
     case SDL_EVENT_GAMEPAD_AXIS_MOTION:
         // Past resting drift only: about half tilt / half pull.
         if (event.gaxis.value > 16000 || event.gaxis.value < -16000) {
-            g_lastDevice = SetForGamepadType(SDL_GetGamepadTypeForID(event.gaxis.which));
+            g_lastDevice = StyleForGamepadId(event.gaxis.which);
         }
         break;
     default:
@@ -697,26 +775,26 @@ void NoteSdlEvent(const SDL_Event& event) {
     }
 }
 
-GlyphSet ActiveSet() {
-    if (g_pinned != GlyphSet::Wii) return g_pinned;
+int ActiveStyle() {
+    if (g_pinned >= 0) return g_pinned;
     if (g_choice == 0) return g_lastDevice;
-    return SetFromName(kChoices[g_choice].config);
+    return g_choice - 1;
 }
 
 // Rebuilds the patch list and hands it to aurora only when the resulting icons would change;
 // each hand-off flushes every resolved texture, so it must not happen per frame.
 void ApplyIfChanged() {
-    const GlyphSet set = ActiveSet();
+    const int style = ActiveStyle();
     std::vector<AuroraTexturePatch> patches[std::size(kIconTextures)];
-    std::string signature = SetName(set);
+    std::string signature = g_styles[style].config;
     size_t total = 0;
-    if (set != GlyphSet::Wii) {
+    if (!IsWii(style)) {
         signature += '@';
         signature += nsmbw_controls::ContextName(nsmbw_controls::CurrentContext());
         for (const auto& cell : kCells) {
-            const std::string control = set == GlyphSet::Keyboard ? nsmbw_controls::KeyGlyphFor(cell.wpad)
-                                                                  : nsmbw_controls::GamepadGlyphFor(cell.wpad);
-            const Glyph* glyph = FindGlyph(set, control);
+            const std::string control = IsKeyboard(style) ? nsmbw_controls::KeyGlyphFor(cell.wpad)
+                                                          : nsmbw_controls::GamepadGlyphFor(cell.wpad);
+            const Glyph* glyph = FindGlyph(style, control);
             signature += ':';
             signature += glyph != nullptr ? control : "-";
             if (glyph == nullptr) continue; // keep the game's Wii icon
@@ -743,21 +821,31 @@ void ApplyIfChanged() {
     if (g_log) std::fprintf(stderr, "[nsmbw] button glyphs -> %s (%zu cells)\n", signature.c_str(), total);
 }
 
+void EnsureInitialized() {
+    if (g_initialized) return;
+    g_initialized = true;
+    g_log = std::getenv("NSMBW_LOG_GLYPHS") != nullptr;
+    BuildStyles();
+    g_lastDevice = DefaultDevice();
+    const std::string configured = RuntimeConfigFile::ButtonIcons("auto");
+    if (const int style = StyleFromConfig(configured); style >= 0) {
+        g_choice = style + 1;
+    } else if (configured != "auto") {
+        // A removed or renamed pack: show Auto, but leave the setting for when it comes back.
+        std::fprintf(stderr, "[glyphs] button_icons = \"%s\" not found, using Auto\n", configured.c_str());
+    }
+    // NSMBW_GLYPH_TEST=xbox|playstation|switch|keyboard|custom:<folder> pins a style, to check the
+    // art without that device.
+    if (const char* test = std::getenv("NSMBW_GLYPH_TEST")) {
+        g_pinned = StyleFromConfig(test);
+        if (g_pinned == kStyleWii) g_pinned = -1;
+    }
+}
+
 } // namespace
 
 void HandleEvents(const AuroraEvent* events) noexcept {
-    if (!g_initialized) {
-        g_initialized = true;
-        g_log = std::getenv("NSMBW_LOG_GLYPHS") != nullptr;
-        g_lastDevice = DefaultDevice();
-        const std::string configured = RuntimeConfigFile::ButtonIcons("auto");
-        for (int i = 0; i < static_cast<int>(std::size(kChoices)); ++i) {
-            if (configured == kChoices[i].config) g_choice = i;
-        }
-        // NSMBW_GLYPH_TEST=xbox|playstation|switch|keyboard pins a set, to check the art without
-        // that device.
-        if (const char* test = std::getenv("NSMBW_GLYPH_TEST")) g_pinned = SetFromName(test);
-    }
+    EnsureInitialized();
     for (const AuroraEvent* ev = events; ev != nullptr && ev->type != AURORA_NONE; ++ev) {
         if (ev->type == AURORA_SDL_EVENT) {
             NoteSdlEvent(ev->sdl);
@@ -773,47 +861,51 @@ void HandleEvents(const AuroraEvent* events) noexcept {
 namespace {
 // True when a connected gamepad would be drawn in this style by "Auto".
 bool GamepadConnectedForChoice(int choice) {
-    const char* config = kChoices[choice].config;
-    if (std::strcmp(config, "auto") == 0 || std::strcmp(config, "wii") == 0 || std::strcmp(config, "keyboard") == 0) {
-        return false;
-    }
-    const GlyphSet wanted = SetFromName(config);
+    if (choice == 0) return false;
+    const int wanted = choice - 1;
+    if (!IsPad(wanted)) return false;
     int count = 0;
     SDL_JoystickID* ids = SDL_GetGamepads(&count);
     bool found = false;
     for (int i = 0; ids != nullptr && i < count && !found; ++i) {
-        found = SetForGamepadType(SDL_GetGamepadTypeForID(ids[i])) == wanted;
+        found = StyleForGamepadId(ids[i]) == wanted;
     }
     SDL_free(ids);
     return found;
 }
+
+std::string ChoiceConfig(int index) { return index == 0 ? "auto" : g_styles[index - 1].config; }
+const char* ChoiceText(int index) { return index == 0 ? "Auto (last used device)" : g_styles[index - 1].label.c_str(); }
 } // namespace
 
 // The in-game options menu's "Button prompts" row. Every style can be chosen whether or not such a
 // controller is plugged in; a style that matches a connected pad just says so in its label.
-int ChoiceCount() noexcept { return static_cast<int>(std::size(kChoices)); }
+int ChoiceCount() noexcept {
+    EnsureInitialized();
+    return static_cast<int>(g_styles.size()) + 1;
+}
 std::string ChoiceLabel(int index) noexcept {
     if (index < 0 || index >= ChoiceCount()) return "";
-    std::string label = kChoices[index].label;
+    std::string label = ChoiceText(index);
     if (GamepadConnectedForChoice(index)) label += " (connected)";
     return label;
 }
-int ChoiceIndex() noexcept { return g_choice; }
+int ChoiceIndex() noexcept {
+    EnsureInitialized();
+    return g_choice;
+}
 void SetChoice(int index) noexcept {
     if (index < 0 || index >= ChoiceCount()) return;
     g_choice = index;
-    RuntimeConfigFile::SetButtonIcons(kChoices[index].config);
+    RuntimeConfigFile::SetButtonIcons(ChoiceConfig(index));
 }
 
 void DrawSettingsMenu() noexcept {
-    const char* current = kChoices[g_choice].label;
+    EnsureInitialized();
     ImGui::SetNextItemWidth(220.0f);
-    if (ImGui::BeginCombo("Button icons", current)) {
-        for (int i = 0; i < static_cast<int>(std::size(kChoices)); ++i) {
-            if (ImGui::Selectable(kChoices[i].label, i == g_choice)) {
-                g_choice = i;
-                RuntimeConfigFile::SetButtonIcons(kChoices[i].config);
-            }
+    if (ImGui::BeginCombo("Button icons", ChoiceText(g_choice))) {
+        for (int i = 0; i < ChoiceCount(); ++i) {
+            if (ImGui::Selectable(ChoiceText(i), i == g_choice)) SetChoice(i);
         }
         ImGui::EndCombo();
     }
@@ -834,22 +926,30 @@ ImTextureID TextureFor(const Glyph* glyph) {
 
 // The pad style to draw pad buttons in: the one in use, else player 1's pad, else Xbox. The
 // options menu is a PC menu, so the Wii set never applies to it.
-GlyphSet PadSet() {
-    const GlyphSet active = ActiveSet();
-    if (active != GlyphSet::Wii && active != GlyphSet::Keyboard) return active;
-    const GlyphSet first = DefaultDevice();
-    return first != GlyphSet::Wii && first != GlyphSet::Keyboard ? first : GlyphSet::Xbox;
+int PadStyle() {
+    const int active = ActiveStyle();
+    if (IsPad(active)) return active;
+    const int first = DefaultDevice();
+    return IsPad(first) ? first : kStyleXbox;
+}
+
+// The keyboard style: the one in use if it is a keyboard style, else Auto's.
+int KeyStyle() {
+    const int active = ActiveStyle();
+    return IsKeyboard(active) ? active : KeyboardStyle();
 }
 } // namespace
 
 ImTextureID PromptTexture(const char* padControl, const char* keyControl) noexcept {
-    const bool keyboard = ActiveSet() == GlyphSet::Keyboard;
+    EnsureInitialized();
+    const bool keyboard = IsKeyboard(ActiveStyle());
     const char* control = keyboard ? keyControl : padControl;
-    return TextureFor(FindGlyph(keyboard ? GlyphSet::Keyboard : PadSet(), control != nullptr ? control : ""));
+    return TextureFor(FindGlyph(keyboard ? KeyStyle() : PadStyle(), control != nullptr ? control : ""));
 }
 
 ImTextureID ControlTexture(const char* control, bool key) noexcept {
-    return TextureFor(FindGlyph(key ? GlyphSet::Keyboard : PadSet(), control != nullptr ? control : ""));
+    EnsureInitialized();
+    return TextureFor(FindGlyph(key ? KeyStyle() : PadStyle(), control != nullptr ? control : ""));
 }
 
 } // namespace nsmbw_button_glyphs

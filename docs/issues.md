@@ -1323,6 +1323,13 @@ the affected translations and shard manifest. Both map to the same USA addresses
 - **Fix:** `Tinted`'s cache key includes the current switch (`aurora_get_texture_replacements_enabled`), and the pack lookup is made only while it is on. Both versions stay cached. `NSMBW_LOG_MENU_ART=1` logs each texture built and its source; run `hdlive2` showed the clock 136x136 / font 256x4096 from the pack before the switch and 34x34 / 64x1024 from the disc after it, the menu rebuilt while still open.
 - **Scope:** NSMBW-specific (our overlay art).
 
+## 2026-12-19 - Regenerating the button glyphs deleted the options menu's style picker code
+
+- **Symptom:** found while starting custom glyph packs: running `gen_button_glyphs.py` rewrote `runtime/src/product/nsmbw_button_glyphs.cpp` without `ChoiceCount` / `ChoiceLabel` / `ChoiceIndex` / `SetChoice` (35 lines), which `nsmbw_options_menu.cpp` calls, so the next build would have failed to link.
+- **Root cause:** commit `31d39f4` added those functions to the generated `.cpp` directly instead of to its template `projects/nsmbw/tools/nsmbw_button_glyphs.cpp.in`, so the template was stale.
+- **Fix:** the template was rebuilt from the current `.cpp` (arrays and table swapped back for `@ARRAYS@` / `@TABLE@`); regenerating then reproduced the `.cpp` with only line-ending differences (`git diff -w` empty) before any other change.
+- **Scope:** NSMBW-specific (our code generator). The class is general: a generated file edited by hand loses the edit at the next regeneration.
+
 ## Open / unconfirmed items
 
 Not fixed, or fixed by a guess. Listed so the scope split later does not miss them.

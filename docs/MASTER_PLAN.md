@@ -3012,3 +3012,30 @@ Contributed by HodgkinsStudios in PRs ral1009/NSMBWiicompiled#25-#33. The code, 
 - Entry 1 -> 4, 4 -> 1, 1 -> 5 (after a page turn), 5 -> 2: one `jump taken: menu 7` each, reached 3 frames after the press (stepping took about 17 frames per entry). Right and left arrow clicks still turn the page.
 - Regression: the course-list test (file select, player count, course list jumps and arrows) behaves as before the alpha rule.
 - Not checked: 4:3 / 21:9, a real mouse.
+
+## 2026-12-19 — Custom button icons: players' own glyph packs
+
+**What I did**
+- Developer asked for custom controller glyphs (plan: docs/futureplans.md 7g). A pack is a folder `<user data>\glyphs\<folder>\` of `<control>.png` files named like the built-in sets (`south.png`, `left_shoulder.png`, `space.png`), with an optional `glyphs.ini` (`name`, `base`, `for`, `for_name`).
+- `runtime/src/product/nsmbw_custom_glyphs.cpp` (new) reads the packs once at start. It checks each PNG's header (signature, IHDR size up to 1024x1024, file up to 1 MiB) and logs `[glyphs]` lines for each pack and each skipped file.
+- `nsmbw_button_glyphs.cpp.in`: the closed `GlyphSet` choice became a list of styles built at start (Wii, the four built-in sets, then each pack). `FindGlyph` looks in the pack first, then in its `base` set, so a pack can be a single file. The F10 "Button prompts" row lists packs by name; the setting is saved as `button_icons = "custom:<folder>"`. Under Auto, a pack whose `for` names the pad's SDL type (or `for_name` part of its name, or `keyboard`) is used for that device.
+- `projects/nsmbw/tools/make_test_glyph_pack.py` writes two test packs; README and PLAYING.txt describe the format.
+
+**What broke / what was found**
+- Regenerating the glyph file from its template deleted the options menu's style-picker functions: they had been added to the generated `.cpp` in `31d39f4`, not to the template (docs/issues.md). The template was rebuilt from the `.cpp` and checked to reproduce it before anything else changed.
+- One trap shaped the design: aurora caches decoded patch images by the PNG buffer's *address* (`s_patchImages`, never cleared), and so does the ImGui cache here (`TextureFor`). A freed buffer whose address is reused would show the old picture. So packs are loaded once and never freed, and there is no reload while running.
+- A pack PNG that aurora can't decode would clear its cell (the Wii icon disappears) instead of falling back, which is why the loader checks headers first.
+
+**Evidence** (`build_nsmbw\portable_glyphs`, a copy of portable_hud with the new DLL)
+- Refactor: `NSMBW_GLYPH_TEST=xbox` and `=keyboard` give the same `button glyphs ->` signatures with the old and new DLL (diff empty), menu and map contexts.
+- Loader log: `testpad/left_trigger.png skipped: not a PNG file`, `right_trigger.png skipped: 2000x16`, `not_a_control.png ... unused`, two packs loaded.
+- `NSMBW_GLYPH_TEST=custom:testpad`: title shows "Press [red E] to Start" (the 512x512 `east.png`, scaled into the 32x32 font cell). The same pack set through Config.toml gives the same signature.
+- Auto with no pad: `custom:testkeys@menu:arrows:space:...` (the keyboard pack via `for = keyboard`).
+- F10 Input tab: "Button prompts: Test pad", Select = pack's E, Back = pack's S, LB/RB from the Xbox base set.
+- One run with the config change exited at once after printing only `[launcher]`; it was started right after the previous instance was killed, and an identical rerun worked. Not explained.
+
+**What I learned**
+- Glyph lookup was already by name and both draw paths already took PNG bytes of any size; only the table of sets was fixed at build time. (A "style" here is one complete set of button pictures; a "base" is the built-in set a pack borrows its missing pictures from.)
+
+**What's next**
+- Not checked: a real GameCube pad with `for = gamecube`, a keyboard pack on screen, the shake bubble with a pack, a pack name with characters the menu's font lacks.

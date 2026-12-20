@@ -61,6 +61,28 @@ CONTROLS (keyboard defaults; any SDL gamepad also works)
    Skip the opening cutscene or a hint movie: press - (gamepad: Back) twice.
    The options menu pauses the whole game, sound included.
 
+YOUR OWN BUTTON ICONS (optional)
+   Make a folder inside "glyphs" in your user-data folder (where Config.toml is:
+   %LOCALAPPDATA%\WiiCompiled, or UserData\ next to the exe in a portable copy; the game
+   creates "glyphs" on start) and put one PNG per button in it, named after the button's
+   position on the controller (any size up to 1024x1024, square looks best):
+     south east west north          face buttons: bottom, right, left, top (Xbox A B X Y)
+     back start guide               (Xbox View, Menu, Xbox button)
+     left_shoulder right_shoulder left_trigger right_trigger   (LB RB LT RT)
+     left_stick right_stick         stick clicks (L3 R3)
+     dpad lstick rstick             the d-pad and the sticks as a whole
+   A keyboard set uses key names instead: a-z, 0-9, space, enter, tab, escape, backspace,
+   shift, ctrl, alt, up, down, left, right, arrows, minus, equals, comma, period, ...
+   Then pick it in Options (F10) > Input > Button prompts. Buttons you have no file for are
+   drawn from a built-in set. An optional glyphs.ini in the folder sets:
+     name = My pad              the name shown in the menu (default: the folder name)
+     base = xbox                where missing icons come from: xbox, playstation, switch, keyboard
+     for  = gamecube            with "Auto", use this set for these controllers (SDL type names:
+                                xbox360, xboxone, ps3, ps4, ps5, gamecube, ...; or keyboard)
+     for_name = 8BitDo          ... or for controllers whose name contains this text
+   Icons are read when the game starts; restart after changing them. A file the game can't
+   use is listed in the log (nsmbw_data\NSMBWCompiled.log, lines starting [glyphs]).
+
 PAUSE MENU
    Exit works in any course, even one you haven't cleared. Options (also on the world-map
    menu) opens the options menu.
