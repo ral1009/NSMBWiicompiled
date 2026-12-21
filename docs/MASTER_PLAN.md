@@ -3121,3 +3121,18 @@ Contributed by HodgkinsStudios in PRs ral1009/NSMBWiicompiled#25-#33. The code, 
 - Not tested: a best time being recorded at a goal pole (the hook and file write are the same path as the death's, but no run reached a goal); 2-4 players' boxes; 21:9 and the game's 4:3 mode on the map. Castles / towers / airships have no goal pole, so no best time.
 - Erasing or copying a file in the game's file select does not touch the records.
 
+## 2026-12-21 — Best time in castles, towers and airships: stops when the boss is beaten
+
+**What I did**
+- These courses have no goal pole, so the level timer never stopped and no best time was recorded (developer: "add it for when the player beats the boss"). `projects/nsmbw/native/nsmbw_boss_clear.cpp` is a structural copy of `daPlBase_c::initializeState_AnimePlay` (0x8004AA60) with one EDIT: when the state's animation argument (+5280) is a boss-clear animation (`DEMO_ANIME_BOSS_GLAD` 2, `BOSS_KEY_GET` 4, `BOSS_GLAD_2` 5 for the final boss; NSMBW-Decomp `executeState_AnimePlay`'s table), it calls `NsmbwPracticeFinish`, which the goal-pole hook now shares: stop the timer, record the best time unless the run began at a checkpoint.
+- Test: `NSMBW_DEBUG_WARP=1-22:0:0` + `NSMBW_DEBUG_GOTO=2:1@120` puts the run in 1-Tower's boss room (area 2, entrance 1, read from `course2.bin`'s entrance block with a small U8 reader). Log: `player demo animation 1 (not a finish)`, `boss clear: 2041 frames (34.017 s)`, `[records] file 2 course 1-22: goal 2041 frames, new best`, then animation 3. The developer watched the run and confirmed Larry was beaten at that point.
+
+**What broke**
+- I misread that log as a false trigger (assuming the scripted run could not beat the boss) and started replacing the hook with a watch on `daPyDemoMng_c` +0x90, the field `setBossDownPlayerNo` (0x8005CB60) writes on a boss's defeat; the developer corrected me and the watch was dropped before it was tested. (That function itself cannot be overridden: it is a two-store leaf inlined into every caller.)
+
+**What I learned**
+- *State init functions* (`initializeState_*`) are reached only through the state machine's state ID, so a structural copy there is always called - unlike small leaves, which the translator inlines.
+
+**What's next**
+- Not checked: a castle, an airship, Bowser's castle (animation 5), a tower in multiplayer.
+

@@ -10,8 +10,8 @@
 // latter also set by F10) are clear. It starts at 0 when a STAGE scene (profile 5) in normal play
 // (mGameMode 0) begins: entering a course or a restart does (both pass through the course-intro
 // scene, profile 7); going through a pipe to another area does not (the profile stays 5). It stops when a player starts the goal-pole
-// demo (initializeState_DemoGoal below). Castle / tower / airship ends have no goal pole: there the
-// timer keeps running until the scene changes (not handled yet).
+// demo (initializeState_DemoGoal below), or in a castle / tower / airship, which have no goal pole,
+// when the players start their boss-clear animation (nsmbw_boss_clear.cpp, 2026-12-21).
 //
 // Restart (the pause window's Restart button): the course starts again from its beginning with its
 // music from the start, straight from the course - no world map and no "World 1-1 / lives" screen
@@ -315,14 +315,19 @@ extern "C" void NsmbwPracticeTick() {
 // The original is one tail call through the player's vtable (+648, initDemoGoalBase); this records
 // the time, then makes the same call. Reached only through the state machine's state ID, so no
 // caller can have inlined it.
+// Stops the level timer at a course's finish and records the time as a best time: the goal pole
+// (below) or a boss clear (nsmbw_boss_clear.cpp). Game thread.
+extern "C" void NsmbwPracticeFinish(const char* what) {
+    if (!g_timing || g_finished) return;
+    g_finished = true;
+    if (Log())
+        std::fprintf(stderr, "[nsmbw][practice] %s: %u frames (%.3f s)%s\n", what, g_frames.load(), g_frames.load() / 60.0,
+                     g_fromCheckpoint ? ", started at a checkpoint: not a record" : "");
+    if (!g_fromCheckpoint) NsmbwCourseRecordGoal(g_frames.load());
+}
+
 extern "C" void NsmbwInitDemoGoal_80051400(CpuContext* MKW_RESTRICT ctx) {
-    if (g_timing && !g_finished) {
-        g_finished = true;
-        if (Log())
-            std::fprintf(stderr, "[nsmbw][practice] goal: %u frames (%.3f s)%s\n", g_frames.load(), g_frames.load() / 60.0,
-                         g_fromCheckpoint ? ", started at a checkpoint: not a record" : "");
-        if (!g_fromCheckpoint) NsmbwCourseRecordGoal(g_frames.load());
-    }
+    NsmbwPracticeFinish("goal");
     uint32_t r12 = MemoryInline::FlatRead32(ctx->gpr[3] + 96);
     r12 = MemoryInline::FlatRead32(r12 + 648);
     ctx->gpr[12] = r12;

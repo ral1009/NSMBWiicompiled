@@ -61,7 +61,7 @@ float FaderVisibility() noexcept {
     // the last quarter of a fade-out (the circle starts larger than the picture and reached the top-left
     // corner only at the end; hiding at 35% dropped the map rows ~20 frames early, trout_sheet.png).
     uint32_t fader = 0, status = 1;
-    if (!Memory::TryRead32(NSMBW_VA(0x8042A720u), fader) || fader < 0x80000000u || !Memory::TryRead32(fader + 4, status))
+    if (!Memory::TryRead32(NSMBW_VA(0x8042A720u), fader) || fader < 0x80000000u || !Memory::TryRead32(fader + 4, status)) // nsmbw-va: not an address
         return 1.0f;
     static const bool log = std::getenv("NSMBW_LOG_FADER") != nullptr;
     static uint32_t last = 0xFFFFFFFFu;
@@ -84,7 +84,7 @@ float FaderVisibility() noexcept {
 
 bool FaderFadingOut() noexcept {
     uint32_t fader = 0, status = 1;
-    return Memory::TryRead32(NSMBW_VA(0x8042A720u), fader) && fader >= 0x80000000u && Memory::TryRead32(fader + 4, status) &&
+    return Memory::TryRead32(NSMBW_VA(0x8042A720u), fader) && fader >= 0x80000000u && Memory::TryRead32(fader + 4, status) && // nsmbw-va: not an address
            status == 3;
 }
 
