@@ -52,7 +52,8 @@ constexpr uint32_t kExecuteListAddr = NSMBW_VA(0x80377D34u);
 constexpr uint16_t kProfileGameDisplay = 708;
 constexpr uint32_t kOwnerScanBytes = 0x1000;
 constexpr uint32_t kPaneParent = 0x0C, kPaneChildNode = 0x14, kPaneLink = 0x04;
-constexpr uint32_t kPaneX = 0x2C, kPaneY = 0x30, kPaneFlag = 0xBB, kPaneName = 0xBC;
+constexpr uint32_t kPaneX = 0x2C, kPaneY = 0x30, kPaneScaleX = 0x44, kPaneFlag = 0xBB, kPaneName = 0xBC;
+constexpr uint32_t kPaneGlbA = 0x84, kPaneGlbTx = 0x84 + 12; // mGlbMtx (MTX34 at +0x84): x scale, x translation
 
 // Row offsets for the left column, in layout units (icon centres of the lives / coin / Star Coin rows).
 constexpr float kLayoutRowY[3] = {189.0f, 153.0f, 120.0f};
@@ -71,6 +72,8 @@ struct PaneState {
 };
 
 std::array<PaneState, kPartCount> g_panes;
+uint32_t g_coinIcon = 0; // P_coin_00, the coin icon inside N_coin_00
+std::atomic<float> g_coinIconX{0.0f};
 uint32_t g_root = 0, g_rootOffset = 0;
 std::atomic<uint32_t> g_applied{0};
 uint32_t g_lastLogged = 0xFFFFFFFFu;
@@ -124,6 +127,13 @@ bool ReadPanes(uint32_t root) {
         }
     });
     if (found[kLives] == 0) return false;
+    g_coinIcon = 0;
+    if (found[kCoins] != 0) {
+        int b = 64;
+        ForEachPane(found[kCoins], b, [&](uint32_t pane) {
+            if (g_coinIcon == 0 && NameIs(pane + kPaneName, "P_coin_00")) g_coinIcon = pane;
+        });
+    }
     for (int i = 0; i < kPartCount; ++i) {
         PaneState& p = g_panes[size_t(i)];
         p = PaneState{};
@@ -178,6 +188,41 @@ void SetShown(PaneState& p, bool shown) {
     }
 }
 
+// The coin icon's centre x in the HUD layout's screen space, for the death counter's skull
+// (2026-12-20). That space is 608 units across the whole picture at every aspect ratio (the game lays
+// out in 4:3 and squeezes the left/right groups horizontally for wider pictures), so an inset in
+// canvas units measured at one aspect was wrong at another: the skull sat ~9 units right of the
+// coin at 16:9 after being measured at 21:9. Logged (NSMBW_LOG_HUD_PANES=1): P_coin_00's global
+// x is -268.46 at 16:9 and -270.26 at 21:9; times HalfWidthUnits / 304 that is 35.5 / 44.3 units from
+// the left edge, matching both screenshots.
+// Read from the icon's own global matrix (mGlbMtx). The game doesn't update the matrix of a hidden
+// pane, so with coins hidden the last value is kept; if coins were hidden from the course's first
+// frame there is none, and the parent's matrix and the local positions give an estimate. That
+// estimate misses a horizontal factor in N_coin_00's global scale that isn't in its parent's matrix
+// or its own mScale (16:9: global 0.548 = 0.750 x 0.731) and is ~3 units off at 16:9; where the 0.731
+// comes from is not known.
+void StoreCoinIconX() {
+    const uint32_t coin = g_panes[kCoins].addr;
+    if (coin == 0 || g_coinIcon == 0) return;
+    float x = Memory::ReadFloat32(g_coinIcon + kPaneGlbTx);
+    const bool own = Memory::ReadFloat32(g_coinIcon + kPaneGlbA) != 0.0f && x != 0.0f;
+    if (!own) {
+        const uint32_t parent = Memory::Read32(coin + kPaneParent);
+        if (!InGuestRam(parent)) return;
+        x = Memory::ReadFloat32(parent + kPaneGlbTx) +
+            Memory::ReadFloat32(parent + kPaneGlbA) *
+                (Memory::ReadFloat32(coin + kPaneX) +
+                 Memory::ReadFloat32(coin + kPaneScaleX) * Memory::ReadFloat32(g_coinIcon + kPaneX));
+    }
+    if (x > -400.0f && x < 0.0f) g_coinIconX = x;
+    static const bool log = std::getenv("NSMBW_LOG_HUD_PANES") != nullptr;
+    if (log) {
+        static int frames = 0;
+        if (++frames % 120 == 0)
+            std::fprintf(stderr, "[nsmbw][hud-pane] coin icon x %.2f (%s)\n", x, own ? "its matrix" : "estimate");
+    }
+}
+
 void Place(const PaneState& p, float dx, float dy) {
     if (p.addr == 0) return;
     Memory::WriteFloat32(p.addr + kPaneX, p.x0 + dx);
@@ -186,7 +231,10 @@ void Place(const PaneState& p, float dx, float dy) {
 } // namespace
 
 // Every frame from the game thread (nsmbw_practice.cpp, the VI pump).
+extern "C" void NsmbwCourseRecordsMapTick(); // nsmbw_course_records.cpp
+
 extern "C" void NsmbwHudLiveTick() {
+    NsmbwCourseRecordsMapTick();
     const uint32_t owner = FindOwner();
     const uint32_t root = owner != 0 ? FindRoot(owner) : 0;
     if (root == 0) {
@@ -211,6 +259,7 @@ extern "C" void NsmbwHudLiveTick() {
     const float scoreDx = !(m & kNoClock) ? 0 : (m & kTimerInClock) ? kScoreDxForTimer : kScoreDxAlone;
     Place(g_panes[kScore], scoreDx, 0);
     g_applied = m;
+    StoreCoinIconX();
     if (Log() && m != g_lastLogged) {
         g_lastLogged = m;
         std::fprintf(stderr, "[nsmbw][hud] course HUD mask 0x%02x applied (scene %u)\n", m, g_nsmbwCurrentSceneProfile);
@@ -219,3 +268,5 @@ extern "C" void NsmbwHudLiveTick() {
 
 // The mask applied to the HUD on screen (bits in nsmbw_hud_slots.h); 0 when there is no course HUD.
 extern "C" uint32_t NsmbwHudAppliedMask() { return g_applied; }
+// The coin icon's centre x in layout units (608 across the picture), 0 before the first course HUD.
+extern "C" float NsmbwHudCoinIconX() { return g_coinIconX; }

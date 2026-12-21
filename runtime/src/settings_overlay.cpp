@@ -123,6 +123,9 @@ bool g_powerUpFreeze = RuntimeConfigFile::PowerUpFreeze(true);
 // by the F10 menu. A torn read is impossible for a bool, and a one-frame-late value is harmless.
 std::atomic<bool> g_infiniteLives = RuntimeConfigFile::InfiniteLives(false);
 std::atomic<bool> g_deathCounter = RuntimeConfigFile::DeathCounter(false);
+std::atomic<bool> g_deathCounterAllLevels = RuntimeConfigFile::DeathCounterAllLevels(false);
+std::atomic<bool> g_mapCourseDeaths = RuntimeConfigFile::MapCourseDeaths(false);
+std::atomic<bool> g_mapBestTime = RuntimeConfigFile::MapBestTime(false);
 // Read by the game thread in every player-player collision (nsmbw_player_collision.cpp).
 std::atomic<bool> g_playerCollision = RuntimeConfigFile::PlayerCollision(true);
 std::atomic<bool> g_levelTimer = RuntimeConfigFile::LevelTimer(false);
@@ -1119,6 +1122,21 @@ bool DeathCounter() noexcept { return g_deathCounter; }
 void SetDeathCounter(bool enabled) noexcept {
     g_deathCounter = enabled;
     RuntimeConfigFile::SetDeathCounter(enabled);
+}
+bool MapCourseDeaths() noexcept { return g_mapCourseDeaths; }
+void SetMapCourseDeaths(bool enabled) noexcept {
+    g_mapCourseDeaths = enabled;
+    RuntimeConfigFile::SetMapCourseDeaths(enabled);
+}
+bool MapBestTime() noexcept { return g_mapBestTime; }
+void SetMapBestTime(bool enabled) noexcept {
+    g_mapBestTime = enabled;
+    RuntimeConfigFile::SetMapBestTime(enabled);
+}
+bool DeathCounterAllLevels() noexcept { return g_deathCounterAllLevels; }
+void SetDeathCounterAllLevels(bool allLevels) noexcept {
+    g_deathCounterAllLevels = allLevels;
+    RuntimeConfigFile::SetDeathCounterAllLevels(allLevels);
 }
 
 bool PlayerCollision() noexcept { return g_playerCollision; }

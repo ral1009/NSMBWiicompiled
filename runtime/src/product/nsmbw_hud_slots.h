@@ -59,12 +59,37 @@ constexpr float kCoinIconDx = 6.0f;
 // left insets are multiplied by it, the right inset is not.
 constexpr float kScale43 = 1.133f;
 float Scale() noexcept;
+// The coin icon's centre x on the HUD canvas (origin at the centre), from the game's own HUD layout
+// (nsmbw_hud_live.cpp, 2026-12-20). The death counter's skull is centred on it.
+float CoinIconX(const nsmbw_menu_draw::Canvas& c) noexcept;
 
 // The canvas for the course HUD: the running picture's shape (21:9 wider than the window's 16:9
 // area, letterboxed), as the options menu lays out, so HalfWidthUnits() is the picture's half width.
 nsmbw_menu_draw::Canvas HudCanvas() noexcept;
 // The mask applied to the HUD on screen; 0 (the game's own HUD) when there is no course HUD.
 uint32_t ServedMask() noexcept;
+
+// How much of the picture the game's scene fader leaves visible, 0..1 (2026-12-20). Our HUD additions
+// are drawn over the game by ImGui, so the fader (mFader_c::mFader, drawn by the game under our
+// overlay) never covers them: they stayed on screen through a wipe while the game's own HUD went with
+// it (developer report). 1 when the fader is HIDDEN, 0 when OPAQUE, ramping near the end of a fade-in
+// or fade-out (see nsmbw_level_timer.cpp).
+float FaderVisibility() noexcept;
+// The fader is closing (FADE_OUT): the picture is still partly in view.
+bool FaderFadingOut() noexcept;
+
+// Multiplies the alpha of everything drawn to ImGui's foreground list while it is alive.
+class AlphaScope {
+public:
+    explicit AlphaScope(float alpha) noexcept;
+    ~AlphaScope();
+    AlphaScope(const AlphaScope&) = delete;
+    AlphaScope& operator=(const AlphaScope&) = delete;
+
+private:
+    float m_alpha;
+    int m_start;
+};
 
 // Rows in each top corner, counted from the top, that the game's HUD uses with that mask.
 int LeftRowsUsed(uint32_t mask) noexcept;

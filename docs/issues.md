@@ -1337,6 +1337,27 @@ the affected translations and shard manifest. Both map to the same USA addresses
 - **Fix:** `projects/nsmbw/function_map.txt` seeds `80105BC0 func_80105BC0`; E1's function map, tables, translation and shards regenerated. A check of every `InvokeDirectCpu` / `InvokeIndirectCpu` target in `projects/nsmbw/native` against the translated functions now finds none missing for P1 or E1 (103 targets). Verified: the USA self-test reaches title, world map, 1-1 and back to the map with no crash, and the course HUD is found in 1-1; PAL reaches 1-1 with the new HUD (screenshot `p1smoke_t50`).
 - **Scope:** NSMBW-specific (one missing seed); the class is general to structural-copy overrides.
 
+## 2026-12-20 - Death counter: a gap between players' entries, tags in the wrong colours
+
+- **Symptom:** developer screenshot (2 players, Infinite lives + Death counter, Yellow Toad and Luigi): a wide empty space between the two skull entries, and player 1's tag red although player 1 was Yellow Toad.
+- **Root cause:** each entry was placed at one of the game's lives-row slots (`kLivesIconInset`, 73 units apart), which are spaced for the game's "head x 05" entries; a skull and one digit are ~30 units wide. The tag colour was indexed by player number, not by character (`daPyMng_c::mPlayerType`).
+- **Fix:** `runtime/src/product/nsmbw_death_counter.cpp`: entries are packed left to right, each skull 12 units after the previous number (using the width `Canvas::Text` returns); the tag colour is looked up by `mPlayerType[player]` (0 Mario red, 1 Luigi green, 2 Blue Toad blue, 3 Yellow Toad yellow). Verified: `build_nsmbw\shots\dc2p_0.png` / `dc2p_zoom.png` (`portable_hud`, 2 players, player 1 set to Yellow Toad with `NSMBW_DEBUG_P1_CHARACTER=3`): yellow "1" tag, green "2" tag, second skull right after the first count.
+- **Scope:** NSMBW-specific (our HUD overlay). Later entries shift right as a count gains a digit; checked with `NSMBW_DEBUG_DEATH_COUNTS=12,3` and `123,45` (`shots\death_counter_layouts*.png`), kept by the developer's choice over reserving two digits. Not seen: 3-4 players.
+
+## 2026-12-20 - Death counter skull right of the coin column at 16:9
+
+- **Symptom:** developer screenshot of a 16:9 test run (1-2): the skull sat about 9 px (9 units) right of the coin icon below it. At 21:9 (the developer's own screenshot earlier the same day) it lined up.
+- **Root cause:** the skull's x was a fixed inset from the picture's left edge (`kLeftIconInset` + `kCoinIconDx` = 44 units), measured from a 21:9 screenshot on 2026-12-19. The game's HUD layout is 608 units across the whole picture at every aspect and its left group is squeezed horizontally for wider pictures, so the coin's inset differs by aspect: logged `P_coin_00` global x -268.46 at 16:9 and -270.26 at 21:9, which is 35.5 and 44.3 canvas units from the left edge.
+- **Fix:** `nsmbw_hud_live.cpp` reads the coin icon's global matrix (`mGlbMtx` at pane +0x84) every frame (`NsmbwHudCoinIconX`); `nsmbw_hud_slots::CoinIconX` turns it into canvas units (x HalfWidthUnits / 304) and the death counter centres its skull on it. Verified: `shots\fix169_0.png`, `fix219_0.png` (zooms `skull_align.png`, `skull_align219.png`) and `nocoin169_0.png` with coins hidden: skull centred over the coin / Star Coin column in all three.
+- **Scope:** NSMBW-specific (our HUD overlay). The class is general: a screen position measured at one aspect ratio is not a constant when the game's layout squeezes for others. The game's 4:3 mode still uses the old inset (its canvas is the 16:9 area); not re-checked. `NSMBW_LOG_HUD_PANES=1` logs the value used.
+
+## 2026-12-20 - Our HUD additions stayed on screen through scene wipes
+
+- **Symptom:** developer report: on scene changes the death counter, level timer and (new) map rows did not come in or go out with the game's own HUD.
+- **Root cause:** they are drawn by ImGui after the game's frame, so the game's fader (`mFader_c::mFader`, 0x8042A720), drawn by the game, never covers them.
+- **Fix:** `nsmbw_hud_slots::FaderVisibility` / `FaderFadingOut` (`nsmbw_level_timer.cpp`) read `mFaderBase_c::mStatus` (+4) and time the fade in VI ticks against `mFrameCount` (+10; `mCurrFrame` stays 0 for the wipes the game uses); `AlphaScope` fades what each element draws. Verified frame by frame: `shots\trmap_sheet.png`, `trout_sheet.png`, `trlvl_sheet.png`.
+- **Scope:** General for any overlay drawn over the game (the class), the fader address NSMBW-specific. The timing is an approximation of the circle wipe, not its real progress.
+
 ## Open / unconfirmed items
 
 Not fixed, or fixed by a guess. Listed so the scope split later does not miss them.

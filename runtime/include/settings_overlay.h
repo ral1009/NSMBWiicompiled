@@ -63,6 +63,16 @@ void SetInfiniteLives(bool enabled) noexcept;
 // NSMBW: "Deaths N" in a course (nsmbw_death_counter.cpp; default off).
 bool DeathCounter() noexcept;
 void SetDeathCounter(bool enabled) noexcept;
+// What it counts: false = deaths on the current course (resets on entering another), true = every
+// death since the game started (2026-12-20; not saved between sessions).
+bool DeathCounterAllLevels() noexcept;
+void SetDeathCounterAllLevels(bool allLevels) noexcept;
+// NSMBW: rows under the world map's lives box for the course under the player: its deaths and best
+// time, per save file (nsmbw_course_records.cpp; both default off).
+bool MapCourseDeaths() noexcept;
+void SetMapCourseDeaths(bool enabled) noexcept;
+bool MapBestTime() noexcept;
+void SetMapBestTime(bool enabled) noexcept;
 // NSMBW: co-op players collide with each other (the game's behaviour; default on). Off: they pass
 // through (nsmbw_player_collision.cpp).
 bool PlayerCollision() noexcept;

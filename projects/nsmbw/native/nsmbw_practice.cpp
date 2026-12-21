@@ -58,6 +58,7 @@
 extern "C" uint32_t g_nsmbwCurrentSceneProfile;
 extern "C" uint32_t g_nsmbwCurrentViTick;
 extern "C" void NsmbwHudLiveTick(); // nsmbw_hud_live.cpp
+extern "C" void NsmbwCourseRecordGoal(uint32_t frames); // nsmbw_course_records.cpp
 
 namespace {
 constexpr uint32_t kExeFrameAddr = NSMBW_VA(0x8042A64Cu);   // cCounter_c::m_exeFrame
@@ -100,6 +101,19 @@ constexpr uint32_t kProfileStage = 5;
 std::atomic<uint32_t> g_frames{0};
 std::atomic<bool> g_timing{false};   // a course timer exists (shown)
 std::atomic<bool> g_finished{false}; // stopped at the goal pole
+// The run began at a checkpoint flag, so its time is not a full run's and is not a best time
+// (2026-12-20). dInfo_c::mCyuukan is dInfo_c::m_instance + 8 (dCyuukan_c, d_cyuukan.hpp: vtable,
+// mActiveCheckpointIndex +4, mPlayerSetPos +8, mAmbushType +20, mWorldNo +24, mCourseNo +25); by the
+// time the course runs, courseIN has cleared a checkpoint that doesn't apply, and Restart clears it.
+bool g_fromCheckpoint = false;
+
+bool StartedAtCheckpoint() {
+    uint32_t info = 0;
+    if (!Memory::TryRead32(kInfoInstance, info) || info == 0) return false;
+    const uint32_t cyuukan = info + 8;
+    return int32_t(Memory::Read32(cyuukan + 4)) != -1 && Memory::Read8(cyuukan + 24) == Memory::Read8(kStartGameInfo + 12) &&
+           Memory::Read8(cyuukan + 25) == Memory::Read8(kStartGameInfo + 13);
+}
 std::atomic<bool> g_restartRequested{false};
 // Set by the pause window's Restart: restart on the next tick even though the game is paused.
 std::atomic<bool> g_restartWhilePaused{false};
@@ -254,6 +268,7 @@ extern "C" void NsmbwPracticeTick() {
         g_frames = 0;
         g_finished = false;
         g_timing = true;
+        g_fromCheckpoint = StartedAtCheckpoint();
         // intro-hidden: dScCrsin_c::m_isDispOff when the course begins (Restart sets it; checks
         // that the course intro clears it again, so a later entry from the map shows its screen).
         if (Log()) std::fprintf(stderr, "[nsmbw][practice] timer start: course %u-%u, tick %u, intro-hidden %u, game-stop 0x%X\n",
@@ -303,7 +318,10 @@ extern "C" void NsmbwPracticeTick() {
 extern "C" void NsmbwInitDemoGoal_80051400(CpuContext* MKW_RESTRICT ctx) {
     if (g_timing && !g_finished) {
         g_finished = true;
-        if (Log()) std::fprintf(stderr, "[nsmbw][practice] goal: %u frames (%.3f s)\n", g_frames.load(), g_frames.load() / 60.0);
+        if (Log())
+            std::fprintf(stderr, "[nsmbw][practice] goal: %u frames (%.3f s)%s\n", g_frames.load(), g_frames.load() / 60.0,
+                         g_fromCheckpoint ? ", started at a checkpoint: not a record" : "");
+        if (!g_fromCheckpoint) NsmbwCourseRecordGoal(g_frames.load());
     }
     uint32_t r12 = MemoryInline::FlatRead32(ctx->gpr[3] + 96);
     r12 = MemoryInline::FlatRead32(r12 + 648);

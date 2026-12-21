@@ -10,5 +10,12 @@ namespace nsmbw_death_counter {
 void Draw() noexcept;
 }
 
+namespace nsmbw_menu_draw { class Canvas; }
+namespace nsmbw_death_counter {
+// The death counter's outlined skull, `h` canvas units square, centred at (x, y). Also used by the
+// world map rows (nsmbw_course_records.cpp).
+void DrawSkull(const nsmbw_menu_draw::Canvas& c, float x, float y, float h);
+}
+
 // Called on the game thread once per life lost (player number 0..3).
 extern "C" void NsmbwDeathCounterRecord(uint32_t playerNo);

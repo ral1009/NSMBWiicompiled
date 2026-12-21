@@ -12,6 +12,7 @@
 //
 // Not an official time: speedrun.com's NSMBW individual-level runs are timed by the difference of
 // the game's own course timer, and full-game runs in real time (docs/MASTER_PLAN.md, 2026-11-30).
+#include "nsmbw_va.h" // NSMBW_VA: guest addresses are PAL rev 1, mapped per version
 #include "nsmbw_level_timer.h"
 
 #include "nsmbw_hud_slots.h"
@@ -20,15 +21,22 @@
 #include "runtime_config.h"
 #include "settings_overlay.h"
 
+#include "memory.h"
+
+#include <imgui.h>
+
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <string_view>
 
 extern "C" uint32_t NsmbwLevelTimerFrames();
 extern "C" bool NsmbwLevelTimerActive();
 extern "C" bool NsmbwLevelTimerFinished();
 extern "C" uint32_t NsmbwHudAppliedMask(); // nsmbw_hud_live.cpp
+extern "C" uint32_t g_nsmbwCurrentViTick;
+extern "C" float NsmbwHudCoinIconX();      // nsmbw_hud_live.cpp
 
 namespace nsmbw_hud_slots {
 
@@ -41,6 +49,67 @@ nsmbw_menu_draw::Canvas HudCanvas() noexcept {
 }
 
 uint32_t ServedMask() noexcept { return NsmbwHudAppliedMask(); }
+
+float FaderVisibility() noexcept {
+    // mFaderBase_c (m_fader_base.hpp): vtable, mStatus +4 (0 OPAQUE, 1 HIDDEN, 2 FADE_IN, 3 FADE_OUT).
+    // The wipes the game uses keep their progress in their own fields, not in mFaderBase_c's
+    // mCurrFrame, which stayed 0 through whole wipes (NSMBW_LOG_FADER=1, 2026-12-20); mFrameCount
+    // (+10, u16) is right (30). So the time since the status changed is counted here in VI ticks. Our
+    // additions sit in the picture's corners, which a closing circle covers first and an opening one
+    // shows last, and the wipe's edge darkens what it is about to cover: they fade in over 60-90% of
+    // a fade-in (the map's lives box showed in the last third, shots\trmap_sheet.png) and out over
+    // the last quarter of a fade-out (the circle starts larger than the picture and reached the top-left
+    // corner only at the end; hiding at 35% dropped the map rows ~20 frames early, trout_sheet.png).
+    uint32_t fader = 0, status = 1;
+    if (!Memory::TryRead32(NSMBW_VA(0x8042A720u), fader) || fader < 0x80000000u || !Memory::TryRead32(fader + 4, status))
+        return 1.0f;
+    static const bool log = std::getenv("NSMBW_LOG_FADER") != nullptr;
+    static uint32_t last = 0xFFFFFFFFu;
+    if (log && status != last) {
+        last = status;
+        std::fprintf(stderr, "[nsmbw][fader] %08X status %u\n", fader, status);
+    }
+    static uint32_t seen = 0xFFFFFFFFu, since = 0;
+    if (status != seen) {
+        seen = status;
+        since = g_nsmbwCurrentViTick;
+    }
+    if (status == 1) return 1.0f;
+    const float elapsed = float(g_nsmbwCurrentViTick - since), count = float(Memory::Read16(fader + 10));
+    if (count <= 0) return 0.0f;
+    if (status == 2) return std::clamp((elapsed - 0.6f * count) / (0.3f * count), 0.0f, 1.0f);
+    if (status == 3) return std::clamp((count - elapsed) / (0.25f * count), 0.0f, 1.0f);
+    return 0.0f;
+}
+
+bool FaderFadingOut() noexcept {
+    uint32_t fader = 0, status = 1;
+    return Memory::TryRead32(NSMBW_VA(0x8042A720u), fader) && fader >= 0x80000000u && Memory::TryRead32(fader + 4, status) &&
+           status == 3;
+}
+
+AlphaScope::AlphaScope(float alpha) noexcept
+    : m_alpha(std::clamp(alpha, 0.0f, 1.0f)), m_start(ImGui::GetForegroundDrawList()->VtxBuffer.Size) {}
+
+AlphaScope::~AlphaScope() {
+    if (m_alpha >= 1.0f) return;
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    for (int i = m_start; i < dl->VtxBuffer.Size; ++i) {
+        ImU32& col = dl->VtxBuffer[i].col;
+        const uint32_t a = (col >> IM_COL32_A_SHIFT) & 0xFFu;
+        col = (col & ~IM_COL32_A_MASK) | (uint32_t(float(a) * m_alpha + 0.5f) << IM_COL32_A_SHIFT);
+    }
+}
+
+float CoinIconX(const nsmbw_menu_draw::Canvas& c) noexcept {
+    const float layoutX = NsmbwHudCoinIconX();
+    // The layout spans the picture's width (608 units); at 16:9 and wider the canvas does too. The
+    // game's 4:3 mode isn't mapped this way yet (the canvas is the 16:9 area there): keep the old
+    // measured inset.
+    if (layoutX == 0.0f || RuntimeConfigFile::RunningAspect().fourThree)
+        return -c.HalfWidthUnits() + (kLeftIconInset + kCoinIconDx) * Scale();
+    return layoutX * c.HalfWidthUnits() / 304.0f;
+}
 
 float Scale() noexcept { return RuntimeConfigFile::RunningAspect().fourThree ? kScale43 : 1.0f; }
 
@@ -70,6 +139,9 @@ bool Shown() noexcept {
 
 void Draw() noexcept {
     if (!Shown() || !art::Load()) return;
+    const float fade = slots::FaderVisibility();
+    if (fade <= 0.0f) return;
+    const slots::AlphaScope alpha(fade); // goes with the game's scene wipe
     const uint32_t mask = slots::ServedMask();
     // The clock's place when the layout was built for it; else the first free row in the corner.
     const int row = (mask & slots::kTimerInClock) ? 0 : slots::RightRowsUsed(mask);

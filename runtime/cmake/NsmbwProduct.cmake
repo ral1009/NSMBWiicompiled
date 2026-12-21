@@ -264,6 +264,7 @@ if(MKW_BUILD_NSMBW)
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_death_counter.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_level_timer.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_hud_live.cpp"
+        "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_course_records.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_menu_mouse.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_title_biome.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_menu_text.cpp"
@@ -391,6 +392,7 @@ if(MKW_BUILD_NSMBW)
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_death_counter.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_level_timer.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_hud_live.cpp"
+        "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_course_records.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_menu_mouse.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_title_biome.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_menu_text.cpp")

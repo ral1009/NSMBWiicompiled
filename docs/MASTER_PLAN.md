@@ -3062,3 +3062,62 @@ Contributed by HodgkinsStudios in PRs ral1009/NSMBWiicompiled#25-#33. The code, 
 **What's next**
 - (Done the same day.) All four release DLLs rebuilt and packaged: `dist\NSMBWCompiled-v0.4.0-e2d31a3.zip` (34 files, 292 MB). Every exe reports file/product version 0.4.0, and the launcher logs `[updater] running 0.4.0, latest release 0.3.1: up to date`. Tested from two copies of the zip outside the repo, each with its own `portable.txt`: the scripted setup (`NSMBW_SETUP_IMAGE`) extracted the real PAL and USA `.rvz` with DolphinTool into the copy's `UserData\discs\images\`; the self-test then went from a new save (file select, opening movie) to the world map, 1-1 (course HUD found) and back, and wrote `wiimj2d.sav` under the right title (`534d4e50` / `534d4e45`). A second run of each with `MKW_FORCE_UNSUPPORTED_CPU=1` loaded `NSMBWCompiled-P1-compat.dll` / `-E1-compat.dll` (seen in the process's module list) and went title -> map -> 1-1 -> map too. Evidence is logs only; no screenshots of these runs. Not run: a real pre-AVX2 CPU, the update download / install against a real GitHub release. A fresh PAL translation was not run.
 - The target check could become a repo tool, so the next override that calls an otherwise unreached function fails before a build instead of in game.
+
+## 2026-12-20 — Death counter: entries packed together, tags in each character's colour
+
+**What I did**
+- The developer sent a 2-player screenshot (Yellow Toad as player 1, Luigi as player 2) asking why the two death counters had a gap between them and asking for the tags to match the characters.
+- Gap: with Infinite lives + Death counter, the counter takes the hidden lives row, and each player's entry was drawn at that row's own slot positions (`nsmbw_hud_slots.h` `kLivesIconInset`: 38 / 111 / 186 / 263 units from the left edge). Those are 73 units apart because the game's entries there are a head, an "x" and two digits. A skull plus "0" is about 30 units, so ~40 units were empty. Now the first skull keeps the first slot's position and each next skull starts 12 units after the previous number ends (`Canvas::Text` returns the drawn width in layout units).
+- Colour: the tag colour table was indexed by player number (1 red, 2 green, 3 yellow, 4 blue), so player 1 was red whatever the character. It is now indexed by the player's character, `daPyMng_c::mPlayerType[player]` (0x80355160). In the game's numbering 2 is Blue Toad and 3 is Yellow Toad, the opposite of NSMBW-Decomp's enum names (evidence in `nsmbw_p1_character.cpp`), so the table order is red, green, blue, yellow.
+
+**What broke**
+- The first link failed with "Permission denied" because the game was running from `build_nsmbw`; relinked after the developer closed it.
+
+**What I learned**
+- A position borrowed from the game's layout carries the spacing of what the game draws there; our entries are narrower, so they need their own layout.
+
+**Evidence** (`build_nsmbw\shots\dc2p_0.png`, `dc2p_zoom.png`; `portable_hud` with Infinite lives on; `NSMBW_DEBUG_P1_CHARACTER=3` and a `p2:` input script for two players; log line `P1 character 0 -> 3 on the world map: set`)
+- 1-1 with Yellow Toad and Luigi: player 1's tag is yellow, player 2's is green, and the second skull sits just after the first "0".
+
+**What's next**
+- Two-digit and three-digit counts checked with a new test switch, `NSMBW_DEBUG_DEATH_COUNTS=<p1>,<p2>,...` (shows those counts in place of the real ones): `shots\death_counter_layouts.png` (0/0 and 12/3) and `death_counter_layouts_3digit.png` (12/3 and 123/45). A second layout that reserved two digits' width per entry was built behind a temporary switch for comparison. It kept player 2 still from 0 to 99 but left a one-digit gap after a 0, and it moves at 100 like the packed one. The developer chose packed; the temporary switch was removed.
+- Not checked: 3-4 players.
+
+## 2026-12-20 — Death counter: "This level" / "All levels", skull placed from the game's coin icon
+
+**What I did**
+- F10 > Gameplay > Death counter is now a picker: Off / This level / All levels (developer request). This level is the old behaviour (resets on entering a different course). All levels counts every death in normal play since the game started, per player and in total; it is kept in memory only, so it resets when the game closes. Config.toml keeps `death_counter` (on/off) and adds `[gameplay] death_counter_all_levels`. Menu text in all five languages; `check_menu_text_glyphs.py` reports only the existing "Écran titre" line.
+- The developer's 16:9 screenshot showed the skull ~9 units right of the coin below it. Its x was a fixed inset measured at 21:9 on 2026-12-19. A temporary log of the HUD panes' global matrices (`mGlbMtx`, pane +0x84: the pane's final position after all its parents) showed the layout is 608 units across the picture at every aspect and the left group is squeezed horizontally for wider pictures: `P_coin_00` global x -268.46 at 16:9, -270.26 at 21:9 (35.5 / 44.3 canvas units from the left edge, matching both screenshots). The skull now takes its x from that matrix every frame (`NsmbwHudCoinIconX` in `nsmbw_hud_live.cpp`, `CoinIconX` in `nsmbw_level_timer.cpp`).
+- Tried first: computing the icon's x from its parent's matrix and the panes' local positions, so it would work if the game stopped updating a hidden pane's matrix. It came out ~3 units off at 16:9: `N_coin_00`'s global x scale is 0.548 = its own 0.750 x a 0.731 that is in neither its parent's matrix nor its `mScale`. Kept only as a fallback; with coins hidden the icon's own matrix still had its value, so the fallback was not needed in the test.
+
+**Evidence** (`build_nsmbw\shots\`, `portable_hud`, 1-1 unless noted)
+- `skull_align.png` (16:9) and `skull_align219.png` (21:9): skull centred over the coin. `nocoin169_zoom.png`: coins hidden, skull over the Star Coin column. Log: `coin icon x -268.46 (its matrix)` / `-270.26 (its matrix)`.
+- All levels: `dcAll_0.png` shows 1 after a death in 1-2 (`[deaths] player 0 died in course 1-2`). That run re-entered the same course, so it does not show the two modes differing; a count carried into a different course is not tested.
+
+**What's next**
+- Test All levels across two courses. The game's 4:3 mode still uses the old inset.
+- Done the same day: the world map rows (entry below).
+
+## 2026-12-20 — Level records on the world map; our HUD additions follow the scene wipe
+
+**What I did**
+- Per-course records (`runtime/src/product/nsmbw_course_records.cpp`, developer request): deaths and best time for each course, per save file, kept between sessions in the user-data folder as `course_records-<region>.txt` (`<file> <world> <course> <deaths> <best frames>`; one file per region because the save itself is per region). A death is recorded from `NsmbwDeathCounterRecord`; a best time from the level timer's goal-pole hook (`nsmbw_practice.cpp`), except for a run that began at a checkpoint flag (`dInfo_c::mCyuukan` at the course start: active index != -1 and its world/course are this course's), which is not a full run. The save file is `dSaveMng_c`'s current slot (s8 at `m_instance + 38`).
+- World map rows (F10 > Gameplay > "Map: level deaths" / "Map: best time", both off by default, Config.toml `map_course_deaths` / `map_best_time`): for the course under the player, a skull + deaths row and a clock + best time row, inside the game's own lives box (developer: "same box, just extend the box"). The course comes from `dCourseSelectGuide_c` (`m_instance` 0x80429EDC; `mWorldNo` +1032, `mCourseNo` +1036, `mCourseType` +1040 - offsets from the translated `WorldCourseNumberWrite`, 0x800125C0, which compares `lwz [r3 + 1036]`); Toad houses, junctions, cannons, the start node and Peach's castle get no rows. The box is the layout's `P_zankiBase<n>P_00` (fill) and `W_zankiBase<n>P_00` (frame) for the player count, found by a pane dump (`NSMBW_DUMP_MAP_GUIDE=1`); every frame they are written at their layout size plus 34 layout units per row (the game's own player-row step) and moved down by half of that, so the top stays, and widened to the "World 1-1" box's width (`W_world_00`; developer: "make it match width with the 1-1 pane"). The best time is drawn smaller if it does not fit. Sizes were matched by screenshot: text 25 canvas units (the "99" ~13 px, ours ~11 px in a 360 px picture), icons 21.
+- Scene wipes (developer report: "the added elements don't come in at the same time as the vanilla elements"): everything we draw over the HUD is ImGui on top of the game, so the game's fader (`mFader_c::mFader`, 0x8042A720) never covered it. `nsmbw_hud_slots::FaderVisibility` reads the fader's status (`mFaderBase_c::mStatus` +4) and `AlphaScope` multiplies the alpha of what the death counter, the level timer and the map rows draw. The wipes do not use `mFaderBase_c::mCurrFrame` (it stayed 0 through whole wipes, `NSMBW_LOG_FADER=1`), so the time since the status changed is counted in VI ticks against `mFrameCount` (30): fade in over 60-90% of a fade-in, out over the last quarter of a fade-out. The map box stays tall through a fade-out.
+
+**What broke**
+- First map rows were a second box under the lives box; the developer asked for the same box, extended. Next, the box was widened to fit the text and came out wider than the World box above it.
+- The first fader version hid our elements at the start of a fade-out: the circle starts larger than the picture and closes on the player, so the top-left corner is covered only at the end, and the map rows went ~20 frames early (`trout_sheet.png`).
+
+**What I learned**
+- *Global matrix* (`mGlbMtx`, pane +0x84): the pane's final position and scale after all its parents, in layout units; reading it is how an overlay can follow the game's HUD animations.
+- An overlay drawn after the game is never under the game's own fader; anything that should leave with the scene has to be faded by hand.
+
+**Evidence** (`build_nsmbw\shots\`, `portable_hud`, 16:9)
+- `maprows4_zoom.png`: lives box extended to the World box's width with skull 5 and clock 0:37.53 from a test records file. A real death: log `[records] file 2 course 1-1: deaths 1`, file line `1 0 0 1 0`.
+- `trmap_sheet.png` (map fade-in: rows and taller box come in with the lives box), `trout_sheet.png` (map to course: rows fade as the wipe arrives, box stays until black), `trlvl_sheet.png` (course start: skull comes in with the coins).
+
+**What's next**
+- Not tested: a best time being recorded at a goal pole (the hook and file write are the same path as the death's, but no run reached a goal); 2-4 players' boxes; 21:9 and the game's 4:3 mode on the map. Castles / towers / airships have no goal pole, so no best time.
+- Erasing or copying a file in the game's file select does not touch the records.
+

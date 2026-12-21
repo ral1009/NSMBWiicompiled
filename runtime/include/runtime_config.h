@@ -57,9 +57,15 @@ struct RuntimeUserConfig {
     std::optional<bool> powerUpFreeze;
     // NSMBW: [gameplay] infinite_lives - true stops a death from taking a life
     // (projects/nsmbw/native/nsmbw_infinite_lives.cpp); death_counter - true shows the deaths on the
-    // current course (runtime/src/product/nsmbw_death_counter.cpp).
+    // current course (runtime/src/product/nsmbw_death_counter.cpp); death_counter_all_levels - true
+    // counts across every course since the game started instead (2026-12-20).
     std::optional<bool> infiniteLives;
     std::optional<bool> deathCounter;
+    std::optional<bool> deathCounterAllLevels;
+    // NSMBW: [gameplay] map_course_deaths / map_best_time - true shows that row for the course under
+    // the player on the world map (runtime/src/product/nsmbw_course_records.cpp, 2026-12-20).
+    std::optional<bool> mapCourseDeaths;
+    std::optional<bool> mapBestTime;
     // NSMBW: [gameplay] player_collision - false lets co-op players pass through each other
     // (nsmbw_player_collision.cpp); level_timer - true shows a game-frame timer in a course
     // (runtime/src/product/nsmbw_level_timer.cpp).
@@ -487,6 +493,9 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.powerUpFreeze = FindConfigValue<bool>(document, "gameplay", "power_up_freeze");
     config.infiniteLives = FindConfigValue<bool>(document, "gameplay", "infinite_lives");
     config.deathCounter = FindConfigValue<bool>(document, "gameplay", "death_counter");
+    config.deathCounterAllLevels = FindConfigValue<bool>(document, "gameplay", "death_counter_all_levels");
+    config.mapCourseDeaths = FindConfigValue<bool>(document, "gameplay", "map_course_deaths");
+    config.mapBestTime = FindConfigValue<bool>(document, "gameplay", "map_best_time");
     config.playerCollision = FindConfigValue<bool>(document, "gameplay", "player_collision");
     config.levelTimer = FindConfigValue<bool>(document, "gameplay", "level_timer");
     config.unlimitedTime = FindConfigValue<bool>(document, "gameplay", "unlimited_time");
@@ -1023,6 +1032,21 @@ inline bool SetDeathCounter(bool value) {
     return WriteSetting("gameplay", "death_counter", value ? "true" : "false");
 }
 
+inline bool SetMapCourseDeaths(bool value) {
+    Mutable().mapCourseDeaths = value;
+    return WriteSetting("gameplay", "map_course_deaths", value ? "true" : "false");
+}
+
+inline bool SetMapBestTime(bool value) {
+    Mutable().mapBestTime = value;
+    return WriteSetting("gameplay", "map_best_time", value ? "true" : "false");
+}
+
+inline bool SetDeathCounterAllLevels(bool value) {
+    Mutable().deathCounterAllLevels = value;
+    return WriteSetting("gameplay", "death_counter_all_levels", value ? "true" : "false");
+}
+
 inline bool SetPlayerCollision(bool value) {
     Mutable().playerCollision = value;
     return WriteSetting("gameplay", "player_collision", value ? "true" : "false");
@@ -1131,6 +1155,18 @@ inline bool InfiniteLives(bool fallback = false) {
 
 inline bool DeathCounter(bool fallback = false) {
     return Get().deathCounter.value_or(fallback);
+}
+
+inline bool MapCourseDeaths(bool fallback = false) {
+    return Get().mapCourseDeaths.value_or(fallback);
+}
+
+inline bool MapBestTime(bool fallback = false) {
+    return Get().mapBestTime.value_or(fallback);
+}
+
+inline bool DeathCounterAllLevels(bool fallback = false) {
+    return Get().deathCounterAllLevels.value_or(fallback);
 }
 
 inline bool PlayerCollision(bool fallback = true) {

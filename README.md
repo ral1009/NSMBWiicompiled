@@ -67,7 +67,8 @@ To quit: press **+** (keyboard: **=** or **Esc**) twice on the title screen (the
 Under **Gameplay** in the options menu:
 - **Infinite lives** (losing a life doesn't lower your count) and **Unlimited time** (the course clock doesn't count down). The lives count and clock leave the HUD while they are on.
 - **Player collision** off lets players walk through each other in co-op.
-- **Death counter** (per course) and **Level timer** (stops at the goal pole), drawn in the HUD's own style.
+- **Death counter** (this level or all levels) and **Level timer** (stops at the goal pole), drawn in the HUD's own style.
+- **Level records on the world map:** each level's deaths and best time (start to goal pole), saved per save file, shown in the lives box for the level you stand on (F10 > Gameplay, off by default).
 - **Show coins / Star Coins / score** hide parts of the HUD; changes apply at once, even mid-course.
 - **Restart** in the pause menu starts the course again straight away, without the map or the lives screen; coins, score, lives, power-ups and Star Coins go back to what you had when you entered it.
 

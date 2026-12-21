@@ -17,6 +17,7 @@
 #include "nsmbw_title_biome.h"
 #include "nsmbw_title_quit.h"
 #include "nsmbw_death_counter.h"
+#include "nsmbw_course_records.h"
 #include "nsmbw_level_timer.h"
 
 #include "memory.h"
@@ -366,10 +367,24 @@ std::vector<Row> BuildRows(int tab) {
         rows.push_back({T("Player collision"), Kind::Toggle, {}, settings::PlayerCollision() ? 1 : 0,
                         [](int v) { settings::SetPlayerCollision(v != 0); }, {},
                         T("Off: players pass through each other")});
-        // "Deaths N" in a course, counted per course (nsmbw_death_counter.cpp).
-        rows.push_back({T("Death counter"), Kind::Toggle, {}, settings::DeathCounter() ? 1 : 0,
-                        [](int v) { settings::SetDeathCounter(v != 0); }, {},
-                        T("Counts deaths on the current course")});
+        // Deaths shown in a course (nsmbw_death_counter.cpp): off, on this course, or since the game
+        // started (2026-12-20, developer request). Two Config.toml keys: death_counter (on/off, as
+        // before) and death_counter_all_levels, which keeps its value while the counter is off.
+        rows.push_back({T("Death counter"), Kind::Picker, {T("Off"), T("This level"), T("All levels")},
+                        !settings::DeathCounter() ? 0 : settings::DeathCounterAllLevels() ? 2 : 1,
+                        [](int v) {
+                            settings::SetDeathCounter(v != 0);
+                            if (v != 0) settings::SetDeathCounterAllLevels(v == 2);
+                        },
+                        {}, T("This level: resets on entering another course")});
+        // Rows under the world map's lives box for the course under the player (2026-12-20,
+        // nsmbw_course_records.cpp): its deaths and best goal-pole time on this save file.
+        rows.push_back({T("Map: level deaths"), Kind::Toggle, {}, settings::MapCourseDeaths() ? 1 : 0,
+                        [](int v) { settings::SetMapCourseDeaths(v != 0); }, {},
+                        T("Deaths in the level you stand on, on this file")});
+        rows.push_back({T("Map: best time"), Kind::Toggle, {}, settings::MapBestTime() ? 1 : 0,
+                        [](int v) { settings::SetMapBestTime(v != 0); }, {},
+                        T("Fastest run from the start to the goal pole")});
         // Game-frame timer in a course (nsmbw_level_timer.cpp; counted in nsmbw_practice.cpp).
         rows.push_back({T("Level timer"), Kind::Toggle, {}, settings::LevelTimer() ? 1 : 0,
                         [](int v) { settings::SetLevelTimer(v != 0); }, {},
@@ -1832,6 +1847,7 @@ void Draw() noexcept {
         nsmbw_title_biome::Draw();
         nsmbw_level_timer::Draw();
         nsmbw_death_counter::Draw();
+        nsmbw_course_records::DrawMap();
         nsmbw_menu_mouse::Draw();
         return;
     }
