@@ -48,8 +48,12 @@ std::vector<std::string> g_debugGroupStack;
 std::vector<std::string> g_debugMarkers;
 #endif
 
-constexpr uint64_t StagingBufferSize = UniformBufferSize + VertexBufferSize + IndexBufferSize + StorageBufferSize +
-                                       (UseTextureBuffer ? TextureUploadSize : 0);
+static uint64_t g_uniformBufferSize = UniformBufferSize;
+static uint64_t g_vertexBufferSize = VertexBufferSize;
+static uint64_t g_indexBufferSize = IndexBufferSize;
+static uint64_t g_storageBufferSize = StorageBufferSize;
+static uint64_t g_stagingBufferSize = UniformBufferSize + VertexBufferSize + IndexBufferSize + StorageBufferSize +
+                                      (UseTextureBuffer ? TextureUploadSize : 0);
 
 struct ShaderDrawCommand {
   ShaderType type;
@@ -886,17 +890,39 @@ void initialize() {
     };
     out = g_device.CreateBuffer(&descriptor);
   };
-  createBuffer(g_uniformBuffer, wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst, UniformBufferSize,
+  const bool forceFullRing = AURORA_ENV("AURORA_RING_BUFFER_FULL") != nullptr;
+  const auto pickBufferSize = [forceFullRing](uint64_t requested, uint64_t fallback, uint64_t minimum) -> uint64_t {
+    if (forceFullRing || requested == 0) {
+      return fallback;
+    }
+    const uint64_t clamped = std::max(requested, minimum);
+    return (clamped + 255ull) & ~255ull;
+  };
+  g_uniformBufferSize = pickBufferSize(g_config.uniformBufferSize, UniformBufferSize, 256ull * 1024ull);
+  g_vertexBufferSize = pickBufferSize(g_config.vertexBufferSize, VertexBufferSize, 256ull * 1024ull);
+  g_indexBufferSize = pickBufferSize(g_config.indexBufferSize, IndexBufferSize, 256ull * 1024ull);
+  g_storageBufferSize = pickBufferSize(g_config.storageBufferSize, StorageBufferSize, 256ull * 1024ull);
+  g_stagingBufferSize = g_uniformBufferSize + g_vertexBufferSize + g_indexBufferSize + g_storageBufferSize +
+                        (UseTextureBuffer ? TextureUploadSize : 0);
+  Log.info("Ring buffers: uniform={:.1f} MiB, vertex={:.1f} MiB, index={:.1f} MiB, storage={:.1f} MiB "
+           "(staging x{} = {:.1f} MiB)",
+           static_cast<double>(g_uniformBufferSize) / (1024.0 * 1024.0),
+           static_cast<double>(g_vertexBufferSize) / (1024.0 * 1024.0),
+           static_cast<double>(g_indexBufferSize) / (1024.0 * 1024.0),
+           static_cast<double>(g_storageBufferSize) / (1024.0 * 1024.0), FrameSlotCount,
+           static_cast<double>(g_stagingBufferSize * FrameSlotCount) / (1024.0 * 1024.0));
+
+  createBuffer(g_uniformBuffer, wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst, g_uniformBufferSize,
                "Shared Uniform Buffer");
-  createBuffer(g_vertexBuffer, wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst, VertexBufferSize,
+  createBuffer(g_vertexBuffer, wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst, g_vertexBufferSize,
                "Shared Vertex Buffer");
-  createBuffer(g_indexBuffer, wgpu::BufferUsage::Index | wgpu::BufferUsage::CopyDst, IndexBufferSize,
+  createBuffer(g_indexBuffer, wgpu::BufferUsage::Index | wgpu::BufferUsage::CopyDst, g_indexBufferSize,
                "Shared Index Buffer");
-  createBuffer(g_storageBuffer, wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst, StorageBufferSize,
+  createBuffer(g_storageBuffer, wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst, g_storageBufferSize,
                "Shared Storage Buffer");
   for (int i = 0; i < g_stagingBuffers.size(); ++i) {
     const auto label = fmt::format("Staging Buffer {}", i);
-    createBuffer(g_stagingBuffers[i], wgpu::BufferUsage::MapWrite | wgpu::BufferUsage::CopySrc, StagingBufferSize,
+    createBuffer(g_stagingBuffers[i], wgpu::BufferUsage::MapWrite | wgpu::BufferUsage::CopySrc, g_stagingBufferSize,
                  label.c_str());
   }
   currentStagingBuffer = 0;
@@ -1035,7 +1061,7 @@ void map_staging_buffer() {
   }
 
   g_stagingBuffers[currentStagingBuffer].MapAsync(
-      wgpu::MapMode::Write, 0, StagingBufferSize, wgpu::CallbackMode::AllowSpontaneous,
+      wgpu::MapMode::Write, 0, g_stagingBufferSize, wgpu::CallbackMode::AllowSpontaneous,
       [](wgpu::MapAsyncStatus status, wgpu::StringView message) {
         if (status == wgpu::MapAsyncStatus::CallbackCancelled || status == wgpu::MapAsyncStatus::Aborted) {
           Log.warn("Buffer mapping {}: {}", magic_enum::enum_name(status), message);
@@ -1082,10 +1108,10 @@ static bool begin_frame_impl(bool clearEfb) {
     buf = ByteBuffer{static_cast<u8*>(stagingBuf.GetMappedRange(bufferOffset, size)), static_cast<size_t>(size)};
     bufferOffset += size;
   };
-  mapBuffer(g_verts, VertexBufferSize);
-  mapBuffer(g_uniforms, UniformBufferSize);
-  mapBuffer(g_indices, IndexBufferSize);
-  mapBuffer(g_storage, StorageBufferSize);
+  mapBuffer(g_verts, g_vertexBufferSize);
+  mapBuffer(g_uniforms, g_uniformBufferSize);
+  mapBuffer(g_indices, g_indexBufferSize);
+  mapBuffer(g_storage, g_storageBufferSize);
   if constexpr (UseTextureBuffer) {
     mapBuffer(g_textureUpload, TextureUploadSize);
   }
@@ -1210,10 +1236,25 @@ static void end_batch_impl(const wgpu::CommandEncoder& cmd, bool advanceFrame) {
   s_mappingState.store(BufferMapState::Unmapped, std::memory_order_release);
   g_stats.drawCallCount = g_drawCallCount;
   g_stats.mergedDrawCallCount = g_mergedDrawCallCount;
-  g_stats.lastVertSize = writeBuffer(g_verts, g_vertexBuffer, VertexBufferSize, "Vertex");
-  g_stats.lastUniformSize = writeBuffer(g_uniforms, g_uniformBuffer, UniformBufferSize, "Uniform");
-  g_stats.lastIndexSize = writeBuffer(g_indices, g_indexBuffer, IndexBufferSize, "Index");
-  g_stats.lastStorageSize = writeBuffer(g_storage, g_storageBuffer, StorageBufferSize, "Storage");
+  g_stats.lastVertSize = writeBuffer(g_verts, g_vertexBuffer, g_vertexBufferSize, "Vertex");
+  g_stats.lastUniformSize = writeBuffer(g_uniforms, g_uniformBuffer, g_uniformBufferSize, "Uniform");
+  g_stats.lastIndexSize = writeBuffer(g_indices, g_indexBuffer, g_indexBufferSize, "Index");
+  g_stats.lastStorageSize = writeBuffer(g_storage, g_storageBuffer, g_storageBufferSize, "Storage");
+  if (AURORA_ENV("AURORA_LOG_RING_PEAK") != nullptr) {
+    static uint64_t peakU = 0, peakV = 0, peakI = 0, peakS = 0;
+    peakU = std::max<uint64_t>(peakU, g_stats.lastUniformSize);
+    peakV = std::max<uint64_t>(peakV, g_stats.lastVertSize);
+    peakI = std::max<uint64_t>(peakI, g_stats.lastIndexSize);
+    peakS = std::max<uint64_t>(peakS, g_stats.lastStorageSize);
+    if (advanceFrame && g_frameIndex != UINT32_MAX && g_frameIndex > 0 && (g_frameIndex % 300) == 0) {
+      Log.info("Ring peak (frame {}): uniform={:.2f}/{:.1f} MiB, vert={:.2f}/{:.1f} MiB, idx={:.2f}/{:.1f} MiB, "
+               "storage={:.2f}/{:.1f} MiB",
+               g_frameIndex, peakU / (1024.0 * 1024.0), g_uniformBufferSize / (1024.0 * 1024.0),
+               peakV / (1024.0 * 1024.0), g_vertexBufferSize / (1024.0 * 1024.0),
+               peakI / (1024.0 * 1024.0), g_indexBufferSize / (1024.0 * 1024.0),
+               peakS / (1024.0 * 1024.0), g_storageBufferSize / (1024.0 * 1024.0));
+    }
+  }
   if constexpr (UseTextureBuffer) {
     g_stats.lastTextureUploadSize = g_textureUpload.size();
     {

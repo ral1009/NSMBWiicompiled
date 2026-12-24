@@ -180,8 +180,19 @@ if(MKW_BUILD_NSMBW)
         message(FATAL_ERROR "NSMBW shard manifest contains no shards")
     endif()
 
+    option(NSMBW_RELEASE "First-launch disc picker for the public release" OFF)
+    option(NSMBW_STRIP_RELEASE_DEBUG
+        "Strip DWARF debug sections in NSMBW_RELEASE builds (cuts ~168 MiB per DLL)" ON)
+    option(NSMBW_OPTIMIZE_TRANSLATED_SIZE
+        "Compile translated PPC shards with -Os to cut .text resident RAM and improve i-cache locality" ON)
+
     add_library(nsmbw_translated OBJECT ${NSMBW_SHARDS} ${NSMBW_REGISTRATION_SOURCES})
     mkw_configure_translated_target(nsmbw_translated)
+    if(NSMBW_OPTIMIZE_TRANSLATED_SIZE)
+        # Overrides -O2 from mkw_configure_translated_target while keeping
+        # -fno-fast-math -ffp-contract=off -fno-slp-vectorize intact.
+        target_compile_options(nsmbw_translated PRIVATE -Os)
+    endif()
     target_precompile_headers(nsmbw_translated PRIVATE "${MKW_RUNTIME_SOURCE_DIR}/include/mkw_pch.h")
 
     # Hand-written native overrides for this project (projects/nsmbw/native/, e.g. the
@@ -337,18 +348,16 @@ if(MKW_BUILD_NSMBW)
     # including the game DLL target defined below.
     set(NSMBW_VERSION_TARGETS nsmbw_translated nsmbw_native nsmbw_data_init nsmbw_runtime_common)
 
-    # Debug info for interactive debugging (Visual Studio, etc.) of the boot-sequence crash this
-    # is currently stuck on. Deliberately not on nsmbw_translated - 30,000+ generated functions'
-    # worth of debug info would bloat the build a lot for no benefit here, since the crash lives
-    # in our own hand-written code (nsmbw_product.cpp, nsmbw_runtime_shims.cpp), not translated
-    # PPC. This is a Release build (-O3), so optimization can still make some locals/steps hard to
-    # inspect - if that turns out to matter, the next step would be a non-optimized build of just
-    # these two targets, not this project-wide.
-    foreach(nsmbw_debug_target IN ITEMS nsmbw_native nsmbw_runtime_common)
-        if(TARGET ${nsmbw_debug_target})
-            target_compile_options(${nsmbw_debug_target} PRIVATE -g)
-        endif()
-    endforeach()
+    # Debug info for interactive debugging and profiling (resolve_profile.py) in dev builds.
+    # Release builds strip DWARF by default (NSMBW_STRIP_RELEASE_DEBUG=ON), cutting ~168 MiB
+    # (~64%) of .debug_* sections per shipped DLL.
+    if(NOT NSMBW_RELEASE OR NOT NSMBW_STRIP_RELEASE_DEBUG)
+        foreach(nsmbw_debug_target IN ITEMS nsmbw_native nsmbw_runtime_common)
+            if(TARGET ${nsmbw_debug_target})
+                target_compile_options(${nsmbw_debug_target} PRIVATE -g)
+            endif()
+        endforeach()
+    endif()
 
     # The game: a DLL since 2026-11-14 (docs/futureplans.md section 3). NSMBWCompiled.exe (the
     # launcher target below) loads one DLL per game version and CPU level and calls its exported
@@ -404,12 +413,18 @@ if(MKW_BUILD_NSMBW)
     target_compile_definitions(NSMBWGame PRIVATE MKW_RUNTIME_PRODUCT_NSMBW)
     # Release builds (-DNSMBW_RELEASE=ON, made by package_nsmbw.ps1 in build_release\) ask for the
     # disc on first launch and extract it with the bundled DolphinTool.exe. Dev builds never do.
-    option(NSMBW_RELEASE "First-launch disc picker for the public release" OFF)
     if(NSMBW_RELEASE)
         target_compile_definitions(NSMBWGame PRIVATE NSMBW_RELEASE)
     endif()
     target_compile_features(NSMBWGame PRIVATE cxx_std_20)
     list(APPEND NSMBW_VERSION_TARGETS NSMBWGame)
+    # Retail Wii MEM2 size (64 MiB) applied uniformly across every TU linked into NSMBWGame so
+    # Memory::kMem2Size has one identical definition (no ODR mismatch across shards/native/runtime).
+    foreach(nsmbw_target IN LISTS NSMBW_VERSION_TARGETS)
+        if(TARGET ${nsmbw_target})
+            target_compile_definitions(${nsmbw_target} PRIVATE MKW_MEM2_SIZE_BYTES=67108864u)
+        endif()
+    endforeach()
     if(NOT NSMBW_GAME_VERSION STREQUAL "P1")
         foreach(nsmbw_target IN LISTS NSMBW_VERSION_TARGETS)
             if(TARGET ${nsmbw_target})
@@ -419,10 +434,15 @@ if(MKW_BUILD_NSMBW)
             endif()
         endforeach()
     endif()
-    target_compile_options(NSMBWGame PRIVATE ${MKW_HOST_MARCH_FLAG} -g)
-    # -g alone only affects compiling; the linker strips debug sections unless told to keep them.
-    # The 16 MB stack is on the launcher: Windows takes a thread's default stack size from the exe.
-    target_link_options(NSMBWGame PRIVATE -g)
+    target_compile_options(NSMBWGame PRIVATE ${MKW_HOST_MARCH_FLAG})
+    if(NSMBW_RELEASE AND NSMBW_STRIP_RELEASE_DEBUG)
+        target_link_options(NSMBWGame PRIVATE -Wl,--strip-debug)
+    else()
+        # -g alone only affects compiling; the linker strips debug sections unless told to keep them.
+        # The 16 MB stack is on the launcher: Windows takes a thread's default stack size from the exe.
+        target_compile_options(NSMBWGame PRIVATE -g)
+        target_link_options(NSMBWGame PRIVATE -g)
+    endif()
     # mkw_cpu_baseline stays in the DLL as a safety net: its constructor runs during LoadLibrary,
     # before any AVX2 initializer, and stops with a message if the launcher loaded the wrong DLL.
     target_sources(NSMBWGame PRIVATE
@@ -551,6 +571,9 @@ if(MKW_BUILD_NSMBW)
     if(WIN32 AND NSMBW_RELEASE)
         # GUI subsystem: no console window. mingw-w64's startup still calls main().
         target_link_options(NSMBWCompiled PRIVATE -mwindows)
+    endif()
+    if(NSMBW_RELEASE AND NSMBW_STRIP_RELEASE_DEBUG)
+        target_link_options(NSMBWCompiled PRIVATE -Wl,--strip-debug)
     endif()
     if(WIN32)
         target_link_libraries(NSMBWCompiled PRIVATE user32 shell32 ole32 uuid winhttp comctl32 bcrypt)

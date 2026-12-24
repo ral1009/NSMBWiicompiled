@@ -604,9 +604,14 @@ void Initialize(const std::vector<RegionRequest>& regions) {
 
     // MMIO stays inaccessible in both directions so the vectored handler can report missing HLE; the old
     // PAGE_READONLY read window that returned zero turned missing devices into silent hangs instead.
+    // On Windows the 4 GiB flat reservation is already an uncommitted MEM_RESERVE placeholder
+    // (PAGE_NOACCESS), so reads and writes to 0xCC000000..0xCDFFFFFF fault into HandleGuestFault
+    // (step 3: IsMmio) without committing 32 MiB of unusable pagefile backing.
+#if !defined(_WIN32)
     if (!CommitPlaceholder(g_base + 0xCC000000u, 0x02000000u, kProtNone)) {
         throw std::runtime_error(LastErrorText("committing the no-access MMIO window"));
     }
+#endif
 
     ApplyExecutableProtectionLocked();
 #if defined(_WIN32)
