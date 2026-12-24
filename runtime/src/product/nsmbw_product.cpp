@@ -496,6 +496,13 @@ bool InitializeAuroraWindow(AuroraInfo& outInfo) {
     // We already own guest memory via Memory::Init() above; don't have aurora allocate its own.
     config.mem1Size = 0;
     config.mem2Size = 0;
+    // Right-size Aurora's per-frame GPU + triple-buffered staging ring buffers for NSMBW instead
+    // of MKWii's 37 MiB/slot defaults (148 MiB -> 50 MiB total, saving 98 MiB of pinned RAM+VRAM).
+    // Set AURORA_RING_BUFFER_FULL=1 to restore the full 148 MiB defaults if a heavy mod needs it.
+    config.uniformBufferSize = 8u * 1024u * 1024u;
+    config.vertexBufferSize = 1536u * 1024u;
+    config.indexBufferSize = 1024u * 1024u;
+    config.storageBufferSize = 2u * 1024u * 1024u;
 
     // NSMBW_HIDAPI_WII=1: let SDL open a Bluetooth-paired Wii Remote itself (its HIDAPI Wii driver,
     // off by default in SDL because it fails with a DolphinBar), so a real remote's buttons and

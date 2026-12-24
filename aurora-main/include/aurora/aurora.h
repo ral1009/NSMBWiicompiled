@@ -125,6 +125,15 @@ typedef struct {
   // Optional directory for the portable GX pipeline database. When null, the
   // database is stored in cachePath with Dawn's machine-specific cache.
   const char* pipelineCachePath;
+
+  // Optional per-frame GPU + staging ring buffer sizes (bytes). Zero keeps Aurora's defaults
+  // (Uniform 24 MiB, Vertex 3 MiB, Index 2 MiB, Storage 8 MiB -> 148 MiB across 3 staging slots
+  // plus device-local buffers). Titles with lighter draw budgets can set smaller values to save
+  // pinned RAM and VRAM.
+  uint64_t uniformBufferSize;
+  uint64_t vertexBufferSize;
+  uint64_t indexBufferSize;
+  uint64_t storageBufferSize;
 } AuroraConfig;
 
 typedef struct {
