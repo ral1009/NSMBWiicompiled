@@ -6,6 +6,7 @@
 #include "dds_io.hpp"
 #include "texture_convert.hpp"
 
+#include <SDL3/SDL_cpuinfo.h>
 #include <absl/container/flat_hash_map.h>
 #include <absl/container/flat_hash_set.h>
 #include <fmt/format.h>
@@ -27,6 +28,7 @@
 #include <optional>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -105,7 +107,29 @@ std::list<RuntimeTextureKey> s_replacementLru;
 std::filesystem::path s_replacementRoot;
 std::filesystem::path s_dumpRoot;
 uint64_t s_replacementCacheBytes = 0;
-constexpr uint64_t kReplacementCacheBudgetBytes = 4294967296; // 4GB, reasonable for modern hardware?
+constexpr uint64_t kMinReplacementCacheBudgetBytes = 256ull * 1024ull * 1024ull;
+constexpr uint64_t kDefaultReplacementCacheBudgetBytes = 512ull * 1024ull * 1024ull;
+constexpr uint64_t kMaxReplacementCacheBudgetBytes = 1024ull * 1024ull * 1024ull;
+
+uint64_t replacement_cache_budget_bytes() noexcept {
+  static const uint64_t budget = []() -> uint64_t {
+    if (const char* env = AURORA_ENV("AURORA_TEXTURE_REPLACEMENT_BUDGET_MB"); env != nullptr && env[0] != '\0') {
+      const long long mb = std::strtoll(env, nullptr, 10);
+      if (mb > 0) {
+        const uint64_t clampedMb = static_cast<uint64_t>(std::min<long long>(mb, 65536ll));
+        return clampedMb * 1024ull * 1024ull;
+      }
+    }
+    const int systemRamMiB = SDL_GetSystemRAM();
+    if (systemRamMiB <= 0) {
+      return kDefaultReplacementCacheBudgetBytes;
+    }
+    // Budget 1/16 of system RAM, clamped to [256 MiB, 1024 MiB], rather than a fixed 4 GiB cap.
+    const uint64_t scaled = (static_cast<uint64_t>(systemRamMiB) * 1024ull * 1024ull) / 16ull;
+    return std::clamp(scaled, kMinReplacementCacheBudgetBytes, kMaxReplacementCacheBudgetBytes);
+  }();
+  return budget;
+}
 constexpr uint64_t kReplacementWildcardTextureHash = 0xFFFFFFFFFFFFFFFFull;
 constexpr uint64_t kReplacementWildcardTlutHash = 0xFFFFFFFFFFFFFFFEull;
 
@@ -514,7 +538,8 @@ void touch_cached_replacement(decltype(s_replacementCache)::iterator it) noexcep
 }
 
 void evict_replacement_cache_if_needed() noexcept {
-  while (s_replacementCacheBytes > kReplacementCacheBudgetBytes && !s_replacementLru.empty()) {
+  const uint64_t budgetBytes = replacement_cache_budget_bytes();
+  while (s_replacementCacheBytes > budgetBytes && !s_replacementLru.empty()) {
     const RuntimeTextureKey key = s_replacementLru.back();
     s_replacementLru.pop_back();
 
@@ -536,6 +561,7 @@ void build_index() noexcept {
   if (!g_config.allowTextureReplacements) {
     return;
   }
+  Log.info("Texture replacement cache budget: {} MiB", replacement_cache_budget_bytes() / (1024ull * 1024ull));
 
   auto userPath = fs_path_from_string(g_config.userPath);
   auto cachePath = fs_path_from_string(g_config.cachePath);

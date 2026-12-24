@@ -17,11 +17,22 @@
 #include <thread>
 #include <vector>
 
+#include <aurora/env.hpp>
 #include <SDL3/SDL_iostream.h>
 #include <absl/container/flat_hash_map.h>
 #include <absl/container/flat_hash_set.h>
 #include <fmt/format.h>
 #include <tracy/Tracy.hpp>
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace aurora::gfx {
 static Module Log("aurora::gfx::pipeline_cache");
@@ -32,12 +43,16 @@ constexpr const char* SdlVfsName = "aurora_pipeline_cache_sdl_vfs";
 
 struct CachedPipeline {
   wgpu::RenderPipeline pipeline;
+  ShaderType type = ShaderType::GX;
   uint32_t firstFrameUsed = UINT32_MAX;
+  uint32_t lastUsedFrame = 0;
 };
 
 struct PendingPipeline {
   PipelineRef hash;
+  ShaderType type = ShaderType::GX;
   uint32_t firstFrameUsed = UINT32_MAX;
+  bool retainInMemory = true;
   NewPipelineCallback create;
 };
 
@@ -63,17 +78,33 @@ static size_t g_pipelinesPerFrame = 0;
 // it waits for a queued pipeline only when the corresponding draw is consumed.
 constexpr size_t MaxQueuedPipelineBuilds = 256;
 // First-use compilation works best as a short parallel burst. Leave two logical processors for the
-// render and game threads, and cap large hosts to limit driver submissions and memory use.
+// render and game threads, and cap concurrent compiler workers so Tint/DXC heap allocations do not
+// spike memory on high-core-count CPUs.
 constexpr size_t ReservedLogicalProcessors = 2;
-constexpr size_t MaxPipelineWorkers = 22;
-// Cached clear and GX pipelines are prewarmed using the full worker pool.
-constexpr size_t MaxBackgroundPipelineWorkers = MaxPipelineWorkers;
+constexpr size_t MaxPipelineWorkers = 12;
+// Background prewarm runs alongside gameplay and allocates a Tint/DXC compile context per active
+// worker; capping background concurrency keeps boot peak RAM low while keeping the GPU driver fed.
+constexpr size_t MaxBackgroundPipelineWorkers = 6;
+// Keep only the hottest GX pipelines (lowest first_frame_used) resident as live GPU PSOs at boot;
+// remaining recipes are held briefly and streamed into Dawn's on-disk blob cache only if Phase 1
+// shows a cold cache (<50% blob hit rate, e.g. first launch, driver update, or API switch).
+constexpr size_t MaxResidentPrewarmGxPipelines = 384;
+// During long multi-world sessions, evict GX pipelines untouched for ~60 s once above this cap.
+constexpr size_t MaxLivePipelinesSoftLimit = 640;
+constexpr uint32_t PipelineIdleEvictFrames = 3600;
+constexpr uint32_t PipelineEvictSweepPeriod = 300;
 // For synchronous pipeline fallback (OpenGL)
 #ifdef NDEBUG
 constexpr size_t BuildPipelinesPerFrame = 5;
 #else
 constexpr size_t BuildPipelinesPerFrame = 1;
 #endif
+struct DeferredDiskWarmEntry {
+  PipelineRef hash;
+  uint32_t firstFrameUsed;
+  gx::PipelineConfig config;
+};
+
 static std::vector<std::thread> g_pipelineThreads;
 static bool g_pipelineThreadEnd = false;
 static size_t g_activeBackgroundPipelineWorkers = 0;
@@ -82,6 +113,12 @@ static absl::flat_hash_map<PipelineRef, CachedPipeline> g_pipelines;
 static std::deque<PendingPipeline> g_priorityPipelines;
 static std::deque<PendingPipeline> g_backgroundPipelines;
 static absl::flat_hash_set<PipelineRef> g_pendingPipelines;
+// Pipelines requested by a live draw while a disk-only prewarm compile was already in flight.
+static absl::flat_hash_set<PipelineRef> g_requiredPipelines;
+// Cold GX recipes held until Phase 1 finishes so blob hit rate can decide whether disk-warming is needed.
+static std::vector<DeferredDiskWarmEntry> g_deferredDiskWarmConfigs;
+// Atomic mirror of current_frame() so pipeline worker threads never race on non-atomic g_frameIndex.
+static std::atomic<uint32_t> g_pipelineFrameIndex{0};
 
 static sqlite3* g_pipelineCacheDb = nullptr;
 static sqlite3_stmt* g_pipelineCacheLoadStmt = nullptr;
@@ -332,12 +369,13 @@ static std::atomic_ref createdPipelines{g_stats.createdPipelines};
 #else
 struct AtomicStatRef {
   uint32_t& ref;
-  void operator++() { __atomic_fetch_add(&ref, 1, __ATOMIC_RELAXED); }
-  void operator--() { __atomic_fetch_sub(&ref, 1, __ATOMIC_RELAXED); }
-  void operator++(int) { __atomic_fetch_add(&ref, 1, __ATOMIC_RELAXED); }
-  void operator--(int) { __atomic_fetch_sub(&ref, 1, __ATOMIC_RELAXED); }
-  void operator=(uint32_t val) { __atomic_store_n(&ref, val, __ATOMIC_RELAXED); }
-  uint32_t load() const { return __atomic_load_n(&ref, __ATOMIC_RELAXED); }
+  uint32_t operator++() { return __atomic_add_fetch(&ref, 1, __ATOMIC_ACQ_REL); }
+  uint32_t operator--() { return __atomic_sub_fetch(&ref, 1, __ATOMIC_ACQ_REL); }
+  void operator++(int) { __atomic_fetch_add(&ref, 1, __ATOMIC_ACQ_REL); }
+  void operator--(int) { __atomic_fetch_sub(&ref, 1, __ATOMIC_ACQ_REL); }
+  uint32_t operator+=(uint32_t n) { return __atomic_add_fetch(&ref, n, __ATOMIC_ACQ_REL); }
+  void operator=(uint32_t val) { __atomic_store_n(&ref, val, __ATOMIC_RELEASE); }
+  uint32_t load() const { return __atomic_load_n(&ref, __ATOMIC_ACQUIRE); }
 };
 static AtomicStatRef queuedPipelines{g_stats.queuedPipelines};
 static AtomicStatRef createdPipelines{g_stats.createdPipelines};
@@ -434,11 +472,14 @@ static bool remove_pending_pipeline(Queue& queue, PipelineRef hash) {
 
 template <typename PipelineConfig>
 static PipelineRef find_pipeline_impl(ShaderType type, const PipelineConfig& config, NewPipelineCallback&& cb,
-                                      bool persist, std::optional<uint32_t> firstFrameUsedOverride) {
+                                      bool persist, std::optional<uint32_t> firstFrameUsedOverride,
+                                      bool retainInMemory = true) {
   ZoneScoped;
 
   const PipelineRef hash = xxh3_hash(config, static_cast<HashType>(type));
-  const uint32_t firstFrameUsed = firstFrameUsedOverride.value_or(current_frame());
+  const uint32_t curFrame = g_pipelineFrameIndex.load(std::memory_order_relaxed);
+  const uint32_t firstFrameUsed = firstFrameUsedOverride.value_or(curFrame);
+  const uint32_t usedFrame = curFrame;
   const bool cachePreload = firstFrameUsedOverride.has_value();
   bool notifyWorker = false;
   bool syncCreate = false;
@@ -451,16 +492,27 @@ static PipelineRef find_pipeline_impl(ShaderType type, const PipelineConfig& con
     const bool skipUnreadyGxPipeline = deferGxPipeline && g_skipUnreadyGxPipelines.load(std::memory_order_relaxed);
     auto pipelineIt = g_pipelines.find(hash);
     if (pipelineIt != g_pipelines.end()) {
+      if (!cachePreload) {
+        pipelineIt->second.lastUsedFrame = usedFrame;
+      }
       if (persist && firstFrameUsed < pipelineIt->second.firstFrameUsed) {
         pipelineIt->second.firstFrameUsed = firstFrameUsed;
         cacheWrite = make_pipeline_cache_write(type, hash, config, firstFrameUsed);
       }
     } else if (g_pendingPipelines.contains(hash)) {
+      if (!cachePreload) {
+        g_requiredPipelines.insert(hash);
+      }
       auto* pending = touch_pending_pipeline(hash, g_pipelineFrameActive);
-      if (pending != nullptr && firstFrameUsed < pending->firstFrameUsed) {
-        pending->firstFrameUsed = firstFrameUsed;
-        if (persist) {
-          cacheWrite = make_pipeline_cache_write(type, hash, config, firstFrameUsed);
+      if (pending != nullptr) {
+        if (!cachePreload || retainInMemory) {
+          pending->retainInMemory = true;
+        }
+        if (firstFrameUsed < pending->firstFrameUsed) {
+          pending->firstFrameUsed = firstFrameUsed;
+          if (persist) {
+            cacheWrite = make_pipeline_cache_write(type, hash, config, firstFrameUsed);
+          }
         }
       }
       if (g_pipelineFrameActive && !deferGxPipeline) {
@@ -485,7 +537,9 @@ static PipelineRef find_pipeline_impl(ShaderType type, const PipelineConfig& con
           auto& targetQueue = deferGxPipeline ? g_priorityPipelines : g_backgroundPipelines;
           targetQueue.emplace_back(PendingPipeline{
               .hash = hash,
+              .type = type,
               .firstFrameUsed = firstFrameUsed,
+              .retainInMemory = !cachePreload || retainInMemory,
               .create = std::move(cb),
           });
           g_pendingPipelines.insert(hash);
@@ -508,12 +562,18 @@ static PipelineRef find_pipeline_impl(ShaderType type, const PipelineConfig& con
       if (removedPending) {
         g_pendingPipelines.erase(hash);
       }
+      g_requiredPipelines.erase(hash);
       auto [it, inserted] = g_pipelines.try_emplace(hash, CachedPipeline{
                                                               .pipeline = pipeline,
+                                                              .type = type,
                                                               .firstFrameUsed = firstFrameUsed,
+                                                              .lastUsedFrame = usedFrame,
                                                           });
-      if (!inserted && persist && firstFrameUsed < it->second.firstFrameUsed) {
-        it->second.firstFrameUsed = firstFrameUsed;
+      if (!inserted) {
+        it->second.lastUsedFrame = usedFrame;
+        if (persist && firstFrameUsed < it->second.firstFrameUsed) {
+          it->second.firstFrameUsed = firstFrameUsed;
+        }
       }
       if (inserted) {
         ++createdPipelines;
@@ -942,45 +1002,118 @@ static void pipeline_cache_writer() {
   }
 }
 
-// Boot prewarm telemetry: how long the cached-recipe rebuild takes and how well the
-// Dawn blob cache served it. Logged once, when the launch queue first drains.
-static std::atomic_bool g_prewarmActive{false};
+// Boot prewarm state: 0 = idle, 1 = Phase 1 (resident hot pipelines), 2 = Phase 2 (disk-only cold warm).
+static std::atomic<uint8_t> g_prewarmPhase{0};
 static std::chrono::steady_clock::time_point g_prewarmStart{};
 static uint32_t g_prewarmCount = 0;
 
-static void note_pipeline_queue_drained() {
-  if (!g_prewarmActive.exchange(false, std::memory_order_acq_rel)) {
-    return;
-  }
+static void finish_prewarm(const char* detail) {
   // Persist the monolithic Vulkan pipeline cache once after boot prewarm only; doing it on
   // every drained burst stalls the device lock mid-race. Later first-use compiles are
   // covered by the shutdown serialize.
   webgpu::serialize_pipeline_caches();
+  // Release temporary wgpu::ShaderModule / Tint AST objects created during boot prewarm;
+  // built wgpu::RenderPipeline objects are self-contained.
+  gx::clear_shader_module_cache();
+#if defined(_WIN32)
+  HeapCompact(GetProcessHeap(), 0);
+#endif
+  size_t residentCount = 0;
+  {
+    std::scoped_lock lock{g_pipelineMutex};
+    g_deferredDiskWarmConfigs.clear();
+    g_deferredDiskWarmConfigs.shrink_to_fit();
+    residentCount = g_pipelines.size();
+  }
   const auto elapsed =
       std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - g_prewarmStart);
   const auto stats = webgpu::blob_cache_stats();
-  Log.info("Pipeline prewarm finished: {} pipelines in {:.1f} s (Dawn blob cache: {}/{} hits, {} stores, {:.1f} MiB "
-           "loaded)",
-           g_prewarmCount, elapsed.count() / 1000.0, stats.hits, stats.lookups, stats.stores,
+  Log.info("Pipeline prewarm finished ({}): {} pipelines in {:.1f} s ({} resident; Dawn blob cache: {}/{} hits, "
+           "{} stores, {:.1f} MiB loaded)",
+           detail, g_prewarmCount, elapsed.count() / 1000.0, residentCount, stats.hits, stats.lookups, stats.stores,
            static_cast<double>(stats.hitBytes) / (1024.0 * 1024.0));
+}
+
+static void note_pipeline_queue_drained() {
+  uint8_t phase = g_prewarmPhase.load(std::memory_order_acquire);
+  if (phase == 0) {
+    return;
+  }
+  if (phase == 1) {
+    if (!g_prewarmPhase.compare_exchange_strong(phase, 2, std::memory_order_acq_rel)) {
+      return;
+    }
+    const auto stats = webgpu::blob_cache_stats();
+    const bool cacheIsCold = stats.lookups == 0 || (stats.hits * 2 < stats.lookups);
+    std::vector<DeferredDiskWarmEntry> deferred;
+    {
+      std::scoped_lock lock{g_pipelineMutex};
+      deferred.swap(g_deferredDiskWarmConfigs);
+      g_deferredDiskWarmConfigs.shrink_to_fit();
+    }
+    if (cacheIsCold && !deferred.empty()) {
+      size_t added = 0;
+      {
+        std::scoped_lock lock{g_pipelineMutex};
+        for (const auto& entry : deferred) {
+          if (g_pipelines.contains(entry.hash) || g_pendingPipelines.contains(entry.hash)) {
+            continue;
+          }
+          const gx::PipelineConfig cfg = entry.config;
+          g_backgroundPipelines.emplace_back(PendingPipeline{
+              .hash = entry.hash,
+              .type = ShaderType::GX,
+              .firstFrameUsed = entry.firstFrameUsed,
+              .retainInMemory = false,
+              .create = [cfg] { return gx::create_pipeline(cfg); },
+          });
+          g_pendingPipelines.insert(entry.hash);
+          ++added;
+        }
+        g_prewarmCount += static_cast<uint32_t>(added);
+        queuedPipelines += static_cast<uint32_t>(added);
+      }
+      if (added > 0) {
+        Log.info("Blob cache cold ({}/{} hits); streaming {} remaining GX pipelines to disk cache", stats.hits,
+                 stats.lookups, added);
+        g_pipelineCv.notify_all();
+        return;
+      }
+    }
+    g_prewarmPhase.store(0, std::memory_order_release);
+    finish_prewarm(deferred.empty() ? "resident" : "warm blob cache, cold recipes deferred");
+    return;
+  }
+  if (phase == 2) {
+    if (!g_prewarmPhase.compare_exchange_strong(phase, 0, std::memory_order_acq_rel)) {
+      return;
+    }
+    finish_prewarm("cold disk warm complete");
+  }
 }
 
 static void compile_pending_pipeline(PendingPipeline pending) {
   auto result = pending.create();
   {
     std::lock_guard lock{g_pipelineMutex};
-    const auto [_, inserted] = g_pipelines.try_emplace(pending.hash, CachedPipeline{
-                                                                         .pipeline = std::move(result),
-                                                                         .firstFrameUsed = pending.firstFrameUsed,
-                                                                     });
-    g_pendingPipelines.erase(pending.hash);
-    if (inserted) {
-      ++createdPipelines;
+    const bool required = g_requiredPipelines.erase(pending.hash) > 0;
+    const bool keep = pending.retainInMemory || required;
+    if (keep) {
+      const uint32_t usedFrame = g_pipelineFrameIndex.load(std::memory_order_relaxed);
+      const auto [_, inserted] = g_pipelines.try_emplace(pending.hash, CachedPipeline{
+                                                                           .pipeline = std::move(result),
+                                                                           .type = pending.type,
+                                                                           .firstFrameUsed = pending.firstFrameUsed,
+                                                                           .lastUsedFrame = usedFrame,
+                                                                       });
+      if (inserted) {
+        ++createdPipelines;
+      }
     }
+    g_pendingPipelines.erase(pending.hash);
   }
   g_pipelineCv.notify_all();
-  --queuedPipelines;
-  if (queuedPipelines.load() == 0) {
+  if (--queuedPipelines == 0) {
     note_pipeline_queue_drained();
   }
 }
@@ -1051,23 +1184,27 @@ static size_t pipeline_worker_count() {
 }
 
 template <typename PipelineConfig, typename CreateFn>
-static void load_pipeline_cache_entries(ShaderType type, uint32_t configVersion, CreateFn&& create) {
+static size_t load_pipeline_cache_entries(ShaderType type, uint32_t configVersion, CreateFn&& create) {
   if (!prepare_pipeline_cache_db()) {
-    return;
+    return 0;
   }
 
   auto ret = sqlite3_bind_int(g_pipelineCacheLoadStmt, 1, underlying(type));
   if (ret != SQLITE_OK) {
     Log.error("Failed to bind pipeline cache load type: {}", sqlite3_errmsg(g_pipelineCacheDb));
     pipeline_cache_abort();
-    return;
+    return 0;
   }
   ret = sqlite3_bind_int(g_pipelineCacheLoadStmt, 2, static_cast<int>(configVersion));
   if (ret != SQLITE_OK) {
     Log.error("Failed to bind pipeline cache load config version: {}", sqlite3_errmsg(g_pipelineCacheDb));
     pipeline_cache_abort();
-    return;
+    return 0;
   }
+
+  const bool prewarmAll = AURORA_ENV("AURORA_PREWARM_ALL_PIPELINES") != nullptr;
+  size_t residentCount = 0;
+  size_t deferredCount = 0;
 
   while ((ret = sqlite3_step(g_pipelineCacheLoadStmt)) == SQLITE_ROW) {
     const auto storedHash = static_cast<PipelineRef>(sqlite3_column_int64(g_pipelineCacheLoadStmt, 0));
@@ -1091,9 +1228,27 @@ static void load_pipeline_cache_entries(ShaderType type, uint32_t configVersion,
         Log.warn("Skipping invalid cached GX pipeline configuration");
         continue;
       }
+      if (!prewarmAll && residentCount >= MaxResidentPrewarmGxPipelines) {
+        std::scoped_lock lock{g_pipelineMutex};
+        g_deferredDiskWarmConfigs.push_back(DeferredDiskWarmEntry{
+            .hash = storedHash,
+            .firstFrameUsed = firstFrameUsed,
+            .config = config,
+        });
+        ++deferredCount;
+        continue;
+      }
     }
 
-    find_pipeline_impl(type, config, [=] { return create(config); }, false, firstFrameUsed);
+    ++residentCount;
+    find_pipeline_impl(type, config, [=] { return create(config); }, false, firstFrameUsed, true);
+  }
+
+  if constexpr (std::is_same_v<PipelineConfig, gx::PipelineConfig>) {
+    if (deferredCount > 0) {
+      Log.info("GX pipeline prewarm Phase 1: {} resident, {} queued for adaptive cold-cache check", residentCount,
+               deferredCount);
+    }
   }
 
   if (ret != SQLITE_DONE) {
@@ -1103,6 +1258,7 @@ static void load_pipeline_cache_entries(ShaderType type, uint32_t configVersion,
 
   sqlite3_reset(g_pipelineCacheLoadStmt);
   sqlite3_clear_bindings(g_pipelineCacheLoadStmt);
+  return residentCount;
 }
 
 static void load_pipeline_cache() {
@@ -1113,15 +1269,21 @@ static void load_pipeline_cache() {
   if (g_pipelineCacheBroken) {
     return;
   }
-  load_pipeline_cache_entries<clear::PipelineConfig>(ShaderType::Clear, clear::ClearPipelineConfigVersion,
-                                                     clear::create_pipeline);
-  load_pipeline_cache_entries<gx::PipelineConfig>(ShaderType::GX, gx::GXPipelineConfigVersion,
-                                                  gx::create_pipeline);
-  const auto queued = queuedPipelines.load();
-  if (queued > 0) {
-    g_prewarmCount = queued;
-    g_prewarmStart = std::chrono::steady_clock::now();
-    g_prewarmActive.store(true, std::memory_order_release);
+  g_prewarmStart = std::chrono::steady_clock::now();
+  // Hold a +1 sentinel so workers draining fast cannot trigger note_pipeline_queue_drained()
+  // before every Phase 1 recipe has been enqueued and g_prewarmPhase is published.
+  ++queuedPipelines;
+  size_t enqueued = 0;
+  enqueued += load_pipeline_cache_entries<clear::PipelineConfig>(ShaderType::Clear, clear::ClearPipelineConfigVersion,
+                                                                 clear::create_pipeline);
+  enqueued += load_pipeline_cache_entries<gx::PipelineConfig>(ShaderType::GX, gx::GXPipelineConfigVersion,
+                                                              gx::create_pipeline);
+  g_prewarmCount = static_cast<uint32_t>(enqueued);
+  if (enqueued > 0 || !g_deferredDiskWarmConfigs.empty()) {
+    g_prewarmPhase.store(1, std::memory_order_release);
+  }
+  if (--queuedPipelines == 0) {
+    note_pipeline_queue_drained();
   }
 }
 
@@ -1211,6 +1373,11 @@ void shutdown_pipeline_cache() {
   g_priorityPipelines.clear();
   g_backgroundPipelines.clear();
   g_pendingPipelines.clear();
+  g_requiredPipelines.clear();
+  g_deferredDiskWarmConfigs.clear();
+  g_deferredDiskWarmConfigs.shrink_to_fit();
+  g_prewarmPhase.store(0, std::memory_order_release);
+  g_pipelineFrameIndex.store(0, std::memory_order_release);
 
   queuedPipelines = 0;
   createdPipelines = 0;
@@ -1222,6 +1389,8 @@ void flush_pipeline_cache() {
 }
 
 void begin_pipeline_frame() {
+  const uint32_t curFrame = current_frame();
+  g_pipelineFrameIndex.store(curFrame == UINT32_MAX ? 0u : curFrame, std::memory_order_relaxed);
   g_pipelineFrameActive = true;
   if (!g_hasPipelineThread) {
     g_pipelinesPerFrame = 0;
@@ -1232,6 +1401,19 @@ void end_pipeline_frame() {
   g_pipelineFrameActive = false;
   if (!g_hasPipelineThread) {
     build_synchronous_pipelines_for_frame();
+  }
+  const uint32_t frame = current_frame();
+  if (frame != UINT32_MAX) {
+    g_pipelineFrameIndex.store(frame, std::memory_order_relaxed);
+  }
+  if (frame != UINT32_MAX && frame % PipelineEvictSweepPeriod == 0) {
+    std::scoped_lock lock{g_pipelineMutex};
+    if (g_pipelines.size() > MaxLivePipelinesSoftLimit) {
+      absl::erase_if(g_pipelines, [frame](const auto& item) {
+        return item.second.type == ShaderType::GX && frame > item.second.lastUsedFrame &&
+               (frame - item.second.lastUsedFrame) > PipelineIdleEvictFrames;
+      });
+    }
   }
 }
 
@@ -1255,6 +1437,7 @@ bool try_pipeline(PipelineRef ref, wgpu::RenderPipeline& pipeline) {
   if (it == g_pipelines.end()) {
     return false;
   }
+  it->second.lastUsedFrame = g_pipelineFrameIndex.load(std::memory_order_relaxed);
   pipeline = it->second.pipeline;
   return true;
 }
@@ -1286,6 +1469,7 @@ static bool wait_pipeline_impl(PipelineRef ref, wgpu::RenderPipeline& pipeline, 
               static_cast<uint64_t>(ref));
     return false;
   }
+  it->second.lastUsedFrame = g_pipelineFrameIndex.load(std::memory_order_relaxed);
   pipeline = it->second.pipeline;
   return true;
 }
