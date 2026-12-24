@@ -443,120 +443,6 @@ static std::string tev_alpha_op(GXTevOp op, GXTevBias bias, GXTevScale scale, bo
   return clamp ? fmt::format("clamp({}, 0.0, 1.0)", expr) : fmt::format("clamp({}, -1024.0 / 255.0, 1023.0 / 255.0)", expr);
 }
 
-struct AlphaCompareExpr {
-  std::string expr;
-  int constant = -1;
-};
-
-static AlphaCompareExpr alpha_compare_const(bool value) { return {value ? "true"s : "false"s, value ? 1 : 0}; }
-
-static AlphaCompareExpr alpha_compare_not(const AlphaCompareExpr& expr) {
-  if (expr.constant != -1) {
-    return alpha_compare_const(expr.constant == 0);
-  }
-  return {fmt::format("!{}", expr.expr), -1};
-}
-
-static AlphaCompareExpr alpha_compare_and(const AlphaCompareExpr& lhs, const AlphaCompareExpr& rhs) {
-  if (lhs.constant == 0 || rhs.constant == 0) {
-    return alpha_compare_const(false);
-  }
-  if (lhs.constant == 1) {
-    return rhs;
-  }
-  if (rhs.constant == 1) {
-    return lhs;
-  }
-  return {fmt::format("({} && {})", lhs.expr, rhs.expr), -1};
-}
-
-static AlphaCompareExpr alpha_compare_or(const AlphaCompareExpr& lhs, const AlphaCompareExpr& rhs) {
-  if (lhs.constant == 1 || rhs.constant == 1) {
-    return alpha_compare_const(true);
-  }
-  if (lhs.constant == 0) {
-    return rhs;
-  }
-  if (rhs.constant == 0) {
-    return lhs;
-  }
-  return {fmt::format("({} || {})", lhs.expr, rhs.expr), -1};
-}
-
-static AlphaCompareExpr alpha_compare_xor(const AlphaCompareExpr& lhs, const AlphaCompareExpr& rhs) {
-  if (lhs.constant != -1 && rhs.constant != -1) {
-    return alpha_compare_const(lhs.constant != rhs.constant);
-  }
-  if (lhs.constant == 0) {
-    return rhs;
-  }
-  if (rhs.constant == 0) {
-    return lhs;
-  }
-  if (lhs.constant == 1) {
-    return alpha_compare_not(rhs);
-  }
-  if (rhs.constant == 1) {
-    return alpha_compare_not(lhs);
-  }
-  return {fmt::format("({} != {})", lhs.expr, rhs.expr), -1};
-}
-
-static AlphaCompareExpr alpha_compare_xnor(const AlphaCompareExpr& lhs, const AlphaCompareExpr& rhs) {
-  if (lhs.constant != -1 && rhs.constant != -1) {
-    return alpha_compare_const(lhs.constant == rhs.constant);
-  }
-  if (lhs.constant == 0) {
-    return alpha_compare_not(rhs);
-  }
-  if (rhs.constant == 0) {
-    return alpha_compare_not(lhs);
-  }
-  if (lhs.constant == 1) {
-    return rhs;
-  }
-  if (rhs.constant == 1) {
-    return lhs;
-  }
-  return {fmt::format("({} == {})", lhs.expr, rhs.expr), -1};
-}
-
-static AlphaCompareExpr alpha_compare(GXCompare comp, u8 ref) {
-  const auto iref = static_cast<u32>(ref);
-  switch (comp) {
-  default:
-    return alpha_compare_const(true);
-  case GX_NEVER:
-    return alpha_compare_const(false);
-  case GX_LESS:
-    if (ref == 0) {
-      return alpha_compare_const(false);
-    }
-    return {fmt::format("(alphaCompare < {}u)", iref), -1};
-  case GX_LEQUAL:
-    if (ref == 255) {
-      return alpha_compare_const(true);
-    }
-    return {fmt::format("(alphaCompare <= {}u)", iref), -1};
-  case GX_EQUAL:
-    return {fmt::format("(alphaCompare == {}u)", iref), -1};
-  case GX_NEQUAL:
-    return {fmt::format("(alphaCompare != {}u)", iref), -1};
-  case GX_GEQUAL:
-    if (ref == 0) {
-      return alpha_compare_const(true);
-    }
-    return {fmt::format("(alphaCompare >= {}u)", iref), -1};
-  case GX_GREATER:
-    if (ref == 255) {
-      return alpha_compare_const(false);
-    }
-    return {fmt::format("(alphaCompare > {}u)", iref), -1};
-  case GX_ALWAYS:
-    return alpha_compare_const(true);
-  }
-}
-
 static inline std::string vtx_attr(const ShaderConfig& config, GXAttr attr) {
   const auto type = config.attrs[attr].attrType;
   if (type == GX_NONE) {
@@ -612,99 +498,13 @@ constexpr std::array<std::string_view, GX_CA_ZERO + 1> TevAlphaArgNames{
     "APREV"sv, "A0"sv, "A1"sv, "A2"sv, "TEXA"sv, "RASA"sv, "KONST"sv, "ZERO"sv,
 };
 
-auto fetch_attr(const AttrConfig& mapping, std::string_view buf, std::string_view offs, bool le, u8 cntOverride = 0) -> std::string {
-  const u8 cnt = cntOverride != 0 ? cntOverride : mapping.cnt;
-  switch (mapping.compType) {
-  case GX_U8:
-    return fmt::format("fetch_u8_{}(&{}, {}, {}, {})", cnt, buf, offs, mapping.frac, le);
-  case GX_S8:
-    return fmt::format("fetch_s8_{}(&{}, {}, {}, {})", cnt, buf, offs, mapping.frac, le);
-  case GX_U16:
-    return fmt::format("fetch_u16_{}(&{}, {}, {}, {})", cnt, buf, offs, mapping.frac, le);
-  case GX_S16:
-    return fmt::format("fetch_s16_{}(&{}, {}, {}, {})", cnt, buf, offs, mapping.frac, le);
-  case GX_F32:
-    return fmt::format("fetch_f32_{}(&{}, {}, {})", cnt, buf, offs, le);
-  case GX_RGBA8:
-    return fmt::format("unpack4x8unorm(load_u32_raw(&{}, {}))", buf, offs);
-  default:
-    Log.fatal("fetch_attr: Unimplemented {}", static_cast<GXCompType>(mapping.compType));
-  }
-}
-
-auto fetch_color_attr(const AttrConfig& mapping, std::string_view buf, std::string_view offs, bool le) -> std::string {
-  switch (mapping.compType) {
-  case GX_RGB565:
-    return fmt::format("fetch_rgb565(&{}, {}, {})", buf, offs, le);
-  case GX_RGB8:
-    return fmt::format("fetch_rgb8(&{}, {}, {})", buf, offs, le);
-  case GX_RGBX8:
-    return fmt::format("fetch_rgbx8(&{}, {}, {})", buf, offs, le);
-  case GX_RGBA4:
-    return fmt::format("fetch_rgba4(&{}, {}, {})", buf, offs, le);
-  case GX_RGBA6:
-    return fmt::format("fetch_rgba6(&{}, {}, {})", buf, offs, le);
-  case GX_RGBA8:
-    return fmt::format("fetch_rgba8(&{}, {}, {})", buf, offs, le);
-  default:
-    Log.fatal("fetch_color_attr: Unimplemented {}", static_cast<GXCompType>(mapping.compType));
-  }
-}
-
-auto attr_load(const ShaderConfig& config, GXAttr attr, std::string_view vidx) -> std::string;
-
-static u32 attr_comp_type_size(u8 compType) noexcept {
-  switch (static_cast<GXCompType>(compType)) {
-  case GX_U8:
-  case GX_S8:
-    return 1;
-  case GX_U16:
-  case GX_S16:
-    return 2;
-  case GX_F32:
-    return 4;
-  default:
-    Log.fatal("attr_comp_type_size: Unimplemented {}", static_cast<GXCompType>(compType));
-  }
-}
-
-static std::string offset_plus(std::string_view offs, u32 add) {
-  if (add == 0) {
-    return std::string(offs);
-  }
-  return fmt::format("({} + {}u)", offs, add);
-}
-
 auto normal_group_load(const ShaderConfig& config, u8 group, std::string_view vidx) -> std::string {
   const auto& mapping = config.attrs[GX_VA_NRM];
-  if (mapping.attrType == GX_NONE || mapping.cnt != 9) {
-    return attr_load(config, GX_VA_NRM, vidx);
+  if (mapping.attrType == GX_NONE) {
+    return vtx_attr(config, GX_VA_NRM);
   }
-
-  auto buf = "vbuf"sv;
-  auto offs = fmt::format("ubuf.vtx_start + {} * {}u + {}u", vidx, config.vtxStride, mapping.offset);
-  auto le = false; // Vertex buffer is always big endian (for now)
-  const bool indexedNbt3 =
-      mapping.nrmIndexCount == 3 && (mapping.attrType == GX_INDEX8 || mapping.attrType == GX_INDEX16);
-  const u32 groupOffset = indexedNbt3 ? 0 : group * 3u * attr_comp_type_size(mapping.compType);
-
-  if (mapping.attrType == GX_INDEX8) {
-    const std::string indexOffs = offset_plus(offs, mapping.nrmIndexCount == 3 ? group : 0);
-    offs = fmt::format("ubuf.array_start[{}] + raw_fetch_u8_1(&{}, {}) * {}u + {}u", GX_VA_NRM - GX_VA_POS, buf,
-                       indexOffs, mapping.stride, groupOffset);
-    buf = "abuf"sv;
-    le = mapping.le;
-  } else if (mapping.attrType == GX_INDEX16) {
-    const std::string indexOffs = offset_plus(offs, mapping.nrmIndexCount == 3 ? group * 2u : 0);
-    offs = fmt::format("ubuf.array_start[{}] + raw_fetch_u16_1(&{}, {}, {}) * {}u + {}u", GX_VA_NRM - GX_VA_POS,
-                       buf, indexOffs, le, mapping.stride, groupOffset);
-    buf = "abuf"sv;
-    le = mapping.le;
-  } else {
-    offs = offset_plus(offs, groupOffset);
-  }
-
-  return fetch_attr(mapping, buf, offs, le, 3);
+  return fmt::format("dyn_load_vec3({}u, {}, {}u)", GX_VA_NRM - GX_VA_POS, vidx,
+                     mapping.cnt == 9 ? static_cast<u32>(group) : 0u);
 }
 
 auto attr_load(const ShaderConfig& config, GXAttr attr, std::string_view vidx) -> std::string {
@@ -712,23 +512,9 @@ auto attr_load(const ShaderConfig& config, GXAttr attr, std::string_view vidx) -
   if (mapping.attrType == GX_NONE) {
     return vtx_attr(config, attr);
   }
-  auto buf = "vbuf"sv;
-  auto offs = fmt::format("ubuf.vtx_start + {} * {}u + {}u", vidx, config.vtxStride, mapping.offset);
-  auto le = false; // Vertex buffer is always big endian (for now)
-  if (mapping.attrType == GX_INDEX8) {
-    offs = fmt::format("ubuf.array_start[{}] + raw_fetch_u8_1(&{}, {}) * {}u", attr - GX_VA_POS, buf, offs,
-                       mapping.stride);
-    buf = "abuf"sv;
-    le = mapping.le;
-  } else if (mapping.attrType == GX_INDEX16) {
-    offs = fmt::format("ubuf.array_start[{}] + raw_fetch_u16_1(&{}, {}, {}) * {}u", attr - GX_VA_POS, buf, offs, le,
-                       mapping.stride);
-    buf = "abuf"sv;
-    le = mapping.le;
-  }
   switch (attr) {
   case GX_VA_PNMTXIDX:
-    return fmt::format("(raw_fetch_u8_1(&{}, {}) / 3u)", buf, offs);
+    return fmt::format("(dyn_load_mtxidx(0u, {}) / 3u)", vidx);
   case GX_VA_TEX0MTXIDX:
   case GX_VA_TEX1MTXIDX:
   case GX_VA_TEX2MTXIDX:
@@ -737,19 +523,13 @@ auto attr_load(const ShaderConfig& config, GXAttr attr, std::string_view vidx) -
   case GX_VA_TEX5MTXIDX:
   case GX_VA_TEX6MTXIDX:
   case GX_VA_TEX7MTXIDX:
-    return fmt::format("raw_fetch_u8_1(&{}, {})", buf, offs);
-  case GX_VA_POS: {
-    const auto posLoad = fetch_attr(mapping, buf, offs, le);
-    if (mapping.cnt == 2) {
-      return fmt::format("vec3f({}, 0.0)", posLoad);
-    }
-    return posLoad;
-  }
+    return fmt::format("dyn_load_mtxidx({}u, {})", attr - GX_VA_PNMTXIDX, vidx);
+  case GX_VA_POS:
   case GX_VA_NRM:
-    return fetch_attr(mapping, buf, offs, le, mapping.cnt == 9 ? 3 : 0);
+    return fmt::format("dyn_load_vec3({}u, {}, 0u)", attr - GX_VA_POS, vidx);
   case GX_VA_CLR0:
   case GX_VA_CLR1:
-    return fetch_color_attr(mapping, buf, offs, le);
+    return fmt::format("dyn_load_color({}u, {})", attr - GX_VA_POS, vidx);
   case GX_VA_TEX0:
   case GX_VA_TEX1:
   case GX_VA_TEX2:
@@ -757,13 +537,8 @@ auto attr_load(const ShaderConfig& config, GXAttr attr, std::string_view vidx) -
   case GX_VA_TEX4:
   case GX_VA_TEX5:
   case GX_VA_TEX6:
-  case GX_VA_TEX7: {
-    const auto texLoad = fetch_attr(mapping, buf, offs, le);
-    if (mapping.cnt == 1) {
-      return fmt::format("vec2f({}, 0.0)", texLoad);
-    }
-    return texLoad;
-  }
+  case GX_VA_TEX7:
+    return fmt::format("dyn_load_vec3({}u, {}, 0u).xy", attr - GX_VA_POS, vidx);
   default:
     Log.fatal("attr_load: Unimplemented {}", attr);
   }
@@ -1521,62 +1296,43 @@ wgpu::ShaderModule build_shader(const ShaderConfig& config) noexcept {
         "}";
     uniBufAttrs += "\n    fog: Fog,";
 
-    if ((config.fogType & 0x8u) == 0) {
-      fragmentFn += fmt::format(
-          "\n    // Fog"
-          "\n    let fogZCoord = {};"
-          "\n    let fogShiftedZ = fogZCoord >> u32(ubuf.fog.pad);"
-          "\n    var fogZe = (ubuf.fog.a * 16777216.0) / (ubuf.fog.b - f32(fogShiftedZ));",
-          fogZCoordExpr);
-    } else {
-      fragmentFn += fmt::format(
-          "\n    // Fog"
-          "\n    let fogZCoord = {};"
-          "\n    var fogZe = ubuf.fog.a * f32(fogZCoord) / 16777216.0;",
-          fogZCoordExpr);
-    }
-    if (config.fogRangeAdjust) {
-      fragmentFn +=
-          "\n    let fogRangeOffset = (2.0 * (in.pos.x / ubuf.fog.range_base.y)) - 1.0 - ubuf.fog.range_base.x;"
-          "\n    let fogRangeFloatIndex = clamp(9.0 - abs(fogRangeOffset) * 9.0, 0.0, 9.0);"
-          "\n    let fogRangeIndexLower = u32(fogRangeFloatIndex);"
-          "\n    let fogRangeIndexUpper = fogRangeIndexLower + 1u;"
-          "\n    let fogRangeKLower = ubuf.fog.range_k[fogRangeIndexLower >> 2u][fogRangeIndexLower & 3u];"
-          "\n    let fogRangeKUpper = ubuf.fog.range_k[fogRangeIndexUpper >> 2u][fogRangeIndexUpper & 3u];"
-          "\n    let fogRangeK = mix(fogRangeKLower, fogRangeKUpper, fract(fogRangeFloatIndex));"
-          "\n    fogZe *= sqrt(fogRangeOffset * fogRangeOffset + fogRangeK * fogRangeK) / fogRangeK;";
-    }
-    fragmentFn += "\n    var fogF = clamp(fogZe - ubuf.fog.c, 0.0, 1.0);";
-    switch (config.fogType) {
-      DEFAULT_FATAL("invalid fog type {}", config.fogType);
-    case static_cast<GXFogType>(1):
-    case static_cast<GXFogType>(3):
-    case GX_FOG_PERSP_LIN:
-    case static_cast<GXFogType>(9):
-    case static_cast<GXFogType>(11):
-    case GX_FOG_ORTHO_LIN:
-      fragmentFn += "\n    var fogZ = fogF;";
-      break;
-    case GX_FOG_PERSP_EXP:
-    case GX_FOG_ORTHO_EXP:
-      fragmentFn += "\n    var fogZ = 1.0 - exp2(-8.0 * fogF);";
-      break;
-    case GX_FOG_PERSP_EXP2:
-    case GX_FOG_ORTHO_EXP2:
-      fragmentFn += "\n    var fogZ = 1.0 - exp2(-8.0 * fogF * fogF);";
-      break;
-    case GX_FOG_PERSP_REVEXP:
-    case GX_FOG_ORTHO_REVEXP:
-      fragmentFn += "\n    var fogZ = exp2(-8.0 * (1.0 - fogF));";
-      break;
-    case GX_FOG_PERSP_REVEXP2:
-    case GX_FOG_ORTHO_REVEXP2:
-      fragmentFn +=
-          "\n    fogF = 1.0 - fogF;"
-          "\n    var fogZ = exp2(-8.0 * fogF * fogF);";
-      break;
-    }
-    fragmentFn += "\n    prev = vec4f(mix(prev.rgb, ubuf.fog.color.rgb, clamp(fogZ, 0.0, 1.0)), prev.a);";
+    fragmentFn += fmt::format(
+        "\n    // Fog (dynamic per draw via ubuf.dynamic_state.x)"
+        "\n    let fogType = (ubuf.dynamic_state.x >> 8u) & 0xFFu;"
+        "\n    if ((fogType & 7u) != 0u) {{"
+        "\n      let fogZCoord = {};"
+        "\n      var fogZe: f32;"
+        "\n      if ((fogType & 8u) == 0u) {{"
+        "\n        let fogShiftedZ = fogZCoord >> u32(ubuf.fog.pad);"
+        "\n        fogZe = (ubuf.fog.a * 16777216.0) / (ubuf.fog.b - f32(fogShiftedZ));"
+        "\n      }} else {{"
+        "\n        fogZe = ubuf.fog.a * f32(fogZCoord) / 16777216.0;"
+        "\n      }}"
+        "\n      if ((ubuf.dynamic_state.x & 0x10000u) != 0u) {{"
+        "\n        let fogRangeOffset = (2.0 * (in.pos.x / ubuf.fog.range_base.y)) - 1.0 - ubuf.fog.range_base.x;"
+        "\n        let fogRangeFloatIndex = clamp(9.0 - abs(fogRangeOffset) * 9.0, 0.0, 9.0);"
+        "\n        let fogRangeIndexLower = u32(fogRangeFloatIndex);"
+        "\n        let fogRangeIndexUpper = fogRangeIndexLower + 1u;"
+        "\n        let fogRangeKLower = ubuf.fog.range_k[fogRangeIndexLower >> 2u][fogRangeIndexLower & 3u];"
+        "\n        let fogRangeKUpper = ubuf.fog.range_k[fogRangeIndexUpper >> 2u][fogRangeIndexUpper & 3u];"
+        "\n        let fogRangeK = mix(fogRangeKLower, fogRangeKUpper, fract(fogRangeFloatIndex));"
+        "\n        fogZe *= sqrt(fogRangeOffset * fogRangeOffset + fogRangeK * fogRangeK) / fogRangeK;"
+        "\n      }}"
+        "\n      var fogF = clamp(fogZe - ubuf.fog.c, 0.0, 1.0);"
+        "\n      var fogZ: f32;"
+        "\n      switch (fogType & 7u) {{"
+        "\n        case 4u: {{ fogZ = 1.0 - exp2(-8.0 * fogF); }}"
+        "\n        case 5u: {{ fogZ = 1.0 - exp2(-8.0 * fogF * fogF); }}"
+        "\n        case 6u: {{ fogZ = exp2(-8.0 * (1.0 - fogF)); }}"
+        "\n        case 7u: {{"
+        "\n          fogF = 1.0 - fogF;"
+        "\n          fogZ = exp2(-8.0 * fogF * fogF);"
+        "\n        }}"
+        "\n        default: {{ fogZ = fogF; }}"
+        "\n      }}"
+        "\n      prev = vec4f(mix(prev.rgb, ubuf.fog.color.rgb, clamp(fogZ, 0.0, 1.0)), prev.a);"
+        "\n    }}",
+        fogZCoordExpr);
   }
   if (info.usedIndTexMtxs.any()) {
     uniBufAttrs += "\n    ind_mtx: array<vec4i, 6>,";
@@ -1613,34 +1369,23 @@ wgpu::ShaderModule build_shader(const ShaderConfig& config) noexcept {
                                         : "\n    prev.a = prev.a * min(edgeFadeL, edgeFadeR);";
   }
   if (config.alphaCompare) {
-    const auto comp0 = alpha_compare(config.alphaCompare.comp0, config.alphaCompare.ref0);
-    const auto comp1 = alpha_compare(config.alphaCompare.comp1, config.alphaCompare.ref1);
-    AlphaCompareExpr pass;
-    switch (config.alphaCompare.op) {
-    default:
-      pass = alpha_compare_and(comp0, comp1);
-      break;
-    case GX_AOP_AND:
-      pass = alpha_compare_and(comp0, comp1);
-      break;
-    case GX_AOP_OR:
-      pass = alpha_compare_or(comp0, comp1);
-      break;
-    case GX_AOP_XOR:
-      pass = alpha_compare_xor(comp0, comp1);
-      break;
-    case GX_AOP_XNOR:
-      pass = alpha_compare_xnor(comp0, comp1);
-      break;
-    }
-    const auto discard = alpha_compare_not(pass);
-    if (discard.constant == 1) {
-      fragmentFn += "\n    // Alpha compare\n    discard;";
-    } else if (discard.constant != 0) {
-      fragmentFn += "\n    // Alpha compare"
-                    "\n    let alphaCompare = u32(round(clamp(prev.a, 0.0, 1.0) * 255.0));";
-      fragmentFn += fmt::format("\n    if ({}) {{ discard; }}", discard.expr);
-    }
+    fragmentFn +=
+        "\n    // Alpha compare (dynamic per draw via ubuf.dynamic_state.y)"
+        "\n    let acState = ubuf.dynamic_state.y;"
+        "\n    if ((acState & (1u << 24u)) != 0u) {"
+        "\n      let alphaCompare = u32(round(clamp(prev.a, 0.0, 1.0) * 255.0));"
+        "\n      let ac0 = gx_alpha_cmp(alphaCompare, acState & 7u, (acState >> 8u) & 0xFFu);"
+        "\n      let ac1 = gx_alpha_cmp(alphaCompare, (acState >> 3u) & 7u, (acState >> 16u) & 0xFFu);"
+        "\n      let acOp = (acState >> 6u) & 3u;"
+        "\n      var acPass: bool;"
+        "\n      switch (acOp) {"
+        "\n        case 0u: { acPass = ac0 && ac1; }"
+        "\n        case 1u: { acPass = ac0 || ac1; }"
+        "\n        case 2u: { acPass = ac0 != ac1; }"
+        "\n        default: { acPass = ac0 == ac1; }"
+        "\n      }"
+        "\n      if (!acPass) { discard; }"
+        "\n    }";
   }
 
   std::string fragmentReturnType = "@location(0) vec4f";
@@ -1677,290 +1422,17 @@ fn bswap16(v: u32, le: bool) -> u32 {{
   return select(((v & 0xFFu) << 8u) | (v >> 8u), v, le);
 }}
 
-fn load_u8(p: ptr<storage, array<u32>>, byte_off: u32) -> u32 {{
-  let word = p[byte_off / 4u];
-  let shift = (byte_off & 3u) * 8u;
-  return (word >> shift) & 0xFFu;
-}}
-
-fn load_u32_raw(p: ptr<storage, array<u32>>, byte_off: u32) -> u32 {{
+fn load_bytes_buf(p: ptr<storage, array<u32>>, byte_off: u32, sz: u32) -> u32 {{
   let word_idx = byte_off >> 2u;
   let sub = byte_off & 3u;
   let lo = p[word_idx];
-  if (sub == 0u) {{
-    return lo;
-  }}
-  let hi = p[word_idx + 1u];
   let shift = sub * 8u;
-  return (lo >> shift) | (hi << (32u - shift));
-}}
-
-fn load_u16(p: ptr<storage, array<u32>>, byte_off: u32, le: bool) -> u32 {{
-  let word_idx = byte_off >> 2u;
-  let sub = byte_off & 3u;
-  let word = p[word_idx];
-  if (sub <= 2u) {{
-    return bswap16(extractBits(word, sub * 8u, 16u), le);
+  var val = lo >> shift;
+  if (sub + sz > 4u) {{
+    let hi = p[word_idx + 1u];
+    val |= hi << (32u - shift);
   }}
-  let next = p[word_idx + 1u];
-  let raw = extractBits(word, 24u, 8u) | (extractBits(next, 0u, 8u) << 8u);
-  return bswap16(raw, le);
-}}
-
-fn load_u24(p: ptr<storage, array<u32>>, byte_off: u32, le: bool) -> u32 {{
-  let raw = load_u32_raw(p, byte_off) & 0x00FFFFFFu;
-  if (le) {{
-    return raw;
-  }}
-  return ((raw & 0x0000FFu) << 16u) |
-         (raw & 0x00FF00u) |
-         ((raw & 0xFF0000u) >> 16u);
-}}
-
-fn load_u32(p: ptr<storage, array<u32>>, byte_off: u32, le: bool) -> u32 {{
-  return bswap32(load_u32_raw(p, byte_off), le);
-}}
-
-fn load_f32(p: ptr<storage, array<u32>>, byte_off: u32, le: bool) -> f32 {{
-  return bitcast<f32>(load_u32(p, byte_off, le));
-}}
-
-fn raw_fetch_u8_1(p: ptr<storage, array<u32>>, byte_off: u32) -> u32 {{
-  return load_u8(p, byte_off);
-}}
-
-fn raw_fetch_u8_2(p: ptr<storage, array<u32>>, byte_off: u32) -> vec2u {{
-  let word_idx = byte_off >> 2u;
-  let sub = byte_off & 3u;
-  let word = p[word_idx];
-  if (sub <= 2u) {{
-    let shift = sub * 8u;
-    return vec2u(
-      extractBits(word, shift + 0u, 8u),
-      extractBits(word, shift + 8u, 8u),
-    );
-  }}
-  let next = p[word_idx + 1u];
-  return vec2u(
-    extractBits(word, 24u, 8u),
-    extractBits(next, 0u, 8u),
-  );
-}}
-
-fn raw_fetch_u8_3(p: ptr<storage, array<u32>>, byte_off: u32) -> vec3u {{
-  let raw = load_u32_raw(p, byte_off);
-  return vec3u(
-    extractBits(raw, 0u, 8u),
-    extractBits(raw, 8u, 8u),
-    extractBits(raw, 16u, 8u),
-  );
-}}
-
-fn raw_fetch_u8_4(p: ptr<storage, array<u32>>, byte_off: u32) -> vec4u {{
-  let raw = load_u32_raw(p, byte_off);
-  return vec4u(
-    extractBits(raw, 0u, 8u),
-    extractBits(raw, 8u, 8u),
-    extractBits(raw, 16u, 8u),
-    extractBits(raw, 24u, 8u),
-  );
-}}
-
-fn raw_fetch_u16_1(p: ptr<storage, array<u32>>, byte_off: u32, le: bool) -> u32 {{
-  return load_u16(p, byte_off, le);
-}}
-
-fn raw_fetch_u16_2(p: ptr<storage, array<u32>>, byte_off: u32, le: bool) -> vec2u {{
-  return vec2u(
-    load_u16(p, byte_off + 0u, le),
-    load_u16(p, byte_off + 2u, le),
-  );
-}}
-
-fn raw_fetch_u16_3(p: ptr<storage, array<u32>>, byte_off: u32, le: bool) -> vec3u {{
-  return vec3u(
-    load_u16(p, byte_off + 0u, le),
-    load_u16(p, byte_off + 2u, le),
-    load_u16(p, byte_off + 4u, le),
-  );
-}}
-
-fn raw_fetch_u16_4(p: ptr<storage, array<u32>>, byte_off: u32, le: bool) -> vec4u {{
-  return vec4u(
-    load_u16(p, byte_off + 0u, le),
-    load_u16(p, byte_off + 2u, le),
-    load_u16(p, byte_off + 4u, le),
-    load_u16(p, byte_off + 6u, le),
-  );
-}}
-
-fn raw_fetch_f32_1(p: ptr<storage, array<u32>>, byte_off: u32, le: bool) -> f32 {{
-  return load_f32(p, byte_off, le);
-}}
-
-fn raw_fetch_f32_2(p: ptr<storage, array<u32>>, byte_off: u32, le: bool) -> vec2f {{
-  return vec2f(
-    load_f32(p, byte_off + 0u, le),
-    load_f32(p, byte_off + 4u, le),
-  );
-}}
-
-fn raw_fetch_f32_3(p: ptr<storage, array<u32>>, byte_off: u32, le: bool) -> vec3f {{
-  return vec3f(
-    load_f32(p, byte_off + 0u, le),
-    load_f32(p, byte_off + 4u, le),
-    load_f32(p, byte_off + 8u, le),
-  );
-}}
-
-fn raw_fetch_f32_4(p: ptr<storage, array<u32>>, byte_off: u32, le: bool) -> vec4f {{
-  return vec4f(
-    load_f32(p, byte_off + 0u, le),
-    load_f32(p, byte_off + 4u, le),
-    load_f32(p, byte_off + 8u, le),
-    load_f32(p, byte_off + 12u, le),
-  );
-}}
-
-fn fetch_u8_1(p: ptr<storage, array<u32>>, byte_off: u32, frac: u32, le: bool) -> f32 {{
-  let v = raw_fetch_u8_1(p, byte_off);
-  return f32(v) / f32(1u << frac);
-}}
-
-fn fetch_s8_1(p: ptr<storage, array<u32>>, byte_off: u32, frac: u32, le: bool) -> f32 {{
-  let v = (bitcast<i32>(raw_fetch_u8_1(p, byte_off)) << 24) >> 24;
-  return f32(v) / f32(1u << frac);
-}}
-
-fn fetch_u8_2(p: ptr<storage, array<u32>>, byte_off: u32, frac: u32, le: bool) -> vec2f {{
-  let v = raw_fetch_u8_2(p, byte_off);
-  return vec2f(v) / f32(1u << frac);
-}}
-
-fn fetch_s8_2(p: ptr<storage, array<u32>>, byte_off: u32, frac: u32, le: bool) -> vec2f {{
-  let v = (bitcast<vec2i>(raw_fetch_u8_2(p, byte_off)) << vec2u(24u)) >> vec2u(24u);
-  return vec2f(v) / f32(1u << frac);
-}}
-
-fn fetch_u8_3(p: ptr<storage, array<u32>>, byte_off: u32, frac: u32, le: bool) -> vec3f {{
-  let v = raw_fetch_u8_3(p, byte_off);
-  return vec3f(v) / f32(1u << frac);
-}}
-
-fn fetch_s8_3(p: ptr<storage, array<u32>>, byte_off: u32, frac: u32, le: bool) -> vec3f {{
-  let v = (bitcast<vec3i>(raw_fetch_u8_3(p, byte_off)) << vec3u(24u)) >> vec3u(24u);
-  return vec3f(v) / f32(1u << frac);
-}}
-
-fn fetch_u8_4(p: ptr<storage, array<u32>>, byte_off: u32, frac: u32, le: bool) -> vec4f {{
-  let v = raw_fetch_u8_4(p, byte_off);
-  return vec4f(v) / f32(1u << frac);
-}}
-
-fn fetch_s8_4(p: ptr<storage, array<u32>>, byte_off: u32, frac: u32, le: bool) -> vec4f {{
-  let v = (bitcast<vec4i>(raw_fetch_u8_4(p, byte_off)) << vec4u(24u)) >> vec4u(24u);
-  return vec4f(v) / f32(1u << frac);
-}}
-
-fn fetch_u16_1(p: ptr<storage, array<u32>>, byte_off: u32, frac: u32, le: bool) -> f32 {{
-  let v = raw_fetch_u16_1(p, byte_off, le);
-  return f32(v) / f32(1u << frac);
-}}
-
-fn fetch_s16_1(p: ptr<storage, array<u32>>, byte_off: u32, frac: u32, le: bool) -> f32 {{
-  let v = bitcast<i32>(raw_fetch_u16_1(p, byte_off, le) << 16u) >> 16;
-  return f32(v) / f32(1u << frac);
-}}
-
-fn fetch_u16_2(p: ptr<storage, array<u32>>, byte_off: u32, frac: u32, le: bool) -> vec2f {{
-  let v = raw_fetch_u16_2(p, byte_off, le);
-  return vec2f(v) / f32(1u << frac);
-}}
-
-fn fetch_s16_2(p: ptr<storage, array<u32>>, byte_off: u32, frac: u32, le: bool) -> vec2f {{
-  let v = (bitcast<vec2i>(raw_fetch_u16_2(p, byte_off, le)) << vec2u(16u)) >> vec2u(16u);
-  return vec2f(v) / f32(1u << frac);
-}}
-
-fn fetch_u16_3(p: ptr<storage, array<u32>>, byte_off: u32, frac: u32, le: bool) -> vec3f {{
-  let v = raw_fetch_u16_3(p, byte_off, le);
-  return vec3f(v) / f32(1u << frac);
-}}
-
-fn fetch_s16_3(p: ptr<storage, array<u32>>, byte_off: u32, frac: u32, le: bool) -> vec3f {{
-  let v = (bitcast<vec3i>(raw_fetch_u16_3(p, byte_off, le)) << vec3u(16u)) >> vec3u(16u);
-  return vec3f(v) / f32(1u << frac);
-}}
-
-fn fetch_u16_4(p: ptr<storage, array<u32>>, byte_off: u32, frac: u32, le: bool) -> vec4f {{
-  let v = raw_fetch_u16_4(p, byte_off, le);
-  return vec4f(v) / f32(1u << frac);
-}}
-
-fn fetch_s16_4(p: ptr<storage, array<u32>>, byte_off: u32, frac: u32, le: bool) -> vec4f {{
-  let v = (bitcast<vec4i>(raw_fetch_u16_4(p, byte_off, le)) << vec4u(16u)) >> vec4u(16u);
-  return vec4f(v) / f32(1u << frac);
-}}
-
-fn fetch_f32_1(p: ptr<storage, array<u32>>, byte_off: u32, le: bool) -> f32 {{
-  return raw_fetch_f32_1(p, byte_off, le);
-}}
-
-fn fetch_f32_2(p: ptr<storage, array<u32>>, byte_off: u32, le: bool) -> vec2f {{
-  return raw_fetch_f32_2(p, byte_off, le);
-}}
-
-fn fetch_f32_3(p: ptr<storage, array<u32>>, byte_off: u32, le: bool) -> vec3f {{
-  return raw_fetch_f32_3(p, byte_off, le);
-}}
-
-fn fetch_f32_4(p: ptr<storage, array<u32>>, byte_off: u32, le: bool) -> vec4f {{
-  return raw_fetch_f32_4(p, byte_off, le);
-}}
-
-fn fetch_rgb565(p: ptr<storage, array<u32>>, byte_off: u32, le: bool) -> vec4f {{
-  let v = load_u16(p, byte_off, le);
-  return vec4f(
-    f32((v >> 11u) & 0x1Fu) / f32(0x1Fu),
-    f32((v >>  5u) & 0x3Fu) / f32(0x3Fu),
-    f32((v >>  0u) & 0x1Fu) / f32(0x1Fu),
-    1.0,
-  );
-}}
-
-fn fetch_rgb8(p: ptr<storage, array<u32>>, byte_off: u32, le: bool) -> vec4f {{
-  let v = raw_fetch_u8_3(p, byte_off);
-  return vec4f(f32(v.x), f32(v.y), f32(v.z), 255.0) / 255.0;
-}}
-
-fn fetch_rgbx8(p: ptr<storage, array<u32>>, byte_off: u32, le: bool) -> vec4f {{
-  let v = raw_fetch_u8_4(p, byte_off);
-  return vec4f(f32(v.x), f32(v.y), f32(v.z), 255.0) / 255.0;
-}}
-
-fn fetch_rgba4(p: ptr<storage, array<u32>>, byte_off: u32, le: bool) -> vec4f {{
-  let v = load_u16(p, byte_off, le);
-  return vec4f(
-    f32((v >> 12u) & 0x0Fu) / f32(0x0Fu),
-    f32((v >>  8u) & 0x0Fu) / f32(0x0Fu),
-    f32((v >>  4u) & 0x0Fu) / f32(0x0Fu),
-    f32((v >>  0u) & 0x0Fu) / f32(0x0Fu),
-  );
-}}
-
-fn fetch_rgba6(p: ptr<storage, array<u32>>, byte_off: u32, le: bool) -> vec4f {{
-  let v = load_u24(p, byte_off, le);
-  return vec4f(
-    f32((v >> 18u) & 0x3Fu) / f32(0x3Fu),
-    f32((v >> 12u) & 0x3Fu) / f32(0x3Fu),
-    f32((v >>  6u) & 0x3Fu) / f32(0x3Fu),
-    f32((v >>  0u) & 0x3Fu) / f32(0x3Fu),
-  );
-}}
-
-fn fetch_rgba8(p: ptr<storage, array<u32>>, byte_off: u32, le: bool) -> vec4f {{
-  let v = raw_fetch_u8_4(p, byte_off);
-  return vec4f(v) / 255.0;
+  return val;
 }}
 
 fn tev_overflow_f32(in: f32) -> f32 {{
@@ -2029,6 +1501,19 @@ fn tev_regular_vec3f(a: vec3f, b: vec3f, c: vec3f, d: vec3f, bias: i32, scale: u
   );
 }}
 
+fn gx_alpha_cmp(alpha: u32, comp: u32, ref_val: u32) -> bool {{
+  switch (comp) {{
+    case 0u: {{ return false; }}
+    case 1u: {{ return alpha < ref_val; }}
+    case 2u: {{ return alpha == ref_val; }}
+    case 3u: {{ return alpha <= ref_val; }}
+    case 4u: {{ return alpha > ref_val; }}
+    case 5u: {{ return alpha != ref_val; }}
+    case 6u: {{ return alpha >= ref_val; }}
+    default: {{ return true; }}
+  }}
+}}
+
 {8}
 
 struct Uniform {{
@@ -2036,8 +1521,10 @@ struct Uniform {{
     current_pnmtx: u32,
     render_viewport_size: vec2f,
     logical_viewport_size: vec2f,
-    pad: vec2u,
-    array_start: array<u32, 12>,{0}
+    dynamic_state: vec2u,
+    array_start: array<u32, 12>,
+    mtx_idx_off: vec4u,
+    vtx_attr_desc: array<vec4u, 3>,{0}
 }};
 @group(0) @binding(0)
 var<storage, read> vbuf: array<u32>;
@@ -2045,6 +1532,119 @@ var<storage, read> vbuf: array<u32>;
 var<storage, read> abuf: array<u32>;
 @group(1) @binding(0)
 var<uniform> ubuf: Uniform;{1}
+
+fn dyn_load_bytes(is_abuf: bool, byte_off: u32, sz: u32) -> u32 {{
+  if (is_abuf) {{
+    return load_bytes_buf(&abuf, byte_off, sz);
+  }}
+  return load_bytes_buf(&vbuf, byte_off, sz);
+}}
+
+fn dyn_mtx_idx_off(idx: u32) -> u32 {{
+  let word = ubuf.mtx_idx_off[idx >> 2u];
+  return (word >> ((idx & 3u) * 8u)) & 0xFFu;
+}}
+
+fn dyn_attr_desc(slot: u32) -> u32 {{
+  return ubuf.vtx_attr_desc[slot >> 2u][slot & 3u];
+}}
+
+fn dyn_load_mtxidx(idx: u32, vidx: u32) -> u32 {{
+  let vtx_stride = ubuf.dynamic_state.x & 0xFFu;
+  let off = ubuf.vtx_start + vidx * vtx_stride + dyn_mtx_idx_off(idx);
+  return load_bytes_buf(&vbuf, off, 1u) & 0xFFu;
+}}
+
+fn dyn_load_vec3(slot: u32, vidx: u32, group: u32) -> vec3f {{
+  let desc = dyn_attr_desc(slot);
+  let vtx_stride = ubuf.dynamic_state.x & 0xFFu;
+  let off = desc & 0xFFu;
+  let stride = (desc >> 8u) & 0xFFu;
+  let frac = (desc >> 16u) & 0x1Fu;
+  let atype = (desc >> 21u) & 0x3u;
+  let comp_type = (desc >> 23u) & 0x7u;
+  let le = ((desc >> 26u) & 1u) != 0u;
+  let raw_cnt = (desc >> 27u) & 0xFu;
+  let nrm3 = (desc >> 31u) != 0u;
+  let eff_group = select(0u, group, raw_cnt == 9u);
+  let cnt = select(raw_cnt, 3u, raw_cnt == 9u);
+  let comp_sz = select(select(1u, 2u, comp_type >= 2u), 4u, comp_type == 4u);
+  let indexed = atype >= 2u;
+  let indexed_nbt3 = nrm3 && indexed;
+  let group_off = select(eff_group * 3u * comp_sz, 0u, indexed_nbt3);
+  var data_off = ubuf.vtx_start + vidx * vtx_stride + off;
+  var data_le = false;
+  if (indexed) {{
+    let idx_sz = select(1u, 2u, atype == 3u);
+    let idx_off = data_off + select(0u, eff_group * idx_sz, nrm3);
+    let raw_idx = load_bytes_buf(&vbuf, idx_off, idx_sz);
+    let idx = select(raw_idx & 0xFFu, bswap16(raw_idx & 0xFFFFu, false), atype == 3u);
+    data_off = ubuf.array_start[slot] + idx * stride + group_off;
+    data_le = le;
+  }} else {{
+    data_off = data_off + group_off;
+  }}
+  let inv_scale = 1.0 / f32(1u << frac);
+  var res = vec3f(0.0);
+  for (var c = 0u; c < cnt; c = c + 1u) {{
+    let raw = dyn_load_bytes(indexed, data_off + c * comp_sz, comp_sz);
+    var v: f32;
+    if (comp_type == 4u) {{
+      v = bitcast<f32>(bswap32(raw, data_le));
+    }} else if (comp_type >= 2u) {{
+      let u16v = bswap16(raw & 0xFFFFu, data_le);
+      v = select(f32(u16v), f32(bitcast<i32>(u16v << 16u) >> 16u), comp_type == 3u) * inv_scale;
+    }} else {{
+      let u8v = raw & 0xFFu;
+      v = select(f32(u8v), f32(bitcast<i32>(u8v << 24u) >> 24u), comp_type == 1u) * inv_scale;
+    }}
+    res[c] = v;
+  }}
+  return res;
+}}
+
+fn dyn_load_color(slot: u32, vidx: u32) -> vec4f {{
+  let desc = dyn_attr_desc(slot);
+  let vtx_stride = ubuf.dynamic_state.x & 0xFFu;
+  let off = desc & 0xFFu;
+  let stride = (desc >> 8u) & 0xFFu;
+  let atype = (desc >> 21u) & 0x3u;
+  let comp_type = (desc >> 23u) & 0x7u;
+  let le = ((desc >> 26u) & 1u) != 0u;
+  let indexed = atype >= 2u;
+  var data_off = ubuf.vtx_start + vidx * vtx_stride + off;
+  var data_le = false;
+  if (indexed) {{
+    let idx_sz = select(1u, 2u, atype == 3u);
+    let raw_idx = load_bytes_buf(&vbuf, data_off, idx_sz);
+    let idx = select(raw_idx & 0xFFu, bswap16(raw_idx & 0xFFFFu, false), atype == 3u);
+    data_off = ubuf.array_start[slot] + idx * stride;
+    data_le = le;
+  }}
+  let sz = select(select(3u, 4u, comp_type == 2u || comp_type >= 5u), 2u, comp_type == 0u || comp_type == 3u);
+  let raw = dyn_load_bytes(indexed, data_off, sz);
+  switch (comp_type) {{
+    case 0u: {{
+      let v = bswap16(raw & 0xFFFFu, data_le);
+      return vec4f(f32((v >> 11u) & 0x1Fu) / 31.0, f32((v >> 5u) & 0x3Fu) / 63.0, f32(v & 0x1Fu) / 31.0, 1.0);
+    }}
+    case 1u, 2u: {{
+      return vec4f(f32(raw & 0xFFu), f32((raw >> 8u) & 0xFFu), f32((raw >> 16u) & 0xFFu), 255.0) / 255.0;
+    }}
+    case 3u: {{
+      let v = bswap16(raw & 0xFFFFu, data_le);
+      return vec4f(f32((v >> 12u) & 0xFu), f32((v >> 8u) & 0xFu), f32((v >> 4u) & 0xFu), f32(v & 0xFu)) / 15.0;
+    }}
+    case 4u: {{
+      let r24 = raw & 0x00FFFFFFu;
+      let v = select(((r24 & 0xFFu) << 16u) | (r24 & 0xFF00u) | ((r24 >> 16u) & 0xFFu), r24, data_le);
+      return vec4f(f32((v >> 18u) & 0x3Fu), f32((v >> 12u) & 0x3Fu), f32((v >> 6u) & 0x3Fu), f32(v & 0x3Fu)) / 63.0;
+    }}
+    default: {{
+      return vec4f(f32(raw & 0xFFu), f32((raw >> 8u) & 0xFFu), f32((raw >> 16u) & 0xFFu), f32((raw >> 24u) & 0xFFu)) / 255.0;
+    }}
+  }}
+}}
 
 struct VertexOutput {{
     @builtin(position) pos: vec4f,{2}

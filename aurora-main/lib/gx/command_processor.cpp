@@ -2231,6 +2231,9 @@ static u32 calculate_last_vtx_size(GXVtxFmt fmt) {
 
   g_gxState.lastVtxFmt = fmt;
   g_gxState.lastVtxSize = vtxSize;
+  // A vertex format switch changes the packed dynamic vertex descriptor in the uniform buffer, so
+  // the draw must not merge into the previous draw's uniform/pipeline.
+  g_gxState.stateDirty = true;
 
   return vtxSize;
 }
@@ -2399,8 +2402,6 @@ static ArrayRef<u16> offset_index_template(const CachedIndexTemplate& indexTempl
 struct CachedPipelineState {
   gfx::PipelineRef ref = 0;
   HashType configHash = 0;
-  // Carried here so the draw can be recorded without keeping the PipelineConfig that produced it alive; it is the only field of the config the draw itself still needs.
-  u32 dstAlpha = UINT32_MAX;
   ShaderInfo shaderInfo{};
 };
 
@@ -2425,7 +2426,6 @@ static const CachedPipelineState& cached_pipeline_state(const PipelineConfig& co
   entry.state = {
       .ref = gfx::pipeline_ref(config),
       .configHash = hash,
-      .dstAlpha = config.dstAlpha,
       .shaderInfo = build_shader_info(config.shaderConfig),
   };
   return entry.state;
@@ -3161,7 +3161,7 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount,
     };
   }
   const auto uniformRanges =
-      build_uniform(info, vertRange.offset, ranges, drawIdentity, interpolationIdentityActive,
+      build_uniform(info, fmt, vertRange.offset, ranges, drawIdentity, interpolationIdentityActive,
                     usedPnMtxMask);
   s_lastDrawRecordedInterpolation = interpolationIdentityActive;
 
@@ -3183,7 +3183,8 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount,
       .indexCount = numIndices,
       .instanceCount = instanceCount,
       .bindGroups = bindGroups,
-      .dstAlpha = pipelineState.dstAlpha,
+      .dstAlpha = (g_gxState.alphaUpdate && render_target_has_alpha(g_gxState.pixelFmt)) ? g_gxState.dstAlpha
+                                                                                         : UINT32_MAX,
   });
   g_gxState.stateDirty = false;
 }

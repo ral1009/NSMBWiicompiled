@@ -641,7 +641,9 @@ static void seed_pipeline_cache() {
   bool writeFailed = false;
   bool readFailed = false;
   uint32_t mergedRows = 0;
+  uint32_t migratedRows = 0;
   uint32_t skippedRows = 0;
+  absl::flat_hash_map<PipelineRef, PipelineCacheWrite> migratedGx;
   {
     sqlite::Transaction tx(g_pipelineCacheDb, Log, true);
     if (!tx) {
@@ -667,12 +669,44 @@ static void seed_pipeline_cache() {
         continue;
       }
 
+      const auto shaderType = static_cast<ShaderType>(typeValue);
+      const auto firstFrameUsed = static_cast<uint32_t>(firstFrameUsedValue);
+      if (shaderType == ShaderType::GX &&
+          static_cast<uint32_t>(configVersionValue) == gx::GXPipelineConfigVersionV19) {
+        if (configBlobSize != static_cast<int>(sizeof(gx::PipelineConfig)) ||
+            xxh3_hash_s(configBlob, static_cast<size_t>(configBlobSize), static_cast<HashType>(ShaderType::GX)) !=
+                static_cast<PipelineRef>(hashValue)) {
+          ++skippedRows;
+          continue;
+        }
+        gx::PipelineConfig config;
+        std::memcpy(&config, configBlob, sizeof(config));
+        if (!gx::valid_pipeline_config(config, gx::GXPipelineConfigVersionV19)) {
+          ++skippedRows;
+          continue;
+        }
+        gx::canonicalize_pipeline_config(config);
+        if (!gx::valid_pipeline_config(config)) {
+          ++skippedRows;
+          continue;
+        }
+        const PipelineRef newHash = xxh3_hash(config, static_cast<HashType>(ShaderType::GX));
+        auto [it, inserted] = migratedGx.try_emplace(newHash, PipelineCacheWrite{});
+        if (inserted) {
+          it->second = make_pipeline_cache_write(ShaderType::GX, newHash, config, firstFrameUsed);
+        } else if (firstFrameUsed < it->second.firstFrameUsed) {
+          it->second.firstFrameUsed = firstFrameUsed;
+        }
+        ++migratedRows;
+        continue;
+      }
+
       PipelineCacheWrite write{
-          .type = static_cast<ShaderType>(typeValue),
+          .type = shaderType,
           .hash = static_cast<PipelineRef>(hashValue),
           .configVersion = static_cast<uint32_t>(configVersionValue),
           .config = ByteBuffer(static_cast<size_t>(configBlobSize)),
-          .firstFrameUsed = static_cast<uint32_t>(firstFrameUsedValue),
+          .firstFrameUsed = firstFrameUsed,
       };
       if (configBlobSize > 0) {
         std::memcpy(write.config.data(), configBlob, static_cast<size_t>(configBlobSize));
@@ -691,6 +725,16 @@ static void seed_pipeline_cache() {
     }
 
     if (!writeFailed && !readFailed) {
+      for (const auto& [_, write] : migratedGx) {
+        if (!write_pipeline_cache_record(write)) {
+          writeFailed = true;
+          break;
+        }
+        ++mergedRows;
+      }
+    }
+
+    if (!writeFailed && !readFailed) {
       tx.commit();
     }
   }
@@ -703,8 +747,15 @@ static void seed_pipeline_cache() {
   }
 
   if (!readFailed) {
-    Log.info("Seeded pipeline cache from '{}' ({} rows merged, {} rows skipped)", seedPath, mergedRows,
-             skippedRows);
+    if (migratedRows > 0) {
+      Log.info("Seeded pipeline cache from '{}' ({} rows merged; migrated {} v{} GX rows into {} unique v{} "
+               "pipelines, {} rows skipped)",
+               seedPath, mergedRows, migratedRows, gx::GXPipelineConfigVersionV19, migratedGx.size(),
+               gx::GXPipelineConfigVersion, skippedRows);
+    } else {
+      Log.info("Seeded pipeline cache from '{}' ({} rows merged, {} rows skipped)", seedPath, mergedRows,
+               skippedRows);
+    }
   }
 }
 
@@ -1105,8 +1156,102 @@ static void load_pipeline_cache_entries(ShaderType type, uint32_t configVersion,
   sqlite3_clear_bindings(g_pipelineCacheLoadStmt);
 }
 
+static void migrate_legacy_gx_pipelines() {
+  if (!prepare_pipeline_cache_db()) {
+    return;
+  }
+
+  auto ret = sqlite3_bind_int(g_pipelineCacheLoadStmt, 1, underlying(ShaderType::GX));
+  if (ret != SQLITE_OK) {
+    Log.error("Failed to bind legacy GX migration type: {}", sqlite3_errmsg(g_pipelineCacheDb));
+    pipeline_cache_abort();
+    return;
+  }
+  ret = sqlite3_bind_int(g_pipelineCacheLoadStmt, 2, static_cast<int>(gx::GXPipelineConfigVersionV19));
+  if (ret != SQLITE_OK) {
+    Log.error("Failed to bind legacy GX migration version: {}", sqlite3_errmsg(g_pipelineCacheDb));
+    pipeline_cache_abort();
+    return;
+  }
+
+  absl::flat_hash_map<PipelineRef, PipelineCacheWrite> migrated;
+  uint32_t legacyCount = 0;
+  while ((ret = sqlite3_step(g_pipelineCacheLoadStmt)) == SQLITE_ROW) {
+    const auto storedHash = static_cast<PipelineRef>(sqlite3_column_int64(g_pipelineCacheLoadStmt, 0));
+    const auto* configBlob = static_cast<const uint8_t*>(sqlite3_column_blob(g_pipelineCacheLoadStmt, 1));
+    const auto configSize = sqlite3_column_bytes(g_pipelineCacheLoadStmt, 1);
+    const auto firstFrameUsed = static_cast<uint32_t>(sqlite3_column_int64(g_pipelineCacheLoadStmt, 2));
+    if (configSize != static_cast<int>(sizeof(gx::PipelineConfig)) || configBlob == nullptr) {
+      continue;
+    }
+    if (xxh3_hash_s(configBlob, static_cast<size_t>(configSize), static_cast<HashType>(ShaderType::GX)) != storedHash) {
+      continue;
+    }
+    gx::PipelineConfig config;
+    std::memcpy(&config, configBlob, sizeof(config));
+    if (!gx::valid_pipeline_config(config, gx::GXPipelineConfigVersionV19)) {
+      continue;
+    }
+    ++legacyCount;
+    gx::canonicalize_pipeline_config(config);
+    if (!gx::valid_pipeline_config(config)) {
+      continue;
+    }
+    const PipelineRef newHash = xxh3_hash(config, static_cast<HashType>(ShaderType::GX));
+    auto [it, inserted] = migrated.try_emplace(newHash, PipelineCacheWrite{});
+    if (inserted) {
+      it->second = make_pipeline_cache_write(ShaderType::GX, newHash, config, firstFrameUsed);
+    } else if (firstFrameUsed < it->second.firstFrameUsed) {
+      it->second.firstFrameUsed = firstFrameUsed;
+    }
+  }
+
+  const bool readFailed = ret != SQLITE_DONE;
+  if (readFailed) {
+    Log.error("Failed to read legacy GX pipeline cache rows: {}", sqlite3_errmsg(g_pipelineCacheDb));
+  }
+  sqlite3_reset(g_pipelineCacheLoadStmt);
+  sqlite3_clear_bindings(g_pipelineCacheLoadStmt);
+  if (readFailed) {
+    pipeline_cache_abort();
+    return;
+  }
+  if (migrated.empty()) {
+    return;
+  }
+
+  bool writeFailed = false;
+  {
+    sqlite::Transaction tx(g_pipelineCacheDb, Log, true);
+    if (!tx) {
+      Log.error("Failed to begin legacy GX pipeline migration transaction");
+      writeFailed = true;
+    } else {
+      for (const auto& [_, write] : migrated) {
+        if (!write_pipeline_cache_record(write)) {
+          writeFailed = true;
+          break;
+        }
+      }
+      if (!writeFailed) {
+        tx.commit();
+      }
+    }
+  }
+  if (writeFailed) {
+    pipeline_cache_abort();
+    return;
+  }
+  Log.info("Migrated {} legacy v{} GX pipeline cache rows into {} unique v{} pipelines", legacyCount,
+           gx::GXPipelineConfigVersionV19, migrated.size(), gx::GXPipelineConfigVersion);
+}
+
 static void load_pipeline_cache() {
   if (!prepare_pipeline_cache_db()) {
+    return;
+  }
+  migrate_legacy_gx_pipelines();
+  if (g_pipelineCacheBroken) {
     return;
   }
   prune_old_pipeline_cache_versions();
