@@ -17,7 +17,8 @@ struct DrawData {
   uint32_t dstAlpha;
 };
 
-constexpr uint32_t GXPipelineConfigVersion = 19;
+constexpr uint32_t GXPipelineConfigVersionV19 = 19;
+constexpr uint32_t GXPipelineConfigVersion = 20;
 
 constexpr GXFogType effective_pipeline_fog_type(GXFogType fogType, GXZTexOp zTextureOp,
                                                 bool zCompLocBeforeTex, GXBlendMode blendMode,
@@ -43,7 +44,8 @@ struct PipelineConfig {
 };
 static_assert(std::has_unique_object_representations_v<PipelineConfig>);
 
-inline bool valid_pipeline_config(const PipelineConfig& config) noexcept {
+inline bool valid_pipeline_config(const PipelineConfig& config,
+                                  uint32_t expectedVersion = GXPipelineConfigVersion) noexcept {
   const auto in_range = [](auto value, auto maximum) {
     using Value = decltype(value);
     return static_cast<std::underlying_type_t<Value>>(value) >= 0 &&
@@ -52,13 +54,18 @@ inline bool valid_pipeline_config(const PipelineConfig& config) noexcept {
   };
   const bool validSamples = config.msaaSamples == 1 || config.msaaSamples == 2 ||
                             config.msaaSamples == 4 || config.msaaSamples == 8;
-  return config.version == GXPipelineConfigVersion && validSamples &&
+  return config.version == expectedVersion && validSamples &&
          in_range(config.depthFunc, GX_ALWAYS) && in_range(config.cullMode, GX_CULL_ALL) &&
          in_range(config.blendMode, GX_BM_SUBTRACT) &&
          in_range(config.blendFacSrc, GX_BL_INVDSTALPHA) &&
          in_range(config.blendFacDst, GX_BL_INVDSTALPHA) &&
          in_range(config.blendOp, GX_LO_SET) && in_range(config.pixelFmt, GX_PF_YUV420);
 }
+
+// Normalizes fields moved into per-draw uniforms (fog, vertex attribute layout/format,
+// alpha-compare thresholds/ops) and unused/inactive fixed-function state so equivalent GX draws
+// share one compiled pipeline. Also upgrades legacy v19 configs to v20.
+void canonicalize_pipeline_config(PipelineConfig& config) noexcept;
 
 wgpu::RenderPipeline create_pipeline([[maybe_unused]] const PipelineConfig& config);
 void clear_shader_module_cache();

@@ -2182,17 +2182,165 @@ static u8 index_attr_size(GXAttr attr, GXCompCnt cnt, GXAttrType type) noexcept 
   return indexSize;
 }
 
+void pack_dynamic_vertex_layout(GXVtxFmt fmt, u8& outVtxStride, std::array<u32, 4>& outMtxIdxOff,
+                                std::array<u32, 12>& outAttrDesc) noexcept {
+  outMtxIdxOff = {};
+  outAttrDesc = {};
+  const auto& vtxFmt = g_gxState.vtxFmts[fmt];
+  u8 vtxOffset = 0;
+  for (int i = GX_VA_PNMTXIDX; i <= GX_VA_TEX7; ++i) {
+    const auto attr = static_cast<GXAttr>(i);
+    const auto type = g_gxState.vtxDesc[i];
+    if (type == GX_NONE) {
+      continue;
+    }
+    const auto& attrFmt = vtxFmt.attrs[i];
+    const auto cnt = comp_cnt_count(attr, attrFmt.cnt);
+    const u8 offset = vtxOffset;
+    u8 stride = 0;
+    bool le = false;
+    switch (type) {
+    case GX_DIRECT:
+      vtxOffset += comp_type_size(attr, attrFmt.type) * cnt;
+      break;
+    case GX_INDEX8:
+      stride = g_gxState.arrays[i].stride;
+      le = g_gxState.arrays[i].le;
+      vtxOffset += index_attr_size(attr, attrFmt.cnt, type);
+      break;
+    case GX_INDEX16:
+      stride = g_gxState.arrays[i].stride;
+      le = g_gxState.arrays[i].le;
+      vtxOffset += index_attr_size(attr, attrFmt.cnt, type);
+      break;
+    default:
+      Log.fatal("pack_dynamic_vertex_layout: Invalid vertex type {}", type);
+    }
+
+    if (i < GX_VA_POS) {
+      outMtxIdxOff[i >> 2] |= static_cast<u32>(offset) << ((i & 3) * 8);
+    } else {
+      const u32 slot = static_cast<u32>(i - GX_VA_POS);
+      const u32 nrmIndex3 = (attr == GX_VA_NRM && attrFmt.cnt == GX_NRM_NBT3) ? 1u : 0u;
+      outAttrDesc[slot] = static_cast<u32>(offset) |
+                          (static_cast<u32>(stride) << 8u) |
+                          ((static_cast<u32>(attrFmt.frac) & 0x1Fu) << 16u) |
+                          ((static_cast<u32>(type) & 0x3u) << 21u) |
+                          ((static_cast<u32>(attrFmt.type) & 0x7u) << 23u) |
+                          ((le ? 1u : 0u) << 26u) |
+                          ((static_cast<u32>(cnt) & 0xFu) << 27u) |
+                          (nrmIndex3 << 31u);
+    }
+  }
+  outVtxStride = vtxOffset;
+}
+
+void canonicalize_pipeline_config(PipelineConfig& config) noexcept {
+  auto& sc = config.shaderConfig;
+  // Fog type and range-adjust are read dynamically from ubuf.dynamic_state.x.
+  sc.fogType = GX_FOG_NONE;
+  sc.fogRangeAdjust = 0;
+
+  // Vertex layout/format (stride, offset, array stride, frac, direct/indexed, compType, cnt) is
+  // read dynamically from ubuf.mtx_idx_off / ubuf.vtx_attr_desc; keep only attribute presence and
+  // whether GX_VA_NRM carries NBT (cnt == 9) so shader_info matrix/color analysis stays identical.
+  sc.vtxStride = 0;
+  for (int i = 0; i < MaxVtxAttr; ++i) {
+    const auto& src = sc.attrs[i];
+    if (src.attrType != GX_NONE) {
+      sc.attrs[i] = AttrConfig{
+          .attrType = GX_DIRECT,
+          .cnt = static_cast<u8>(i == GX_VA_NRM && src.cnt == 9 ? 9 : 0),
+          .compType = 0,
+          .offset = 0,
+          .stride = 0,
+          .frac = 0,
+          .le = false,
+          .nrmIndexCount = 0,
+      };
+    } else {
+      sc.attrs[i] = {};
+    }
+  }
+
+  // Alpha compare ops and reference values are read dynamically from ubuf.dynamic_state.y when
+  // active; preserve a single enabled/disabled bit in ShaderConfig so opaque draws emit no discard
+  // instruction and keep hardware early-Z.
+  if (sc.alphaCompare) {
+    sc.alphaCompare = AlphaCompare{
+        .comp0 = GX_NEVER,
+        .ref0 = 0,
+        .op = GX_AOP_AND,
+        .comp1 = GX_ALWAYS,
+        .ref1 = 0,
+    };
+  } else {
+    sc.alphaCompare = {};
+  }
+
+  // Zero unused color channels so leftover lighting/material configs on unread channels do not
+  // create distinct shaders.
+  std::array<bool, 2> usedColorChannel{};
+  const u32 stageCount = std::min<u32>(sc.tevStageCount, MaxTevStages);
+  for (u32 i = 0; i < stageCount; ++i) {
+    switch (sc.tevStages[i].channelId) {
+    case GX_COLOR0:
+    case GX_ALPHA0:
+    case GX_COLOR0A0:
+      usedColorChannel[0] = true;
+      break;
+    case GX_COLOR1:
+    case GX_ALPHA1:
+    case GX_COLOR1A1:
+      usedColorChannel[1] = true;
+      break;
+    default:
+      break;
+    }
+  }
+  const u32 tcgCount = std::min<u32>(sc.numTexGens, MaxTexCoord);
+  for (u32 i = 0; i < tcgCount; ++i) {
+    if (sc.tcgs[i].src == GX_TG_COLOR0) {
+      usedColorChannel[0] = true;
+    } else if (sc.tcgs[i].src == GX_TG_COLOR1) {
+      usedColorChannel[1] = true;
+    }
+  }
+  for (u32 i = 0; i < 2; ++i) {
+    if (!usedColorChannel[i]) {
+      sc.colorChannels[i] = {};
+      sc.colorChannels[i + GX_ALPHA0] = {};
+    }
+  }
+
+  // Canonicalize inactive fixed-function pipeline tail state.
+  if (!config.depthCompare) {
+    config.depthFunc = GX_ALWAYS;
+  }
+  const bool hasAlphaTarget = render_target_has_alpha(config.pixelFmt);
+  config.pixelFmt = hasAlphaTarget ? GX_PF_RGBA6_Z24 : GX_PF_RGB8_Z24;
+  if (config.blendMode == GX_BM_BLEND) {
+    if (!hasAlphaTarget) {
+      config.blendFacSrc = remove_dst_alpha_usage(config.blendFacSrc);
+      config.blendFacDst = remove_dst_alpha_usage(config.blendFacDst);
+    }
+  } else {
+    config.blendFacSrc = GX_BL_ZERO;
+    config.blendFacDst = GX_BL_ZERO;
+  }
+  if (config.blendMode != GX_BM_LOGIC) {
+    config.blendOp = GX_LO_CLEAR;
+  }
+  // to_blend_state only inspects whether dstAlpha is enabled; the actual constant alpha byte is
+  // supplied per draw via SetBlendConstant from DrawData::dstAlpha.
+  config.dstAlpha = config.dstAlpha != UINT32_MAX ? 1u : UINT32_MAX;
+  config.version = GXPipelineConfigVersion;
+}
+
 void populate_pipeline_config(PipelineConfig& config, GXPrimitive primitive, GXVtxFmt fmt) noexcept {
   ZoneScoped;
 
   const auto& vtxFmt = g_gxState.vtxFmts[fmt];
-  // GX applies integer logic ops in the PE after fog.
-  config.shaderConfig.fogType = effective_pipeline_fog_type(
-      g_gxState.fog.type, g_gxState.zTextureOp, g_gxState.zCompLocBeforeTex,
-      g_gxState.blendMode, g_gxState.blendOp);
-  config.shaderConfig.fogRangeAdjust =
-      config.shaderConfig.fogType != GX_FOG_NONE && (g_gxState.fogRange[0] & (1u << 10)) != 0;
-  u8 vtxOffset = 0;
   for (int i = GX_VA_PNMTXIDX; i <= GX_VA_TEX7; ++i) {
     const auto attr = static_cast<GXAttr>(i);
     const auto type = g_gxState.vtxDesc[i];
@@ -2204,35 +2352,16 @@ void populate_pipeline_config(PipelineConfig& config, GXPrimitive primitive, GXV
     const auto& attrFmt = vtxFmt.attrs[i];
     const auto cnt = comp_cnt_count(attr, attrFmt.cnt);
     mapping = AttrConfig{
-        .attrType = static_cast<u8>(type),
-        .cnt = cnt,
-        .compType = static_cast<u8>(attrFmt.type),
-        .offset = vtxOffset,
+        .attrType = GX_DIRECT,
+        .cnt = static_cast<u8>(attr == GX_VA_NRM && cnt == 9 ? 9 : 0),
+        .compType = 0,
+        .offset = 0,
         .stride = 0,
-        .frac = attrFmt.frac,
+        .frac = 0,
         .le = false,
-        .nrmIndexCount = static_cast<u8>(attr == GX_VA_NRM && attrFmt.cnt == GX_NRM_NBT3 ? 3 : 1),
+        .nrmIndexCount = 0,
     };
-    switch (type) {
-    case GX_DIRECT: {
-      vtxOffset += comp_type_size(attr, attrFmt.type) * cnt;
-      break;
-    }
-    case GX_INDEX8:
-      mapping.stride = g_gxState.arrays[i].stride;
-      mapping.le = g_gxState.arrays[i].le;
-      vtxOffset += index_attr_size(attr, attrFmt.cnt, type);
-      break;
-    case GX_INDEX16:
-      mapping.stride = g_gxState.arrays[i].stride;
-      mapping.le = g_gxState.arrays[i].le;
-      vtxOffset += index_attr_size(attr, attrFmt.cnt, type);
-      break;
-    default:
-      Log.fatal("populate_pipeline_config: Invalid vertex type {}", type);
-    }
   }
-  config.shaderConfig.vtxStride = vtxOffset;
   if (primitive == GX_LINES) {
     config.shaderConfig.lineMode = 1;
   } else if (primitive == GX_LINESTRIP) {
@@ -2333,6 +2462,7 @@ void populate_pipeline_config(PipelineConfig& config, GXPrimitive primitive, GXV
   config.depthUpdate = g_gxState.depthUpdate;
   config.alphaUpdate = effective_alpha_update(g_gxState.pixelFmt, g_gxState.alphaUpdate);
   config.colorUpdate = g_gxState.colorUpdate;
+  canonicalize_pipeline_config(config);
 
   // DIAGNOSTIC: NSMBW_LOG_DEPTH logs the effective depth-test state that goes into each distinct
   // pipeline config.
