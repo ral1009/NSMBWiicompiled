@@ -68,7 +68,7 @@ constexpr u32 MaxPnMtx = (GX_PNMTX9 / 3) + 1;
 // Position and texture matrices share one shader array (`ubuf.postex_mtx`), mirroring XF matrix memory: rows 0..29 (slots 0..9) are position matrices and rows 30..59 (slots 10..19) are texture matrices.
 constexpr u32 MaxPostexMtx = MaxPnMtx + MaxTexMtx;
 constexpr u32 MaxIndexAttr = 12; // VA_POS -> VA_TEX7
-constexpr u32 MaxUniformSize = 3840;
+constexpr u32 MaxUniformSize = 4096;
 
 extern wgpu::BindGroup g_emptyTextureBindGroup;
 
@@ -483,6 +483,8 @@ void set_logical_scissor(const gfx::ClipRect& scissor) noexcept;
 void set_render_scissor(const gfx::ClipRect& scissor) noexcept;
 const gfx::TextureBind& get_texture(GXTexMapID id) noexcept;
 void resolve_sampled_textures(const ShaderInfo& info) noexcept;
+void pack_dynamic_vertex_layout(GXVtxFmt fmt, u8& outVtxStride, std::array<u32, 4>& outMtxIdxOff,
+                                std::array<u32, 12>& outAttrDesc) noexcept;
 
 inline float clear_depth_value() {
   return std::min(static_cast<float>(g_gxState.clearDepth) / 16777216.f, 16777215.f / 16777216.f);

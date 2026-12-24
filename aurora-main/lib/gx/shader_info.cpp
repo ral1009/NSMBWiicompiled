@@ -1,5 +1,6 @@
 #include <set>
 #include <tuple>
+#include "pipeline.hpp"
 #include "shader_info.hpp"
 #include <aurora/env.hpp>
 
@@ -303,8 +304,9 @@ ShaderInfo build_shader_info(const ShaderConfig& config) noexcept {
   ZoneScoped;
 
   ShaderInfo info{
-      // vtx_start, current_pnmtx, render/logical viewport size, array_start, pad, proj
-      .uniformSize = 4 + 4 + 8 + 8 + 8 + 48 + 64,
+      // vtx_start, current_pnmtx, render/logical viewport size, dynamic_state, array_start,
+      // mtx_idx_off (16), vtx_attr_desc (48), proj (64)
+      .uniformSize = 4 + 4 + 8 + 8 + 8 + 48 + 16 + 48 + 64,
   };
 
   if (config.lineMode != 0) {
@@ -495,10 +497,10 @@ ShaderInfo build_shader_info(const ShaderConfig& config) noexcept {
     // `postex_mtx[in_pnmtxidx]` and `nrm_mtx[in_pnmtxidx]` are emitted unconditionally, so neither array can ever be empty.
     info.uniformSize += sizeof(Mat3x4<float>) * (layout.postexCount + layout.nrmCount);
   }
-  if (config.fogType != GX_FOG_NONE) {
-    info.usesFog = true;
-    info.uniformSize += sizeof(Fog);
-  }
+  // Fog is always present in the uniform layout and gated dynamically by ubuf.dynamic_state.x
+  // so fog on/off/type changes share one compiled shader.
+  info.usesFog = true;
+  info.uniformSize += sizeof(Fog);
   if (info.usedIndTexMtxs.any()) {
     info.uniformSize += MaxIndTexMtxs * 2 * sizeof(Vec4<s32>);
   }
@@ -554,9 +556,9 @@ static u32 line_texcoord_mask() noexcept {
 }
 
 namespace {
-// Largest possible staged prefix: scalar head (80) + line/point block (16) + projection matrix + every matrix the uncompacted layout can hold.
+// Largest possible staged prefix: scalar head (80) + dynamic vertex desc (64) + line/point block (16) + projection matrix + every matrix the uncompacted layout can hold.
 constexpr size_t kStagedUniformBytes =
-    96 + sizeof(Mat4x4<float>) + sizeof(Mat3x4<float>) * (MaxPostexMtx + MaxPnMtx);
+    160 + sizeof(Mat4x4<float>) + sizeof(Mat3x4<float>) * (MaxPostexMtx + MaxPnMtx);
 
 // The host viewport always receives the normalized GX depth window (render_pass_impl clamps to minDepth <= maxDepth).
 static Mat4x4<float> effective_projection() noexcept {
@@ -572,7 +574,7 @@ static Mat4x4<float> effective_projection() noexcept {
 }
 } // namespace
 
-UniformRanges build_uniform(const ShaderInfo& info, u32 vtxStart, const BindGroupRanges& ranges,
+UniformRanges build_uniform(const ShaderInfo& info, GXVtxFmt fmt, u32 vtxStart, const BindGroupRanges& ranges,
                             const FrameInterpolationDrawIdentity& drawIdentity, bool perspective,
                             uint16_t usedPnMtxMask) noexcept {
   ZoneScoped;
@@ -583,6 +585,31 @@ UniformRanges build_uniform(const ShaderInfo& info, u32 vtxStart, const BindGrou
   // `postex_mtx[current_pnmtx]` indexes raw matrix memory, so a current-matrix index of 10 or more selects a texture matrix; the normal array only covers the position rows and clamps.
   const u32 currentPostexSlot = std::min<u32>(g_gxState.currentPnMtx, MaxPostexMtx - 1);
   const u32 currentNrmSlot = std::min<u32>(g_gxState.currentPnMtx, MaxPnMtx - 1);
+
+  u8 vtxStride = 0;
+  std::array<u32, 4> mtxIdxOff{};
+  std::array<u32, 12> attrDesc{};
+  pack_dynamic_vertex_layout(fmt, vtxStride, mtxIdxOff, attrDesc);
+
+  const GXBlendMode effBlendMode = info.usesEdgeFade ? GX_BM_BLEND : g_gxState.blendMode;
+  const GXFogType effFogType = effective_pipeline_fog_type(
+      g_gxState.fog.type, g_gxState.zTextureOp, g_gxState.zCompLocBeforeTex,
+      effBlendMode, g_gxState.blendOp);
+  const u32 fogRangeAdjust =
+      (effFogType != GX_FOG_NONE && (g_gxState.fogRange[0] & (1u << 10)) != 0) ? 1u : 0u;
+  const u32 dynamicStateX = static_cast<u32>(vtxStride) |
+                            ((static_cast<u32>(effFogType) & 0xFFu) << 8u) |
+                            (fogRangeAdjust << 16u);
+  u32 dynamicStateY = 0;
+  if (g_gxState.alphaCompare) {
+    const auto& ac = g_gxState.alphaCompare;
+    dynamicStateY = (static_cast<u32>(ac.comp0) & 7u) |
+                    ((static_cast<u32>(ac.comp1) & 7u) << 3u) |
+                    ((static_cast<u32>(ac.op) & 3u) << 6u) |
+                    ((ac.ref0 & 0xFFu) << 8u) |
+                    ((ac.ref1 & 0xFFu) << 16u) |
+                    (1u << 24u);
+  }
 
   // The mapped uniform range lives in write-combine memory, which wants long sequential stores.
   alignas(16) std::array<uint8_t, kStagedUniformBytes> staged;
@@ -601,11 +628,13 @@ UniformRanges build_uniform(const ShaderInfo& info, u32 vtxStart, const BindGrou
   stage_f32(g_gxState.renderViewport.height);
   stage_f32(g_gxState.logicalViewport.width);
   stage_f32(g_gxState.logicalViewport.height);
-  std::memset(staged.data() + stagedSize, 0, 8); // pad
-  stagedSize += 8;
+  stage_u32(dynamicStateX);
+  stage_u32(dynamicStateY);
   for (const auto& vaRange : ranges.vaRanges) {
     stage_u32(vaRange.offset);
   }
+  stage(mtxIdxOff.data(), sizeof(mtxIdxOff));
+  stage(attrDesc.data(), sizeof(attrDesc));
   if (info.lineMode != 0) {
     if (info.lineMode == 3) { // GX_POINTS
       stage_f32(static_cast<f32>(g_gxState.pointSize) / 6.f);
@@ -770,7 +799,11 @@ UniformRanges build_uniform(const ShaderInfo& info, u32 vtxStart, const BindGrou
     }
   }
   if (info.usesFog) {
-    buf.append(fog_uniform());
+    if (effFogType != GX_FOG_NONE) {
+      buf.append(fog_uniform());
+    } else {
+      buf.append_zeroes(sizeof(Fog));
+    }
   }
   if (info.usedIndTexMtxs.any()) {
     for (int i = 0; i < MaxIndTexMtxs; ++i) {
