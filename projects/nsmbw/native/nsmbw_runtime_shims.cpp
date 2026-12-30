@@ -24,7 +24,7 @@
 #include <sstream>
 
 // runtime/src/product/nsmbw_crash_summary.cpp (declared here: that folder is not on this target's include path)
-namespace nsmbw_crash_summary { void Print() noexcept; }
+namespace nsmbw_crash_summary { void Report(std::string_view category, std::string_view details) noexcept; }
 
 namespace RuntimeProduct {
 
@@ -58,10 +58,10 @@ void SetRuntimeExitCode(int code) {
 void ShowRuntimeFatalPopup(std::string_view category, std::string_view details) noexcept {
     try {
         std::cerr << "[nsmbw] FATAL: " << category << "\n" << details << std::endl;
-        nsmbw_crash_summary::Print();
     } catch (...) {
         // Reporting a crash must never throw or mask the original failure.
     }
+    nsmbw_crash_summary::Report(category, details);
 }
 
 namespace RuntimeCrash {

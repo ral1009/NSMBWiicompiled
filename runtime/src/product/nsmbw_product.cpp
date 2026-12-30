@@ -1083,11 +1083,7 @@ int NsmbwGameMain() {
 #endif
     }
 #endif
-    // Uncaught exceptions end here (abort); the summary goes after the message abort's caller printed.
-    std::signal(SIGABRT, +[](int) {
-        nsmbw_crash_summary::Print();
-        std::fflush(nullptr);
-    });
+    nsmbw_crash_summary::InstallHandlers();
     if (AURORA_ENV("NSMBW_UNBUFFERED_LOG") != nullptr) {
         std::setvbuf(stdout, nullptr, _IONBF, 0);
         std::setvbuf(stderr, nullptr, _IONBF, 0);
@@ -1115,13 +1111,6 @@ int NsmbwGameMain() {
     }
 #if defined(_WIN32)
     ::AddVectoredExceptionHandler(1, DiagVectoredExceptionHandler);
-    // A native fault nobody handled. The vectored handler above also sees faults the guest-memory
-    // handler then repairs, so the summary can't be printed there. The previous filter still runs.
-    static LPTOP_LEVEL_EXCEPTION_FILTER previousFilter = nullptr;
-    previousFilter = ::SetUnhandledExceptionFilter(+[](EXCEPTION_POINTERS* info) -> LONG {
-        nsmbw_crash_summary::Print();
-        return previousFilter != nullptr ? previousFilter(info) : EXCEPTION_CONTINUE_SEARCH;
-    });
 #else
     RuntimeSignals::InstallMemoryFaultHandler(&GuestFlat::HandleAccessViolation);
 #endif

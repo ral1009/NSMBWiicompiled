@@ -1,4 +1,4 @@
-// The last lines of a crash log (2026-12-30).
+// The last lines of a crash log, and the window that tells the player what went wrong (2026-12-30).
 //
 // Why at the end: RecompLauncher's automatic reports hold only the last few KB of the log, and the
 // enabled mods are named near its start. GitHub issues 37 and 42 were read as crashes of the plain
@@ -8,19 +8,27 @@
 #include "hle/storage/riivolution.h"
 #include "runtime_config.h"
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <stdexcept>
 #include <string>
+#include <thread>
 
 #ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
+#include <shellapi.h>
 #endif
 
 #ifndef NSMBW_VERSION
@@ -32,12 +40,26 @@
 
 extern "C" uint32_t g_nsmbwCurrentSceneProfile;
 
+std::filesystem::path NsmbwDataDirPath();  // nsmbw_product.cpp
+
 namespace nsmbw_crash_summary {
 namespace {
 
 // Filled by Prepare. A plain buffer: Print runs in a crashing process and must not allocate.
 char g_mods[1024] = "not read yet (crashed while starting)";
-std::atomic_bool g_printed{false};
+bool g_haveMods = false;
+std::atomic_bool g_reported{false};
+char g_exceptionText[512] = "";
+
+// The last screen file the game did not find, and when. A healthy run can miss one too, so it is only
+// blamed when the crash follows at once: the game uses the result in the same frame.
+char g_missingFile[64] = "";
+std::chrono::steady_clock::time_point g_missingAt;
+constexpr auto kMissingFileWindow = std::chrono::seconds(1);
+
+bool MissingFileJustNow() noexcept {
+    return g_missingFile[0] != '\0' && std::chrono::steady_clock::now() - g_missingAt < kMissingFileWindow;
+}
 
 const char* SceneName(uint32_t profile) noexcept {
     switch (profile) {
@@ -67,14 +89,137 @@ void Prepare() {
         text += " (" + std::to_string(skipped) + " part(s) that change game code were left out)";
     }
     std::snprintf(g_mods, sizeof(g_mods), "%s", text.c_str());
+    g_haveMods = !ModList().empty();
 }
 
-void Print() noexcept {
-    if (g_printed.exchange(true)) return;
-    std::fprintf(stderr, "[nsmbw] ---- summary ----\n[nsmbw] version %s, game %s, scene %u (%s)\n[nsmbw] mods: %s\n",
-                 NSMBW_VERSION, NSMBW_GAME_TAG, g_nsmbwCurrentSceneProfile, SceneName(g_nsmbwCurrentSceneProfile),
-                 g_mods);
-    std::fflush(stderr);
+void NoteMissingFile(const char* name) noexcept {
+    static const bool log = std::getenv("NSMBW_LOG_MISSING_FILES") != nullptr;
+    if (log) std::fprintf(stderr, "[nsmbw] screen file not found: %s\n", name);
+    // A screen's layout (.brlyt) is asked for first and its animations after it; keep the layout's
+    // name, which says more to the player and to us than its last animation's.
+    if (MissingFileJustNow() && std::string_view(g_missingFile).ends_with(".brlyt") &&
+        !std::string_view(name).ends_with(".brlyt")) {
+        return;
+    }
+    std::snprintf(g_missingFile, sizeof(g_missingFile), "%s", name);
+    g_missingAt = std::chrono::steady_clock::now();
+}
+
+namespace {
+
+void PrintSummary(bool missingFile) noexcept {
+    std::fprintf(stderr, "[nsmbw] ---- summary ----\n");
+    if (missingFile) std::fprintf(stderr, "[nsmbw] missing screen file just before: %s\n", g_missingFile);
+    std::fprintf(stderr, "[nsmbw] version %s, game %s, scene %u (%s)\n[nsmbw] mods: %s\n", NSMBW_VERSION,
+                 NSMBW_GAME_TAG, g_nsmbwCurrentSceneProfile, SceneName(g_nsmbwCurrentSceneProfile), g_mods);
+    std::fflush(nullptr);
+}
+
+#ifdef _WIN32
+// Static: the crashed thread may have very little stack left (guest threads run on small fibers).
+char g_windowText[3072];
+wchar_t g_windowTextWide[3072];
+
+DWORD WINAPI ShowWindowThread(void*) {
+    MultiByteToWideChar(CP_UTF8, 0, g_windowText, -1, g_windowTextWide, int(std::size(g_windowTextWide)) - 1);
+    if (MessageBoxW(nullptr, g_windowTextWide, L"NSMBWCompiled stopped",
+                    MB_YESNO | MB_DEFBUTTON2 | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST) == IDYES) {
+        const std::wstring log = L"/select,\"" + (NsmbwDataDirPath() / "NSMBWCompiled.log").wstring() + L"\"";
+        ShellExecuteW(nullptr, L"open", L"explorer.exe", log.c_str(), nullptr, SW_SHOWNORMAL);
+    }
+    return 0;
+}
+
+bool ShowWindow(std::string_view category, std::string_view details, bool missingFile) noexcept {
+    // Scripted runs have nobody to close it; NSMBW_CRASH_WINDOW=1 shows it to them anyway.
+    if (std::getenv("NSMBW_AUTO_PRESS_SELFTEST") != nullptr && std::getenv("NSMBW_CRASH_WINDOW") == nullptr) return false;
+    char reason[1024];
+    if (missingFile) {
+        std::snprintf(reason, sizeof(reason), "The game needed the screen file \"%s\", and it isn't in the game's files.%s",
+                      g_missingFile, g_haveMods ? " A mod has probably replaced the file that should contain it." : "");
+    } else if (category.empty() && details.empty()) {
+        std::snprintf(reason, sizeof(reason), "The cause isn't known. The log may show more.");
+    } else {
+        std::snprintf(reason, sizeof(reason), "%.*s%s%.*s\n\nThis is where it stopped; what led to it isn't known.",
+                      int(std::min<size_t>(category.size(), 200)), category.data(),
+                      category.empty() || details.empty() ? "" : ":\n", int(std::min<size_t>(details.size(), 600)),
+                      details.data());
+    }
+    std::snprintf(g_windowText, sizeof(g_windowText),
+                  "The game had to stop.\n\nWhat went wrong:\n%s\n\nWhere: %s\nMods: %s\n\n%s\n\n"
+                  "Show the log file? (Attach it if you report this.)",
+                  reason, SceneName(g_nsmbwCurrentSceneProfile), g_mods,
+                  g_haveMods ? "Try again with the mods off: hold Shift while starting the game and choose Mods..."
+                             : "If it happens again at the same place, please report it on the project's GitHub page.");
+    // On its own thread: a message box needs more stack than a guest fiber has, and the crashed thread
+    // may own the game window, which would then have to answer the box's messages.
+    if (const HANDLE thread = CreateThread(nullptr, 0, ShowWindowThread, nullptr, 0, nullptr)) {
+        WaitForSingleObject(thread, INFINITE);
+        CloseHandle(thread);
+    }
+    return true;
+}
+#endif
+
+}  // namespace
+
+void Report(std::string_view category, std::string_view details) noexcept {
+    if (g_reported.exchange(true)) return;
+    const bool missingFile = MissingFileJustNow();  // before the window: it waits for the player
+    PrintSummary(missingFile);
+#ifdef _WIN32
+    if (ShowWindow(category, details, missingFile)) {
+        PrintSummary(missingFile);  // again: other threads kept logging while the window was open
+    }
+#endif
+}
+
+void InstallHandlers() {
+    // An uncaught exception: keep its text for the window. The previous handler prints it and aborts.
+    static std::terminate_handler previousTerminate = nullptr;
+    previousTerminate = std::set_terminate(+[] {
+        if (const std::exception_ptr current = std::current_exception()) {
+            try {
+                std::rethrow_exception(current);
+            } catch (const std::exception& e) {
+                std::snprintf(g_exceptionText, sizeof(g_exceptionText), "%s", e.what());
+            } catch (...) {
+            }
+        }
+        if (previousTerminate != nullptr) previousTerminate();
+        std::abort();
+    });
+    std::signal(SIGABRT, +[](int) { Report("", g_exceptionText); });
+#ifdef _WIN32
+    // A native fault nobody handled. nsmbw_product.cpp's vectored handler also sees the faults the
+    // guest-memory handler then repairs, so it can't report. The previous filter still runs.
+    static LPTOP_LEVEL_EXCEPTION_FILTER previousFilter = nullptr;
+    previousFilter = SetUnhandledExceptionFilter(+[](EXCEPTION_POINTERS* info) -> LONG {
+        const DWORD code = info->ExceptionRecord->ExceptionCode;
+        // An uncaught C++ exception passes here first, as libunwind's own code ("GCC" | 0x20000000).
+        // Continuing returns to the throw, which then calls std::terminate (above), where its text is.
+        if ((code & 0x20FFFFFFu) == 0x20474343u &&
+            (info->ExceptionRecord->ExceptionFlags & EXCEPTION_NONCONTINUABLE) == 0) {
+            return EXCEPTION_CONTINUE_EXECUTION;
+        }
+        static char text[128];
+        std::snprintf(text, sizeof(text), "%s (Windows error 0x%08lX).",
+                      code == EXCEPTION_ACCESS_VIOLATION ? "The program used a memory address that isn't valid"
+                                                         : "The program itself failed",
+                      static_cast<unsigned long>(code));
+        Report("", text);
+        return previousFilter != nullptr ? previousFilter(info) : EXCEPTION_CONTINUE_SEARCH;
+    });
+#endif
+    // Test hook: crash on purpose 20 s after start, each way that does not go through the runtime's
+    // own fatal-error call.
+    if (const char* kind = std::getenv("NSMBW_DEBUG_CRASH")) {
+        std::thread([fault = std::string_view(kind) == "fault"] {
+            std::this_thread::sleep_for(std::chrono::seconds(20));
+            if (fault) *reinterpret_cast<volatile int*>(uintptr_t{16}) = 1;
+            throw std::runtime_error("NSMBW_DEBUG_CRASH test exception");
+        }).detach();
+    }
 }
 
 bool ConfirmModsWithSkippedCode() {
