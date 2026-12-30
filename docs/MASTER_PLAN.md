@@ -3229,7 +3229,8 @@ Contributed by HodgkinsStudios in PRs ral1009/NSMBWiicompiled#25-#33. The code, 
 | 8-3, GPU ms per second, three runs | 500, 512, 509 | 554, 546, 521 |
 
 - All four DLLs (PAL / USA, fast / compat) go from title to map to 1-1 and back with the right picture. Crash, disc and icon tests are in docs/issues.md 2026-12-30.
+- The zip (`9c9b646`), unpacked outside the repo: 6 minutes of title and demo levels on PAL and on USA, two players in 1-1 (PAL), four players in a Coin Battle course (USA). No crash.
 
 **What's next**
 - The Iris Xe laptop before publishing: about 6% more GPU work matters most there.
-- Not tested: PRs 40 and 41 in a real play session, a CPU without AVX2.
+- Not tested: a real play session, a CPU without AVX2, starting from RecompLauncher.
