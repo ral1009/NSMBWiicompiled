@@ -116,6 +116,12 @@ typedef struct AuroraTexturePatch {
   uint16_t height;
   const uint8_t* png;
   size_t pngSize;
+  // The part of the PNG to draw, in 1/65536 of its size (0,0 .. 65536,65536 = all of it). A width of 0
+  // means all of it too. With a part given, the texture is also enlarged enough to keep its detail.
+  uint32_t srcX;
+  uint32_t srcY;
+  uint32_t srcWidth;
+  uint32_t srcHeight;
 } AuroraTexturePatch;
 void aurora_set_texture_patches(uint64_t textureHash, uint32_t width, uint32_t height, uint32_t format,
                                 const AuroraTexturePatch* patches, size_t count);

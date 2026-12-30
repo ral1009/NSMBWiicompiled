@@ -1069,6 +1069,9 @@ struct PatchImage {
 struct TexturePatch {
   uint16_t x, y, width, height; // native texels
   std::shared_ptr<const PatchImage> image;
+  // The drawn part of the image, in its pixels. `keepDetail`: AuroraTexturePatch::srcWidth was set.
+  float srcX = 0, srcY = 0, srcWidth = 0, srcHeight = 0;
+  bool keepDetail = false;
 };
 
 struct PatchedTexture {
@@ -1122,7 +1125,16 @@ void set_patches(uint64_t hash, uint32_t width, uint32_t height, uint32_t format
   for (size_t i = 0; i < count; ++i) {
     const auto& p = patches[i];
     auto image = p.png != nullptr ? decode_patch_image(p.png, p.pngSize) : nullptr;
-    list.push_back({p.x, p.y, p.width, p.height, std::move(image)});
+    TexturePatch patch{p.x, p.y, p.width, p.height, std::move(image)};
+    if (patch.image) {
+      const float w = static_cast<float>(patch.image->width), h = static_cast<float>(patch.image->height);
+      patch.keepDetail = p.srcWidth != 0;
+      patch.srcX = patch.keepDetail ? p.srcX * w / 65536.0f : 0.0f;
+      patch.srcY = patch.keepDetail ? p.srcY * h / 65536.0f : 0.0f;
+      patch.srcWidth = patch.keepDetail ? p.srcWidth * w / 65536.0f : w;
+      patch.srcHeight = patch.keepDetail ? p.srcHeight * h / 65536.0f : h;
+    }
+    list.push_back(std::move(patch));
   }
   const auto key = make_patch_key(hash, width, height, format);
   if (list.empty()) {
@@ -1142,10 +1154,14 @@ void set_patches(uint64_t hash, uint32_t width, uint32_t height, uint32_t format
   s_revision.fetch_add(1, std::memory_order_release);
 }
 
-// Samples `image` bilinearly at (u, v) in [0,1]; colour is premultiplied by alpha.
-std::array<float, 4> sample_premultiplied(const PatchImage& image, float u, float v) noexcept {
-  const float fx = std::clamp(u * image.width - 0.5f, 0.0f, static_cast<float>(image.width - 1));
-  const float fy = std::clamp(v * image.height - 0.5f, 0.0f, static_cast<float>(image.height - 1));
+// Samples the patch's part of its image bilinearly at (u, v) in [0,1]; colour is premultiplied by
+// alpha. Clamped to that part, so a neighbouring icon on the same sheet never bleeds in.
+std::array<float, 4> sample_premultiplied(const TexturePatch& patch, float u, float v) noexcept {
+  const PatchImage& image = *patch.image;
+  const float fx = std::clamp(patch.srcX + u * patch.srcWidth - 0.5f, patch.srcX,
+                              std::max(patch.srcX, patch.srcX + patch.srcWidth - 1.0f));
+  const float fy = std::clamp(patch.srcY + v * patch.srcHeight - 0.5f, patch.srcY,
+                              std::max(patch.srcY, patch.srcY + patch.srcHeight - 1.0f));
   const uint32_t x0 = static_cast<uint32_t>(fx), y0 = static_cast<uint32_t>(fy);
   const uint32_t x1 = std::min(x0 + 1, image.width - 1), y1 = std::min(y0 + 1, image.height - 1);
   const float tx = fx - x0, ty = fy - y0;
@@ -1217,10 +1233,9 @@ void apply_patches(ConvertedTexture& base, uint32_t nativeWidth, uint32_t native
     if (!patch.image || patch.image->width == 0 || patch.image->height == 0) {
       continue;
     }
-    const auto& image = *patch.image;
     const float rw = static_cast<float>(rx1 - rx0), rh = static_cast<float>(ry1 - ry0);
-    const float fit = std::min(rw / image.width, rh / image.height);
-    const float dw = image.width * fit, dh = image.height * fit;
+    const float fit = std::min(rw / patch.srcWidth, rh / patch.srcHeight);
+    const float dw = patch.srcWidth * fit, dh = patch.srcHeight * fit;
     const float ox = rx0 + (rw - dw) * 0.5f, oy = ry0 + (rh - dh) * 0.5f;
     const int n = std::clamp(static_cast<int>(std::ceil(1.0f / fit)), 1, 8);
     for (uint32_t y = ry0; y < ry1; ++y) {
@@ -1239,7 +1254,7 @@ void apply_patches(ConvertedTexture& base, uint32_t nativeWidth, uint32_t native
             if (u < 0.0f || u > 1.0f || v < 0.0f || v > 1.0f) {
               continue; // outside the glyph: transparent
             }
-            const auto s = sample_premultiplied(image, u, v);
+            const auto s = sample_premultiplied(patch, u, v);
             for (int k = 0; k < 4; ++k) {
               c[k] += s[k] / static_cast<float>(n * n);
             }
@@ -1310,7 +1325,12 @@ PatchBuildResult build_patched_texture(const RuntimeTextureKey& key, const std::
       minSide = std::min<uint32_t>(minSide, std::min(p.width, p.height));
     }
     uint32_t factor = 1;
-    while (minSide * factor < 128 && std::max(base->width, base->height) * factor * 2 <= 2048) {
+    const auto losesDetail = [&] {
+      return std::any_of(patches.begin(), patches.end(), [&](const TexturePatch& p) {
+        return p.keepDetail && p.srcWidth > static_cast<float>(p.width * factor);
+      });
+    };
+    while ((minSide * factor < 128 || losesDetail()) && std::max(base->width, base->height) * factor * 2 <= 2048) {
       factor *= 2;
     }
     if (factor > 1) {

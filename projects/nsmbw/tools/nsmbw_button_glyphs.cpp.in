@@ -331,6 +331,36 @@ int ActiveStyle() {
     return g_choice - 1;
 }
 
+// Textures of the active Dolphin pack that are not in kIconTextures (nsmbw_custom_glyphs.h): what to
+// take back when the style changes.
+std::vector<const nsmbw_custom_glyphs::Texture*> g_appliedPackTextures;
+
+bool SameTexture(const IconTexture& icon, const nsmbw_custom_glyphs::Texture& texture) {
+    return icon.hash == texture.hash && icon.width == texture.width && icon.height == texture.height &&
+           icon.format == texture.format;
+}
+
+// A Dolphin pack's pictures replace whole textures. Except the picture font: that sheet also holds
+// the map icons (castle, mushroom house, ...), and taking all of it would undo an HD pack's
+// versions of those, so only its button characters are copied ('$' is HOME).
+std::vector<AuroraTexturePatch> PackTexturePatches(const nsmbw_custom_glyphs::Texture& texture) {
+    constexpr uint32_t kWhole = 65536;
+    const auto patch = [&](uint16_t x, uint16_t y, uint16_t width, uint16_t height) {
+        return AuroraTexturePatch{
+            .x = x, .y = y, .width = width, .height = height, .png = texture.png.data(), .pngSize = texture.png.size(),
+            .srcX = x * kWhole / texture.width, .srcY = y * kWhole / texture.height,
+            .srcWidth = width * kWhole / texture.width, .srcHeight = height * kWhole / texture.height,
+        };
+    };
+    if (!SameTexture(kPictureFont, texture)) return {patch(0, 0, texture.width, texture.height)};
+    std::vector<AuroraTexturePatch> cells;
+    for (char ch = '!'; ch <= '('; ++ch) {
+        const IconCell cell = FontCell(ch, 0);
+        cells.push_back(patch(cell.x, cell.y, cell.width, cell.height));
+    }
+    return cells;
+}
+
 // Rebuilds the patch list and hands it to aurora only when the resulting icons would change;
 // each hand-off flushes every resolved texture, so it must not happen per frame.
 void ApplyIfChanged() {
@@ -338,7 +368,9 @@ void ApplyIfChanged() {
     std::vector<AuroraTexturePatch> patches[std::size(kIconTextures)];
     std::string signature = g_styles[style].config;
     size_t total = 0;
-    if (!IsWii(style)) {
+    const auto* pack = g_styles[style].pack;
+    const bool dolphinPack = pack != nullptr && !pack->textures.empty();
+    if (!IsWii(style) && !dolphinPack) {
         signature += '@';
         signature += nsmbw_controls::ContextName(nsmbw_controls::CurrentContext());
         for (const auto& cell : kCells) {
@@ -364,6 +396,24 @@ void ApplyIfChanged() {
     }
     if (signature == g_appliedSignature) return;
     g_appliedSignature = signature;
+    for (const auto* texture : g_appliedPackTextures) {
+        aurora_set_texture_patches(texture->hash, texture->width, texture->height, texture->format, nullptr, 0);
+    }
+    g_appliedPackTextures.clear();
+    if (dolphinPack) {
+        for (const auto& texture : pack->textures) {
+            auto list = PackTexturePatches(texture);
+            total += list.size();
+            size_t t = 0;
+            while (t < std::size(kIconTextures) && !SameTexture(*kIconTextures[t], texture)) ++t;
+            if (t < std::size(kIconTextures)) {
+                patches[t] = std::move(list); // handed over below
+                continue;
+            }
+            aurora_set_texture_patches(texture.hash, texture.width, texture.height, texture.format, list.data(), list.size());
+            g_appliedPackTextures.push_back(&texture);
+        }
+    }
     for (size_t t = 0; t < std::size(kIconTextures); ++t) {
         const IconTexture& tex = *kIconTextures[t];
         aurora_set_texture_patches(tex.hash, tex.width, tex.height, tex.format, patches[t].data(), patches[t].size());

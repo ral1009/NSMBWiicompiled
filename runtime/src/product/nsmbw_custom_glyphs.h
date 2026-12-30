@@ -17,6 +17,15 @@ struct File {
                                 // key decoded images by this buffer's address
 };
 
+// A Dolphin texture-pack file, tex1_<width>x<height>_<hash>_<format>.png: a picture for one of the
+// game's own textures, fixed (it does not follow the player's bindings).
+struct Texture {
+    uint64_t hash = 0;
+    uint16_t width = 0, height = 0;
+    uint32_t format = 0;
+    std::vector<uint8_t> png;   // never freed or moved, as in File
+};
+
 struct Pack {
     std::string folder;                     // the config id is "custom:<folder>"
     std::string name;                       // shown in the menus
@@ -25,6 +34,7 @@ struct Pack {
     std::vector<std::string> forNames;      // ... or pads whose SDL name contains one of these (lower case)
     bool forKeyboard = false;               // ... or the keyboard
     std::vector<File> files;
+    std::vector<Texture> textures; // not empty: the game's icons come from these, not from `files`
 };
 
 // Every valid pack, sorted by folder name. Read from disk on the first call, never again.

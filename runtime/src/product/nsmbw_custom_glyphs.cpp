@@ -6,6 +6,10 @@
 //                              for  = <SDL pad types, comma-separated>, and/or keyboard
 //                              for_name = <text in the pad's SDL name, comma-separated>
 //
+// A folder with Dolphin texture files (tex1_<w>x<h>_<hash>_<format>.png, at any depth) works too
+// (GitHub issue 18): those replace the game's icon textures as they are, so the pictures stay the
+// same whatever the player's bindings.
+//
 // Packs are read once, at the first use, and their PNG bytes are never freed: aurora's patch-image
 // cache (texture_replacement.cpp s_patchImages) and the ImGui texture cache in
 // nsmbw_button_glyphs key decoded images by buffer address, so a freed buffer whose address was
@@ -33,6 +37,9 @@ namespace fs = std::filesystem;
 
 constexpr uintmax_t kMaxFileBytes = 1u << 20;
 constexpr uint32_t kMaxSide = 1024;
+// A Dolphin file can be a whole icon sheet drawn at 8x or more.
+constexpr uintmax_t kMaxTextureBytes = 16u << 20;
+constexpr uint32_t kMaxTextureSide = 4096;
 constexpr const char* kBases[] = {"xbox", "playstation", "switch", "keyboard"};
 
 std::string Lower(std::string s) {
@@ -131,6 +138,80 @@ void ReadIni(const fs::path& path, Pack& pack) {
     }
 }
 
+// Reads a file that must be a PNG of at most maxSide pixels; logs why when it can't be used.
+bool ReadPng(const fs::path& path, const std::string& label, uintmax_t maxBytes, uint32_t maxSide,
+             std::vector<uint8_t>& png) {
+    std::error_code ec;
+    const uintmax_t size = fs::file_size(path, ec);
+    if (ec || size == 0 || size > maxBytes) {
+        std::fprintf(stderr, "[glyphs] %s skipped: %s\n", label.c_str(),
+                     ec ? "unreadable" : size == 0 ? "empty" : "the file is too large");
+        return false;
+    }
+    png.resize(static_cast<size_t>(size));
+    std::ifstream in(path, std::ios::binary);
+    if (!in.read(reinterpret_cast<char*>(png.data()), static_cast<std::streamsize>(png.size()))) {
+        std::fprintf(stderr, "[glyphs] %s skipped: unreadable\n", label.c_str());
+        return false;
+    }
+    uint32_t width = 0, height = 0;
+    if (!PngSize(png, width, height)) {
+        std::fprintf(stderr, "[glyphs] %s skipped: not a PNG file\n", label.c_str());
+        return false;
+    }
+    if (width == 0 || height == 0 || width > maxSide || height > maxSide) {
+        std::fprintf(stderr, "[glyphs] %s skipped: %ux%u (at most %ux%u)\n", label.c_str(), width, height, maxSide, maxSide);
+        return false;
+    }
+    return true;
+}
+
+// tex1_<width>x<height>_<hash>_<format>. Names with more parts (mipmaps, a palette hash) are not
+// button icons and are left out.
+bool ParseTextureName(const std::string& stem, Texture& texture) {
+    unsigned width = 0, height = 0, format = 0;
+    unsigned long long hash = 0;
+    int end = 0;
+    if (std::sscanf(stem.c_str(), "tex1_%ux%u_%16llx_%u%n", &width, &height, &hash, &format, &end) != 4 ||
+        static_cast<size_t>(end) != stem.size() || width == 0 || height == 0 || width > 1024 || height > 1024) {
+        return false;
+    }
+    texture.hash = hash;
+    texture.width = static_cast<uint16_t>(width);
+    texture.height = static_cast<uint16_t>(height);
+    texture.format = format;
+    return true;
+}
+
+// Dolphin packs keep their files several folders deep (<ID>\Load\Textures\<ID>\), so the whole
+// pack folder is searched. The file count is capped in case someone drops a full HD pack here.
+void LoadTextures(const fs::path& dir, Pack& pack) {
+    constexpr size_t kMaxTextures = 256;
+    std::error_code ec;
+    std::vector<fs::path> files;
+    for (fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end;
+         it.increment(ec)) {
+        std::error_code fileEc;
+        const std::string name = Lower(it->path().filename().string());
+        if (name.rfind("tex1_", 0) == 0 && name.ends_with(".png") && it->is_regular_file(fileEc)) files.push_back(it->path());
+    }
+    if (files.size() > kMaxTextures) {
+        std::fprintf(stderr, "[glyphs] %s: %zu textures is not a button-icon pack; install it as an HD texture pack\n",
+                     pack.folder.c_str(), files.size());
+        return;
+    }
+    std::sort(files.begin(), files.end());
+    for (const fs::path& path : files) {
+        const std::string label = pack.folder + "/" + path.filename().string();
+        Texture texture;
+        if (!ParseTextureName(Lower(path.stem().string()), texture)) {
+            std::fprintf(stderr, "[glyphs] %s skipped: not a tex1_<width>x<height>_<hash>_<format> name\n", label.c_str());
+            continue;
+        }
+        if (ReadPng(path, label, kMaxTextureBytes, kMaxTextureSide, texture.png)) pack.textures.push_back(std::move(texture));
+    }
+}
+
 bool LoadPack(const fs::path& dir, Pack& pack) {
     pack.folder = dir.filename().string();
     pack.name = pack.folder;
@@ -138,38 +219,19 @@ bool LoadPack(const fs::path& dir, Pack& pack) {
     std::error_code ec;
     std::vector<fs::path> files;
     for (const auto& entry : fs::directory_iterator(dir, ec)) {
-        if (entry.is_regular_file(ec) && Lower(entry.path().extension().string()) == ".png") files.push_back(entry.path());
+        const std::string name = Lower(entry.path().filename().string());
+        if (entry.is_regular_file(ec) && name.ends_with(".png") && name.rfind("tex1_", 0) != 0) files.push_back(entry.path());
     }
     std::sort(files.begin(), files.end());
     for (const fs::path& path : files) {
-        const std::string fileName = path.filename().string();
-        const uintmax_t size = fs::file_size(path, ec);
-        if (ec || size == 0 || size > kMaxFileBytes) {
-            std::fprintf(stderr, "[glyphs] %s/%s skipped: %s\n", pack.folder.c_str(), fileName.c_str(),
-                         ec ? "unreadable" : size == 0 ? "empty" : "larger than 1 MiB");
-            continue;
-        }
         File file;
         file.control = Lower(path.stem().string());
-        file.png.resize(static_cast<size_t>(size));
-        std::ifstream in(path, std::ios::binary);
-        if (!in.read(reinterpret_cast<char*>(file.png.data()), static_cast<std::streamsize>(file.png.size()))) {
-            std::fprintf(stderr, "[glyphs] %s/%s skipped: unreadable\n", pack.folder.c_str(), fileName.c_str());
-            continue;
+        if (ReadPng(path, pack.folder + "/" + path.filename().string(), kMaxFileBytes, kMaxSide, file.png)) {
+            pack.files.push_back(std::move(file));
         }
-        uint32_t width = 0, height = 0;
-        if (!PngSize(file.png, width, height)) {
-            std::fprintf(stderr, "[glyphs] %s/%s skipped: not a PNG file\n", pack.folder.c_str(), fileName.c_str());
-            continue;
-        }
-        if (width == 0 || height == 0 || width > kMaxSide || height > kMaxSide) {
-            std::fprintf(stderr, "[glyphs] %s/%s skipped: %ux%u (at most 1024x1024)\n", pack.folder.c_str(),
-                         fileName.c_str(), width, height);
-            continue;
-        }
-        pack.files.push_back(std::move(file));
     }
-    return !pack.files.empty();
+    LoadTextures(dir, pack);
+    return !pack.files.empty() || !pack.textures.empty();
 }
 
 std::vector<Pack> LoadAll() {
@@ -180,7 +242,12 @@ std::vector<Pack> LoadAll() {
     fs::create_directories(root, ec);
     std::vector<fs::path> dirs;
     for (const auto& entry : fs::directory_iterator(root, ec)) {
-        if (entry.is_directory(ec)) dirs.push_back(entry.path());
+        if (entry.is_directory(ec)) {
+            dirs.push_back(entry.path());
+        } else if (Lower(entry.path().extension().string()) == ".png") {
+            std::fprintf(stderr, "[glyphs] %s is not in a folder: put a pack's files in glyphs\\<pack name>\\\n",
+                         entry.path().filename().string().c_str());
+        }
     }
     std::sort(dirs.begin(), dirs.end());
     for (const fs::path& dir : dirs) {
@@ -189,8 +256,8 @@ std::vector<Pack> LoadAll() {
             std::fprintf(stderr, "[glyphs] %s: no usable .png files, not offered\n", pack.folder.c_str());
             continue;
         }
-        std::fprintf(stderr, "[glyphs] pack '%s' (%s): %zu icons, base %s\n", pack.name.c_str(), pack.folder.c_str(),
-                     pack.files.size(), pack.base.c_str());
+        std::fprintf(stderr, "[glyphs] pack '%s' (%s): %zu icons, %zu Dolphin textures, base %s\n", pack.name.c_str(),
+                     pack.folder.c_str(), pack.files.size(), pack.textures.size(), pack.base.c_str());
         packs.push_back(std::move(pack)); // moving a vector keeps its buffer, so the png addresses hold
     }
     return packs;
