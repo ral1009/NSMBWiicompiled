@@ -55,6 +55,26 @@ const wchar_t* RegionName(char regionLetter) {
 
 std::wstring Widen(std::string_view s) { return std::wstring(s.begin(), s.end()); }
 
+fs::path ExeDir() { return RuntimeConfigFile::ExecutableDirectory().value_or(fs::current_path()); }
+
+bool HasVersionDll(const NsmbwDiscRevision& version) {
+    const fs::path dir = ExeDir();
+    const std::wstring stem = L"NSMBWCompiled-" + Widen(version.tag);
+    std::error_code ec;
+    return fs::is_regular_file(dir / (stem + L".dll"), ec) ||
+           fs::is_regular_file(dir / (stem + L"-compat.dll"), ec);
+}
+
+std::wstring AvailableVersionsText() {
+    std::wstring supported;
+    for (const auto& version : kNsmbwDiscRevisions) {
+        if (!HasVersionDll(version)) continue;
+        supported += (supported.empty() ? L"" : L", ") + Widen(version.id) + L" revision " +
+                     std::to_wstring(version.revision);
+    }
+    return supported;
+}
+
 bool IsExtractedDisc(const fs::path& p) {
     std::error_code ec;
     return !p.empty() && fs::is_directory(p / "files", ec) && fs::is_regular_file(p / "sys" / "fst.bin", ec);
@@ -76,19 +96,21 @@ DiscStatus CheckDisc(const fs::path& root) {
     if (id.compare(0, 3, "SMN") != 0) {
         return {nullptr, L"This is not New Super Mario Bros. Wii (game ID " + Widen(id) + L")."};
     }
-    if (const auto* version = FindNsmbwDiscRevision(header)) return {version, Widen(version->label)};
-    std::wstring supported;
-    for (const auto& version : kNsmbwDiscRevisions) {
-        supported += (supported.empty() ? L"" : L", ") + Widen(version.id) + L" revision " +
-                     std::to_wstring(version.revision);
+    // Recognizing a revision in kNsmbwDiscRevisions only means source support exists; verify that
+    // this package actually ships its game DLL (matching CheckLinuxDisc on Linux).
+    if (const auto* version = FindNsmbwDiscRevision(header)) {
+        if (HasVersionDll(*version)) return {version, Widen(version->label)};
+    }
+    const std::wstring supported = AvailableVersionsText();
+    if (supported.empty()) {
+        return {nullptr,
+                L"No game DLLs (NSMBWCompiled-*.dll) were found next to NSMBWCompiled.exe. Re-extract the whole zip."};
     }
     return {nullptr, L"This disc (" + Widen(id) + L" revision " + std::to_wstring(revision) + L", " + RegionName(id[3]) +
-                         L") is not supported yet. Supported: " + supported + L"."};
+                         L") is not supported by this build. Supported: " + supported + L"."};
 }
 
 // ---- Files and Config.toml -----------------------------------------------------------------------
-
-fs::path ExeDir() { return RuntimeConfigFile::ExecutableDirectory().value_or(fs::current_path()); }
 
 // The game's NsmbwDataDir() (nsmbw_product.cpp): nsmbw_data next to the exe.
 fs::path TexturePackDir() { return ExeDir() / "nsmbw_data" / "texture_replacements" / "SMN"; }
