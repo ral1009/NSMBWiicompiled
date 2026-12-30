@@ -18,6 +18,7 @@
 #include "settings_overlay.h"
 #include "nsmbw_button_glyphs.h"
 #include "nsmbw_controls.h"
+#include "nsmbw_crash_summary.h"
 #include "nsmbw_layout_patch.h"
 #include "nsmbw_options_menu.h"
 #include <cstring>
@@ -1075,6 +1076,11 @@ int NsmbwGameMain() {
 #endif
     }
 #endif
+    // Uncaught exceptions end here (abort); the summary goes after the message abort's caller printed.
+    std::signal(SIGABRT, +[](int) {
+        nsmbw_crash_summary::Print();
+        std::fflush(nullptr);
+    });
     if (AURORA_ENV("NSMBW_UNBUFFERED_LOG") != nullptr) {
         std::setvbuf(stdout, nullptr, _IONBF, 0);
         std::setvbuf(stderr, nullptr, _IONBF, 0);
@@ -1082,7 +1088,6 @@ int NsmbwGameMain() {
         static char outBuffer[1 << 16], errBuffer[1 << 16];
         std::setvbuf(stdout, outBuffer, _IOFBF, sizeof(outBuffer));
         std::setvbuf(stderr, errBuffer, _IOFBF, sizeof(errBuffer));
-        std::signal(SIGABRT, +[](int) { std::fflush(nullptr); });
         std::thread([] {
             for (;;) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(250));
@@ -1103,6 +1108,13 @@ int NsmbwGameMain() {
     }
 #if defined(_WIN32)
     ::AddVectoredExceptionHandler(1, DiagVectoredExceptionHandler);
+    // A native fault nobody handled. The vectored handler above also sees faults the guest-memory
+    // handler then repairs, so the summary can't be printed there. The previous filter still runs.
+    static LPTOP_LEVEL_EXCEPTION_FILTER previousFilter = nullptr;
+    previousFilter = ::SetUnhandledExceptionFilter(+[](EXCEPTION_POINTERS* info) -> LONG {
+        nsmbw_crash_summary::Print();
+        return previousFilter != nullptr ? previousFilter(info) : EXCEPTION_CONTINUE_SEARCH;
+    });
 #else
     RuntimeSignals::InstallMemoryFaultHandler(&GuestFlat::HandleAccessViolation);
 #endif
@@ -1145,6 +1157,8 @@ int NsmbwGameMain() {
     // Riivolution <memory> patches that write data (2026-11-30): after the DOL's data is in RAM
     // and before the guest runs, as Riivolution does on a Wii. Writes to code are skipped.
     RuntimeRiivolution::ApplyMemoryPatches();
+    nsmbw_crash_summary::Prepare();
+    if (!nsmbw_crash_summary::ConfirmModsWithSkippedCode()) std::exit(0);
 
     // NSMBW's own boot sequence draws its Wii Remote strap warning as its first real content -
     // MKW's black "WiiCompiled" title card (meant to cover the brief gap before guest rendering

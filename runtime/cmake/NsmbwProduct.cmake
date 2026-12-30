@@ -470,9 +470,13 @@ if(MKW_BUILD_NSMBW)
     # The release version, set only here. It goes into the exe's version resource (further down),
     # the launcher's update check compares it with the newest GitHub release tag v<version>
     # (nsmbw_launcher_update.cpp), and package_nsmbw.ps1 reads this line to name the zip.
-    set(NSMBW_VERSION_DOT "0.4.0")
+    set(NSMBW_VERSION_DOT "0.4.1")
     string(REPLACE "." "," NSMBW_VERSION_COMMA "${NSMBW_VERSION_DOT},0")
     target_compile_definitions(NSMBWCompiled PRIVATE NSMBW_VERSION="${NSMBW_VERSION_DOT}")
+    # The crash log's last lines name the version and game (only that file, so a version bump
+    # recompiles one source).
+    set_source_files_properties("${MKW_RUNTIME_SOURCE_DIR}/src/product/nsmbw_crash_summary.cpp" PROPERTIES
+        COMPILE_DEFINITIONS "NSMBW_VERSION=\"${NSMBW_VERSION_DOT}\";NSMBW_GAME_TAG=\"${NSMBW_GAME_VERSION}\"")
     target_link_libraries(NSMBWCompiled PRIVATE mkw::toml11 mkw::pugixml)  # pugixml: the mod menu reads Riivolution XML
     if(WIN32)
         # Common-controls v6 manifest: themed buttons and group boxes in the setup window instead of

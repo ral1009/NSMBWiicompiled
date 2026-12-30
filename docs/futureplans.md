@@ -32,6 +32,8 @@ Ranked by plausibility (how sure we are it can be done with the code we have), t
 | 20 | Practice tools: instant restart, game-frame level timer, death counter, input display (section 7d) | Built 2026-11-30 except the input display: death counter, level timer (stops at the goal pole), Restart course (F10 > Gameplay) | Death counter and timer restyled into the HUD 2026-12-02, plus Show coins / Star Coins / score. Corner stacking and 21:9 fixed 2026-12-17; HUD switches live 2026-12-18. Left: castle/boss end, input display, co-op check, 4:3 (HUD drawn larger there) | later (0.4.0) |
 | 22 | Mouse in the game's own menus (section 7f) | Medium: the game never reads the Wii Remote pointer, but every menu moves one shared cursor (`dSelectCursor_c`) onto a layout pane, so a mouse can drive menus through their own inputs | Medium engine + a pane table per menu (~25 menus) | later (0.4.0) |
 | 23 | Custom controller glyphs from a user folder (section 7g) | Built 2026-12-19 (`nsmbw_custom_glyphs.cpp`): packs in `<user data>\glyphs\`, per-control fallback, Auto by pad type. Checked with a test pack by script; no real GameCube pad or keyboard-pack screenshot yet | - | later (0.4.0) |
+| 24a | Dolphin texture packs as button-icon packs (section 7h) | Small to medium; same texture hashes we already patch, icons can't follow bindings | - | next |
+| 25 | Survival battle mode in the style of Super Mario Bros. 35, solo against simulated opponents (section 7i) | Medium: creating actors, kill credit, clock and course start are all known functions; whether an enemy the course did not load can be spawned is the main unknown | Large; a small spawn test decides it. Online: very large, separate | later |
 | 21 | Camera zoom-out, experimental (section 7d) | Medium: the ultrawide view-width and tile-column constants exist; exposes level edges and pop-in | Medium | after 21:9 ships |
 
 ### What the repo investigation found
@@ -427,6 +429,64 @@ for  = gamecube        ; optional: SDL pad types this set is used for under "Aut
 **Status (2026-12-19):** (a)-(f) built. `glyphs.ini` also takes `for_name` (part of the pad's SDL name, for pads SDL has no type for, e.g. 8BitDo, Steam Deck). Checked in `build_nsmbw\portable_glyphs` with `make_test_glyph_pack.py`: built-in Xbox and keyboard signatures identical before/after the refactor; `custom:testpad` pinned by env and set in Config.toml; Auto picked `testkeys` through `for = keyboard`; title shows the 512x512 `east.png` in "Press 2"; F10 shows the pack's icons with LB/RB from the Xbox base; corrupt and 2000x16 files skipped, unknown name logged. **Not checked:** `for = gamecube` with a real pad, a keyboard pack on screen, the shake bubble with a pack, a pack name with characters the menu font lacks.
 
 **Check first:** whether pads that report paddles or `misc1` / `touchpad` ever produce a prompt (they have no glyph in any set today, so the cell keeps the Wii icon); whether a pack should be able to cover them.
+
+### 7h. Dolphin texture packs as button-icon packs (planned 2026-12-22, for the release after 0.4.0; nothing built)
+
+**Why:** the developer dropped a Dolphin "Switch UI" pack into `glyphs\` (`nsmb_switch_ui\SMNP01\Load\Textures\SMN\tex1_*.png`) and nothing happened: the loader reads only `<control>.png` files directly inside a pack's folder.
+
+**What fits already (read in source, not run):** a Dolphin file name (`tex1_<w>x<h>_<hash>_<format>.png`) is the same identity `aurora_set_texture_patches` takes. The pack's picture-font sheet (`7b53229a3b86fede`), "2" icon, d-pad and shake frames are all in `kIconTextures`; its other files are more 80x76 frames and one 384x220 picture we have no table entry for, and need none.
+
+**Steps:**
+- (a) Loader: a pack folder with no `<control>.png` files is searched in its subfolders for `tex1_*.png`; parse size, hash and format from the name.
+- (b) Each file except the picture-font sheet becomes one whole-texture patch. In this style, don't clear the bubble arrow or replace the shake frames with a glyph.
+- (c) The sheet also holds map icons (castle, mushroom house, ...), so copy only its button cells (`FontCell` positions, HOME included), or an HD pack's map icons would be lost. `AuroraTexturePatch` needs a source rectangle for that (`texture_replacement.cpp`).
+- (d) List it in Button prompts like any pack. Our own menus ask for controls by name, so they fall back to the pack's `base` set.
+- (e) Log a line for loose PNGs in `glyphs\` and for packs whose files sit too deep: today the first is silent.
+
+**Limit:** the art is fixed per Wii button and can't follow bindings. In this pack A shows A, B and 1 show Y, 2 shows B, and there is no X. Possible later: `glyphs.ini` lines saying which control each picture stands for.
+
+**Test:** that pack on the map, in a course message and the shake bubble, HD pack on and off. Workaround until then (untested): its PNGs in `nsmbw_data\texture_replacements\SMN` with Button prompts on "Wii Remote (original)".
+
+### 7i. Survival battle mode, in the style of Super Mario Bros. 35 (planned 2026-12-30; nothing built)
+
+**The idea:** play courses back to back on one clock that never resets. Defeating an enemy adds time and sends that enemy to an opponent; theirs arrive in your course. Last one with time and a life left wins. Opponents are simulated first; real ones over the network are a separate, later project.
+
+**Why it does not need section 9's online work:** co-op netplay needs every PC to run the same game in lockstep. Here each player runs their own game and only small events cross over ("Goomba sent to player 12", "player 7 is out"). No determinism check, no rollback.
+
+**What the code already gives us (read in the decomp and our sources 2026-12-30, nothing run; PAL addresses):**
+
+| Piece | Where | Notes |
+|---|---|---|
+| Create an actor | `dActor_c::construct` (0x80064610) | Takes profile, parameters, position, rotation, layer. Translated already |
+| The course's own spawner | `dActorCreateMng_c::mapActorSpawn` (0x80068DE0) | Also sets the area number, spawn flags, event data and visible size on the new actor. It writes through the spawn-flags pointer, so a caller must pass a real guest byte |
+| Per-enemy spawn data | `dActorData_c::l_actor_data_tbl` (0x8030A340) | Profile, offsets and size for every map actor |
+| Kill credit | `dMultiMng_c::incEnemyDown` (0x800CEB10) | Called with the player number by `dEn_c::setNicePoint_Death` and by Yoshi swallowing (`dActor_c::setEatGlupDown`). It does not get the enemy, so which enemy died must be read in the callers. No inlined copy found in the DOL's translated functions; RELs not checked |
+| Clock | `dStageTimer_c::mTimeValue` (instance 0x8042A350, +4) | 4096 per displayed unit; `nsmbw_unlimited_time.cpp` already overrides its countdown |
+| Start any course | `dInfo_c::startGame` (0x800BB7D0) with a `StartGameInfo_s` | `nsmbw_practice.cpp` calls it for Restart, with the same course |
+| Ground and wall queries | `dBc_c::checkGround`, `checkWall` (0x800757B0, 0x80075FD0) | For choosing a safe spawn position |
+
+**Main risk: enemies the course did not load.** Archives are loaded through `dRes_c`, and I expect each course loads only those its own enemies need (course block 8 looks like that list; from memory of level-editor documentation, the decomp leaves it unnamed). An enemy created without its archive would probably crash or be invisible. Unknown: how much heap is free in a big course for extra archives. Stage 1 answers this before anything else is built.
+
+**Stages (each testable alone; stop after 1 if it fails):**
+
+1. **Spawn test, no mode.** Test-only env var in the style of `NSMBW_DEBUG_P1_POWERUP`.
+   - (a) Create one Goomba in 1-1 near player 1, on the game thread. Done when a screenshot shows it walking, it can be stomped, and leaving the course does not crash.
+   - (b) Create an enemy 1-1 does not contain, and log what happens to its archive lookup.
+   - (c) If (b) fails, find the course's resource list and add archives to it at course load; log free heap before and after in the largest courses.
+   - (d) Create 10, then 20 at once: frame time and heap.
+   - **Decision:** any enemy, a fixed set of extra archives, or only enemies the current course already has. All three are playable; the last has the least variety.
+2. **Kill events.** Log every kill with enemy profile, player and position. Check stomp, spin, shell, fireball, ice, star, Yoshi and POW block, and that no kill counts twice. Enemies that fall in a pit give nothing.
+3. **One clock and course chaining.** Carry the clock over at each course start, add time per kill, and at the goal start the next course from a list instead of returning to the map. Death: the run ends in the first version. Open: the goal tally pays the clock out as score, so save the value before it and put it back.
+   - **The save must not change.** A run has to leave coins, lives, star coins and course-clear flags as they were. `nsmbw_practice.cpp` copies and restores the slot in memory for Restart; the mode needs the same around the whole run, plus a block on saving during it.
+4. **Simulated opponents.** 34 entries, each a timer with random kills, sends and an elimination time that shortens as the run goes on. Not real games. Incoming enemies wait in a queue: at most a few alive at once, placed just off screen ahead of the player, on ground, not in a wall, never during a pipe, door, goal or power-up change. Playable as a complete solo mode at this point.
+5. **The rest of the rules.** Targeting (random, most coins, lowest time, attackers), the coin-paid item roulette, an opponents-left counter and a results screen. Drawn like the death counter and level timer; text through `nsmbw_menu_text::T`. Started from F10 or the title menu (undecided).
+6. **Online (separate project, only if 1-5 are fun).** Each PC runs its own game; a small self-hosted server holds the lobby and passes events. Start with a private lobby for friends. Needs: a protocol version check, handling for lost connections, and a decision on cheating (every client is trusted, so public matchmaking is not a goal). The runtime's socket code (`runtime/src/hle/net/`) emulates the Wii's network calls; whether any of it is useful here is not checked. Server cost and moderation are ongoing work, not a one-time build.
+
+**Course list:** start with a few short World 1 courses that have a goal pole. Leave out castles, towers, airships and autoscrollers until the rest works, because they end or move differently.
+
+**Limits:** single player only at first. PAL and USA both need it, so all addresses go through `NSMBW_VA`. It needs its own name and art: the original's name and logo are Nintendo's.
+
+**Test:** scripted presses (`NSMBW_TEST_INPUT`) for stages 1-3 in a portable copy with its own save, never the real one; compare the save file before and after a run byte for byte. Stages 4-5 need the developer to play them: whether the pace is fun cannot be scripted.
 
 ## 8. Performance and known issues to investigate
 

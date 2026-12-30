@@ -3136,3 +3136,43 @@ Contributed by HodgkinsStudios in PRs ral1009/NSMBWiicompiled#25-#33. The code, 
 **What's next**
 - Not checked: a castle, an airship, Bowser's castle (animation 5), a tower in multiplayer.
 
+## 2026-12-22 — 0.4.0 reports: unsupported discs accepted (fixed), one USA crash (open)
+
+**What I did**
+- GitHub issue 36 ("missing file"): the screenshot names `NSMBWCompiled-E2.dll`, the USA revision 2 build, which the release doesn't include. The published zip is complete (its SHA-256 matches the local package). Setup accepted the disc because the shared version list now also holds the experimental versions. It now accepts those only when their DLL is in the folder (issues.md 2026-12-22).
+- GitHub issue 37 (USA, crash after 267 s): read only. The world map was loading and a colour animation it asked for was not found (null resource); the game then called a function on the missing object. Which map object is unknown: the report's stack is cut off (issues.md, open items).
+
+**What broke**
+- Nothing in the fix. The 0.4.0 package tests used only the two supported discs, so an unsupported disc was never tried.
+
+**What I learned**
+- "The launcher knows this version" and "this download can play it" are different questions; one list was answering both.
+- In 0.4.0 the missing-DLL error comes before the update prompt, so a player stuck on it is never offered the fix by the updater. They have to download it by hand.
+
+**Evidence**
+- 18 launcher runs in portable folders with made-up disc headers and a stub game DLL, 9 s in total; results in the issues.md entry.
+
+**What's next**
+- Release the fix (0.4.1). Not tested: a real revision 2 disc, the setup window on screen.
+- Issue 37 needs the full `NSMBWCompiled.log` and what the player was doing.
+
+## 2026-12-30 — 0.4.0 reports read: a mod crash, a damaged-register crash, three pull requests
+
+**What I did**
+- GitHub issue 42 (and probably 37, same PC): the full log shows the mod New Horizons, which replaces layouts and changes game code. The course-clear layout it wanted, `corseClear_EngUS_00`, was not found, and the game used the missing layout (issues.md, open items).
+- GitHub issue 47: the title crashes at every start for one player. Two of the game's registers were half overwritten in host memory. Cause unknown.
+- GitHub issue 46 is issue 36 again (USA revision 2); the fix is in the working tree, not released.
+- Read the diffs of pull requests 39, 40 and 41. Not built or run.
+
+**What broke**
+- The 2026-12-22 reading of issue 37 could not see the mod: RecompLauncher's report holds only the end of the log, and the mod is named at the start.
+
+**What I learned**
+- A register that is half right is a clue: game code writes whole registers, so a half-changed one means something outside the game's code wrote over it.
+
+**Evidence**
+- 0.4.0 PAL release in two clean portable copies, 60 s each, snow and grass titles: three title loads each, no crash.
+
+**What's next**
+- Release the disc fix. Warn about mods whose code patches are skipped. Name active mods and skipped code patches at the end of a crash log.
+- Issue 47 needs a second log from the player.
