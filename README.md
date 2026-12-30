@@ -105,7 +105,7 @@ Dolphin texture packs for NSMBW work without changes. Install one during setup, 
 - Mouse buttons (left, right, middle and the two side buttons) can be bound like keys: pick a keyboard slot in Options > Input and click.
 - Buttons are bound separately for levels, the world map and menus, so jump and confirm can sit on different buttons. A binding can also be a combination: hold the buttons together when binding.
 - On-screen button prompts show the buttons you actually press, for the controller you last used.
-- **Your own button icons.** Put a folder of PNGs in the `glyphs` folder next to your `Config.toml` and pick it in **Options → Input → Button prompts**. Icons you don't make come from a built-in set, so one file is enough. File names and settings are in `PLAYING.txt`.
+- **Your own button icons.** Put a folder of PNGs in the `glyphs` folder next to your `Config.toml` and pick it in **Options → Input → Button prompts**. Icons you don't make come from a built-in set, so one file is enough. File names and settings are in `PLAYING.txt`. Dolphin texture packs with button icons work too: put the pack's folder in `glyphs`. Their pictures are fixed, so they don't follow your button bindings.
 - **Mouse in menus.** Point at a button in the game's own menus to select it, click to press it, right-click to go back; the wheel moves through lists. It works in file select (Free Mode and Coin Battle included), the player count, the Free Mode / Coin Battle course list and its page arrows, the hint-movie list, the world-map menu, Items, the pause menu and yes / no windows. On Select World, click the island in front to pick it and click left or right of it (or turn the wheel) to turn the ring. It moves the game's own cursor, so sounds and animations are the game's.
 - Each connected gamepad is a player, up to four, and the keyboard is player 1. Other players can share the keyboard too: set their controller to Keyboard and give them keys of their own.
 
@@ -167,7 +167,8 @@ Later:
 - Android and Mac
 
 ## Known issues
-- **Brief stutters the first time you see a new area.** The game ships with about 2,000 prepared shaders collected from playing through the worlds, but not every area is covered yet; anything missing is compiled on first visit, saved, and does not stutter again.
+- **Riivolution mods that change the game's code don't fully work.** Their files and data load, but code patches can't take effect here, so such a mod may crash. The game warns you before starting with one.
+- **Brief stutters the first time you see a new area.** The game ships with about 600 prepared shaders collected from playing through the worlds, but not every area is covered yet; anything missing is compiled on first visit, saved, and does not stutter again.
 - **21:9 is experimental.** It shows more of each level and of the world map, with the HUD at the screen edges and the world unstretched. Rooms narrower than the 21:9 view (most bonus rooms and some pipe rooms) are zoomed in so their walls reach the screen edges; the camera scrolls up and down in them, so a little of the ceiling is off screen until you climb. Aspect ratio changes apply after a restart. 16:10 is not supported (it uses 16:9 with thin bars); 4:3 is the game's own mode, with black bars above and below.
 - **5K and 6K are not available with frame interpolation on**, because they ran badly on the hardware tested.
 - **No Wii Remote support.** Use a keyboard or gamepad.
@@ -199,7 +200,7 @@ Lower the resolution first. On an Intel Iris Xe laptop (measured before the pres
 Run the Windows version through Proton or Wine; it uses Vulkan there by default. It has not been tested on a Steam Deck. An experimental native Linux launcher and AppImage can be built from source ([docs/BUILDING.md](docs/BUILDING.md#native-linux--appimage-experimental)); RivierGrullon got it to the title, world map and level 1-1 on Bazzite with the USA disc, and LeRatierBretonnien got a PAL rev 1 build to a level. No Linux release is shipped yet, and the compatibility build and the Steam Deck are still untested.
 
 #### Something broke. Where is the log?
-`nsmbw_data\NSMBWCompiled.log` next to the game. Include it if you [open an issue](https://github.com/ral1009/NSMBWiicompiled/issues).
+When the game crashes, a window says what went wrong and can show you the log: `nsmbw_data\NSMBWCompiled.log` next to the game. Include it if you [open an issue](https://github.com/ral1009/NSMBWiicompiled/issues).
 
 ## Building from source
 You don't need to build anything to play. To build the port yourself or work on it, see [docs/BUILDING.md](docs/BUILDING.md).

@@ -1362,8 +1362,8 @@ the affected translations and shard manifest. Both map to the same USA addresses
 
 - **Symptom:** 0.4.0 with a USA revision 2 disc: every start ends in "The game file ...NSMBWCompiled-E2.dll is missing. Re-extract the whole zip." The file was never in the zip, so re-extracting can't help.
 - **Root cause:** the launcher's list of accepted discs (`runtime/include/nsmbw_disc_revision.h`) gained six experimental versions with PRs #28-#33, and `CheckDisc` accepted anything in the list. The release zip only has the P1 and E1 DLLs. 0.3.1 listed only those two and refused the rest with a clear message.
-- **Fix:** `CheckDisc` (`runtime/src/product/nsmbw_launcher_setup.cpp`) accepts an experimental version only when its DLL (fast or compat) is next to the exe, and its "Supported:" text lists only playable versions. P1 and E1 (`inRelease`) stay accepted without their DLL, where "re-extract" is the right advice. A bad disc saved by 0.4.0 now reopens setup. `--prepare` uses the same check. The Linux launcher already required the matching library.
-- **Verified:** release launcher in portable folders, with made-up disc headers and a stub game DLL. P1 / E1 start; P2, E2, J1, J2, K, W are refused and not saved; E2 is accepted with an E2 or E2-compat DLL; the 0.4.0 launcher reproduces the report, and its saved disc is refused by the new one. Not run: a real revision 2 disc, the setup window on screen.
+- **Fix:** Tacitts' pull request 39: `CheckDisc` (`runtime/src/product/nsmbw_launcher_setup.cpp`) accepts a version only when its DLL (fast or compat) is next to the exe, and lists only those as supported. With no game DLL at all it says to re-extract the zip. The Linux launcher already did this. (Our own fix of 2026-12-22 used the same rule and was dropped for the pull request.)
+- **Verified:** portable folders with stub game DLLs and made-up disc headers. The 0.4.0 launcher accepts USA rev 2, PAL rev 2 and Japan rev 1 and ends in the "missing" error; the 0.4.1 launcher, given the same saved config, refuses each one and names the two supported discs. PAL and USA rev 1 start (every 0.4.1 test run). Not run: a real revision 2 disc, the setup window on screen.
 - **Scope:** General (any launcher whose list of known versions is wider than what it ships).
 
 ## 2026-12-24 - CI fails at "dotnet restore" on every pull request (NU1903, YamlDotNet)
@@ -1379,6 +1379,22 @@ the affected translations and shard manifest. Both map to the same USA addresses
 - **Root cause:** (1) it deleted pipelines unused for 60 s once more than 640 were loaded, but `cached_pipeline_state` (`command_processor.cpp`) keeps a pipeline's reference and never asks for it again, so its draws would be skipped for the rest of the session (or abort with `skip_unready_pipelines` off). (2) It compiled 384 recipes first and the rest only if fewer than half of those were already cached. Closing the game in between left the rest uncompiled for good.
 - **Fix:** both mechanisms removed (`aurora-main/lib/gfx/pipeline_cache.cpp`). PR 41 cuts the recipes from 1,954 to 582, so all are compiled at boot and stay loaded. Kept from PR 40: fewer compile threads, shader modules freed after the prewarm. Verified: killed 2.5 s into a first launch, the next start compiled all 585. (1) is fixed by construction (nothing erases a live pipeline); no long session was run.
 - **Scope:** General.
+
+## 2026-12-30 - A mod that lacks a screen file, or changes game code, crashed the game with no explanation (GitHub issue 42)
+
+- **Symptom:** the game closed with nothing on screen, and the log ended in "Missing indirect jump target 0x0". RecompLauncher's report holds only the end of the log, so the mod named at its start was missed and the report was read as a crash of the plain game (issue 37).
+- **Root cause:** the game does not check whether a layout was found in its archive. With a mod's archive that lacks it, the screen has no root pane, and the next virtual call jumps to address 0. The runtime knew the mods and the missing name but told nobody.
+- **Fix:** it still stops (the game can't go on without the file), but now says why. `nsmbw_missing_file_note.cpp` (override of `ArcResourceAccessor::GetResource`, 0x802B6860) remembers the last file not found; `nsmbw_crash_summary.cpp` shows a window on every crash path (what went wrong, where, the enabled mods, what to try, a button to the log) and ends the log with the same facts. A file is blamed only when it was missed within the last second. Before the game starts, a mod with skipped code parts gets a warning, once per set of mods.
+- **Verified:** 0.4.1 release builds in portable copies. A test mod whose `corseClear.arc` holds another screen gives the same crash type as issue 42 (jump to 0 while a course loads); the window names `corseClear_EngEU_00.brlyt` and the mod. Same with a broken title screen, an uncaught exception (PAL, USA) and a native fault (PAL compat). The summary is the last thing in the log. Healthy runs (PAL compat, USA, USA compat; title, map, 1-1) look up no missing file. The mod warning: Cancel quits, OK starts, and the next start doesn't ask again.
+- **Scope:** General (window, summary); the 0x802B6860 binding is NSMBW-specific. That issue 42 itself was a missing `corseClear` layout stays likely, not proven: we don't have that mod.
+
+## 2026-12-30 - Dolphin button-icon packs in `glyphs\` did nothing (GitHub issue 18)
+
+- **Symptom:** a Dolphin texture pack with button icons, put in the `glyphs` folder, was not offered under Button prompts.
+- **Root cause:** the loader read only `<control>.png` files directly in a pack's folder; Dolphin packs hold `tex1_<size>_<hash>_<format>.png` files several folders deep.
+- **Fix:** `nsmbw_custom_glyphs.cpp` searches the folder for those names, and `nsmbw_button_glyphs.cpp.in` hands each to aurora as a patch over the whole texture. From the picture-font sheet only the button characters are copied, so an HD pack's map icons stay; `AuroraTexturePatch` got a source rectangle for that.
+- **Verified:** the developer's Switch UI pack (28 files) on the PAL release: its A, Y, + and - icons show on the World 1 map. Not checked: the shake bubble, a course message, and the pack together with an HD pack.
+- **Scope:** General (loader, source rectangle); the picture-font cells are NSMBW-specific.
 
 ## Open / unconfirmed items
 

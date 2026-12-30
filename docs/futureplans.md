@@ -32,7 +32,7 @@ Ranked by plausibility (how sure we are it can be done with the code we have), t
 | 20 | Practice tools: instant restart, game-frame level timer, death counter, input display (section 7d) | Built 2026-11-30 except the input display: death counter, level timer (stops at the goal pole), Restart course (F10 > Gameplay) | Death counter and timer restyled into the HUD 2026-12-02, plus Show coins / Star Coins / score. Corner stacking and 21:9 fixed 2026-12-17; HUD switches live 2026-12-18. Left: castle/boss end, input display, co-op check, 4:3 (HUD drawn larger there) | later (0.4.0) |
 | 22 | Mouse in the game's own menus (section 7f) | Medium: the game never reads the Wii Remote pointer, but every menu moves one shared cursor (`dSelectCursor_c`) onto a layout pane, so a mouse can drive menus through their own inputs | Medium engine + a pane table per menu (~25 menus) | later (0.4.0) |
 | 23 | Custom controller glyphs from a user folder (section 7g) | Built 2026-12-19 (`nsmbw_custom_glyphs.cpp`): packs in `<user data>\glyphs\`, per-control fallback, Auto by pad type. Checked with a test pack by script; no real GameCube pad or keyboard-pack screenshot yet | - | later (0.4.0) |
-| 24a | Dolphin texture packs as button-icon packs (section 7h) | Small to medium; same texture hashes we already patch, icons can't follow bindings | - | next |
+| 24a | Dolphin texture packs as button-icon packs (section 7h) | Built 2026-12-30 for 0.4.1; icons can't follow bindings | - | 0.4.1 |
 | 25 | Survival battle mode in the style of Super Mario Bros. 35, solo against simulated opponents (section 7i) | Medium: creating actors, kill credit, clock and course start are all known functions; whether an enemy the course did not load can be spawned is the main unknown | Large; a small spawn test decides it. Online: very large, separate | later |
 | 21 | Camera zoom-out, experimental (section 7d) | Medium: the ultrawide view-width and tile-column constants exist; exposes level edges and pop-in | Medium | after 21:9 ships |
 
@@ -430,7 +430,7 @@ for  = gamecube        ; optional: SDL pad types this set is used for under "Aut
 
 **Check first:** whether pads that report paddles or `misc1` / `touchpad` ever produce a prompt (they have no glyph in any set today, so the cell keeps the Wii icon); whether a pack should be able to cover them.
 
-### 7h. Dolphin texture packs as button-icon packs (planned 2026-12-22, for the release after 0.4.0; nothing built)
+### 7h. Dolphin texture packs as button-icon packs (planned 2026-12-22; built 2026-12-30 for 0.4.1)
 
 **Why:** the developer dropped a Dolphin "Switch UI" pack into `glyphs\` (`nsmb_switch_ui\SMNP01\Load\Textures\SMN\tex1_*.png`) and nothing happened: the loader reads only `<control>.png` files directly inside a pack's folder.
 
@@ -442,6 +442,8 @@ for  = gamecube        ; optional: SDL pad types this set is used for under "Aut
 - (c) The sheet also holds map icons (castle, mushroom house, ...), so copy only its button cells (`FontCell` positions, HOME included), or an HD pack's map icons would be lost. `AuroraTexturePatch` needs a source rectangle for that (`texture_replacement.cpp`).
 - (d) List it in Button prompts like any pack. Our own menus ask for controls by name, so they fall back to the pack's `base` set.
 - (e) Log a line for loose PNGs in `glyphs\` and for packs whose files sit too deep: today the first is silent.
+
+**Status (2026-12-30):** (a)-(e) built as written; results in docs/issues.md 2026-12-30. Not checked: the shake bubble and a course message with this pack.
 
 **Limit:** the art is fixed per Wii button and can't follow bindings. In this pack A shows A, B and 1 show Y, 2 shows B, and there is no X. Possible later: `glyphs.ini` lines saying which control each picture stands for.
 

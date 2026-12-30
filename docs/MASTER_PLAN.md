@@ -3187,8 +3187,8 @@ Contributed by HodgkinsStudios in PRs ral1009/NSMBWiicompiled#25-#33. The code, 
 **What I did**
 - GitHub issue 42 (and probably 37, same PC): the full log shows the mod New Horizons, which replaces layouts and changes game code. The course-clear layout it wanted, `corseClear_EngUS_00`, was not found, and the game used the missing layout (issues.md, open items).
 - GitHub issue 47: the title crashes at every start for one player. Two of the game's registers were half overwritten in host memory. Cause unknown.
-- GitHub issue 46 is issue 36 again (USA revision 2); the fix is in the working tree, not released.
-- Read the diffs of pull requests 39, 40 and 41. Not built or run.
+- GitHub issue 46 is issue 36 again (USA revision 2); fixed for 0.4.1.
+- Read pull request 39. (40 and 41 were already built, fixed and tested, see 2026-12-24.)
 
 **What broke**
 - The 2026-12-22 reading of issue 37 could not see the mod: RecompLauncher's report holds only the end of the log, and the mod is named at the start.
@@ -3202,3 +3202,34 @@ Contributed by HodgkinsStudios in PRs ral1009/NSMBWiicompiled#25-#33. The code, 
 **What's next**
 - Release the disc fix. Warn about mods whose code patches are skipped. Name active mods and skipped code patches at the end of a crash log.
 - Issue 47 needs a second log from the player.
+
+## 2026-12-30 — 0.4.1: less memory, a window that explains crashes, Dolphin icon packs
+
+**What I did**
+- Merged three pull requests by Tacitts: 39 (only accept discs this download can play), 40 (less memory) and 41 (fewer shaders), the last two with the 2026-12-24 fixes.
+- A crash now opens a window saying what went wrong, where, which mods are on and what to try. The log ends with the same facts, because RecompLauncher's reports keep only the end.
+- A warning before starting with a mod that changes game code, which this port leaves out (the game's code is translated ahead of time, so a patch to the original code has nothing to act on).
+- Dolphin texture packs with button icons work from the `glyphs` folder.
+
+**What broke**
+- Found by testing, fixed before release: an uncaught exception reached the native-fault handler first and lost its message, and the start-up watchdog wrote after the summary while the window was open.
+
+**What I learned**
+- One run per side proves little. On 2026-12-24 one run each on 8-3 gave 148 against 164 fps in favour of the new renderer. Three runs each now overlap completely.
+- PR 41's cost is on the GPU. One shader now reads every vertex format at run time (a loop per attribute) where each format had its own shader. Making fog part of the shader again gave nothing measurable, so it was not kept.
+
+**Evidence** (release builds, RTX 4060, 4x resolution, 180 fps; 0.4.0 is the published zip)
+
+| | 0.4.0 | 0.4.1 |
+|---|---|---|
+| First launch, peak private memory, PAL / USA | 3,549 / 3,547 MB | 1,005 / 749 MB |
+| First launch, shader compile, PAL / USA | 21.7 / 22.2 s | 4.8 / 4.8 s |
+| Later launch, peak, PAL / USA | 1,025 / 1,161 MB | 656 / 677 MB |
+| 8-3, average fps, three runs | 170, 158, 150 | 151, 155, 167 |
+| 8-3, GPU ms per second, three runs | 500, 512, 509 | 554, 546, 521 |
+
+- All four DLLs (PAL / USA, fast / compat) go from title to map to 1-1 and back with the right picture. Crash, disc and icon tests are in docs/issues.md 2026-12-30.
+
+**What's next**
+- The Iris Xe laptop before publishing: about 6% more GPU work matters most there.
+- Not tested: PRs 40 and 41 in a real play session, a CPU without AVX2.

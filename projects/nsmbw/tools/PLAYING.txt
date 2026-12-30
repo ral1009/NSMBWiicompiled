@@ -82,6 +82,8 @@ YOUR OWN BUTTON ICONS (optional)
      for_name = 8BitDo          ... or for controllers whose name contains this text
    Icons are read when the game starts; restart after changing them. A file the game can't
    use is listed in the log (nsmbw_data\NSMBWCompiled.log, lines starting [glyphs]).
+   Dolphin texture packs with button icons (files named tex1_...png) work too: put the pack's
+   folder in "glyphs". Their pictures stay the same whatever buttons you assign.
 
 PAUSE MENU
    Exit works in any course, even one you haven't cleared. Options (also on the world-map
@@ -95,6 +97,7 @@ SAVE DATA
    The two versions keep separate saves.
 
 IF IT FAILS
+   A crash opens a window that says what went wrong and can show you the log file.
    Send nsmbw_data\NSMBWCompiled.log (in this folder; it is rewritten on every launch, so
    copy it before starting the game again), plus your CPU and GPU model. The zip's name
    says which build you have.
