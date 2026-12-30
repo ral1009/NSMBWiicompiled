@@ -7,6 +7,7 @@
 #include "tracy/Tracy.hpp"
 
 #include <condition_variable>
+#include <list>
 #include <memory>
 #include <mutex>
 
@@ -16,6 +17,11 @@ namespace aurora::gx {
 static Module Log("aurora::gx");
 
 namespace {
+// Cap live wgpu::ShaderModule entries retained after pipeline creation. Once a
+// wgpu::RenderPipeline is built it no longer needs the wgpu::ShaderModule kept
+// alive, and Dawn retains parsed WGSL/Tint IR inside each module.
+constexpr size_t kMaxCachedShaderModules = 256;
+
 struct ShaderConfigHash {
   size_t operator()(const ShaderConfig& config) const noexcept { return static_cast<size_t>(xxh3_hash(config)); }
 };
@@ -23,11 +29,25 @@ struct ShaderConfigHash {
 struct CachedShaderModule {
   std::condition_variable ready;
   wgpu::ShaderModule module;
+  std::list<ShaderConfig>::iterator lruIt;
+  bool inLru = false;
   bool compiling = true;
 };
 
 std::mutex sShaderModuleCacheMutex;
 absl::flat_hash_map<ShaderConfig, std::shared_ptr<CachedShaderModule>, ShaderConfigHash> sShaderModuleCache;
+std::list<ShaderConfig> sShaderModuleLru;
+
+void evict_shader_modules_locked() {
+  while (sShaderModuleCache.size() > kMaxCachedShaderModules && !sShaderModuleLru.empty()) {
+    const ShaderConfig evictKey = sShaderModuleLru.back();
+    sShaderModuleLru.pop_back();
+    if (const auto it = sShaderModuleCache.find(evictKey); it != sShaderModuleCache.end()) {
+      it->second->inLru = false;
+      sShaderModuleCache.erase(it);
+    }
+  }
+}
 
 wgpu::ShaderModule cached_shader_module(const ShaderConfig& config) {
   std::shared_ptr<CachedShaderModule> entry;
@@ -39,6 +59,10 @@ wgpu::ShaderModule cached_shader_module(const ShaderConfig& config) {
       sShaderModuleCache.emplace(config, entry);
     } else {
       entry = it->second;
+      if (entry->inLru && entry->lruIt != sShaderModuleLru.begin()) {
+        sShaderModuleLru.splice(sShaderModuleLru.begin(), sShaderModuleLru, entry->lruIt);
+        entry->lruIt = sShaderModuleLru.begin();
+      }
       entry->ready.wait(lock, [&] { return !entry->compiling; });
       return entry->module;
     }
@@ -49,6 +73,12 @@ wgpu::ShaderModule cached_shader_module(const ShaderConfig& config) {
     std::lock_guard lock{sShaderModuleCacheMutex};
     entry->module = module;
     entry->compiling = false;
+    if (const auto it = sShaderModuleCache.find(config); it != sShaderModuleCache.end() && it->second == entry) {
+      sShaderModuleLru.push_front(config);
+      entry->lruIt = sShaderModuleLru.begin();
+      entry->inLru = true;
+      evict_shader_modules_locked();
+    }
   }
   entry->ready.notify_all();
   return module;
@@ -63,6 +93,10 @@ wgpu::RenderPipeline create_pipeline(const PipelineConfig& config) {
 
 void clear_shader_module_cache() {
   std::lock_guard lock{sShaderModuleCacheMutex};
+  for (auto& [_, entry] : sShaderModuleCache) {
+    entry->inLru = false;
+  }
+  sShaderModuleLru.clear();
   sShaderModuleCache.clear();
 }
 

@@ -23,6 +23,16 @@
 #include <fmt/format.h>
 #include <tracy/Tracy.hpp>
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace aurora::gfx {
 static Module Log("aurora::gfx::pipeline_cache");
 
@@ -63,11 +73,15 @@ static size_t g_pipelinesPerFrame = 0;
 // it waits for a queued pipeline only when the corresponding draw is consumed.
 constexpr size_t MaxQueuedPipelineBuilds = 256;
 // First-use compilation works best as a short parallel burst. Leave two logical processors for the
-// render and game threads, and cap large hosts to limit driver submissions and memory use.
+// render and game threads, and cap concurrent compiler workers so Tint/DXC heap allocations do not
+// spike memory on high-core-count CPUs.
 constexpr size_t ReservedLogicalProcessors = 2;
-constexpr size_t MaxPipelineWorkers = 22;
-// Cached clear and GX pipelines are prewarmed using the full worker pool.
-constexpr size_t MaxBackgroundPipelineWorkers = MaxPipelineWorkers;
+constexpr size_t MaxPipelineWorkers = 12;
+// Boot prewarm allocates a Tint/DXC compile context per active worker, so it gets fewer of them.
+// Every cached recipe is prewarmed and stays resident: a recorded draw, and cached_pipeline_state in
+// command_processor.cpp, hold a PipelineRef that is never requested again, so dropping a pipeline
+// from g_pipelines would make its draws disappear for the rest of the session.
+constexpr size_t MaxBackgroundPipelineWorkers = 6;
 // For synchronous pipeline fallback (OpenGL)
 #ifdef NDEBUG
 constexpr size_t BuildPipelinesPerFrame = 5;
@@ -332,8 +346,8 @@ static std::atomic_ref createdPipelines{g_stats.createdPipelines};
 #else
 struct AtomicStatRef {
   uint32_t& ref;
-  void operator++() { __atomic_fetch_add(&ref, 1, __ATOMIC_RELAXED); }
-  void operator--() { __atomic_fetch_sub(&ref, 1, __ATOMIC_RELAXED); }
+  uint32_t operator++() { return __atomic_add_fetch(&ref, 1, __ATOMIC_ACQ_REL); }
+  uint32_t operator--() { return __atomic_sub_fetch(&ref, 1, __ATOMIC_ACQ_REL); }
   void operator++(int) { __atomic_fetch_add(&ref, 1, __ATOMIC_RELAXED); }
   void operator--(int) { __atomic_fetch_sub(&ref, 1, __ATOMIC_RELAXED); }
   void operator=(uint32_t val) { __atomic_store_n(&ref, val, __ATOMIC_RELAXED); }
@@ -641,7 +655,9 @@ static void seed_pipeline_cache() {
   bool writeFailed = false;
   bool readFailed = false;
   uint32_t mergedRows = 0;
+  uint32_t migratedRows = 0;
   uint32_t skippedRows = 0;
+  absl::flat_hash_map<PipelineRef, PipelineCacheWrite> migratedGx;
   {
     sqlite::Transaction tx(g_pipelineCacheDb, Log, true);
     if (!tx) {
@@ -667,12 +683,44 @@ static void seed_pipeline_cache() {
         continue;
       }
 
+      const auto shaderType = static_cast<ShaderType>(typeValue);
+      const auto firstFrameUsed = static_cast<uint32_t>(firstFrameUsedValue);
+      if (shaderType == ShaderType::GX &&
+          static_cast<uint32_t>(configVersionValue) == gx::GXPipelineConfigVersionV19) {
+        if (configBlobSize != static_cast<int>(sizeof(gx::PipelineConfig)) ||
+            xxh3_hash_s(configBlob, static_cast<size_t>(configBlobSize), static_cast<HashType>(ShaderType::GX)) !=
+                static_cast<PipelineRef>(hashValue)) {
+          ++skippedRows;
+          continue;
+        }
+        gx::PipelineConfig config;
+        std::memcpy(&config, configBlob, sizeof(config));
+        if (!gx::valid_pipeline_config(config, gx::GXPipelineConfigVersionV19)) {
+          ++skippedRows;
+          continue;
+        }
+        gx::canonicalize_pipeline_config(config);
+        if (!gx::valid_pipeline_config(config)) {
+          ++skippedRows;
+          continue;
+        }
+        const PipelineRef newHash = xxh3_hash(config, static_cast<HashType>(ShaderType::GX));
+        auto [it, inserted] = migratedGx.try_emplace(newHash, PipelineCacheWrite{});
+        if (inserted) {
+          it->second = make_pipeline_cache_write(ShaderType::GX, newHash, config, firstFrameUsed);
+        } else if (firstFrameUsed < it->second.firstFrameUsed) {
+          it->second.firstFrameUsed = firstFrameUsed;
+        }
+        ++migratedRows;
+        continue;
+      }
+
       PipelineCacheWrite write{
-          .type = static_cast<ShaderType>(typeValue),
+          .type = shaderType,
           .hash = static_cast<PipelineRef>(hashValue),
           .configVersion = static_cast<uint32_t>(configVersionValue),
           .config = ByteBuffer(static_cast<size_t>(configBlobSize)),
-          .firstFrameUsed = static_cast<uint32_t>(firstFrameUsedValue),
+          .firstFrameUsed = firstFrameUsed,
       };
       if (configBlobSize > 0) {
         std::memcpy(write.config.data(), configBlob, static_cast<size_t>(configBlobSize));
@@ -691,6 +739,16 @@ static void seed_pipeline_cache() {
     }
 
     if (!writeFailed && !readFailed) {
+      for (const auto& [_, write] : migratedGx) {
+        if (!write_pipeline_cache_record(write)) {
+          writeFailed = true;
+          break;
+        }
+        ++mergedRows;
+      }
+    }
+
+    if (!writeFailed && !readFailed) {
       tx.commit();
     }
   }
@@ -703,8 +761,15 @@ static void seed_pipeline_cache() {
   }
 
   if (!readFailed) {
-    Log.info("Seeded pipeline cache from '{}' ({} rows merged, {} rows skipped)", seedPath, mergedRows,
-             skippedRows);
+    if (migratedRows > 0) {
+      Log.info("Seeded pipeline cache from '{}' ({} rows merged; migrated {} v{} GX rows into {} unique v{} "
+               "pipelines, {} rows skipped)",
+               seedPath, mergedRows, migratedRows, gx::GXPipelineConfigVersionV19, migratedGx.size(),
+               gx::GXPipelineConfigVersion, skippedRows);
+    } else {
+      Log.info("Seeded pipeline cache from '{}' ({} rows merged, {} rows skipped)", seedPath, mergedRows,
+               skippedRows);
+    }
   }
 }
 
@@ -947,6 +1012,7 @@ static void pipeline_cache_writer() {
 static std::atomic_bool g_prewarmActive{false};
 static std::chrono::steady_clock::time_point g_prewarmStart{};
 static uint32_t g_prewarmCount = 0;
+static uint32_t g_prewarmQueued = 0; // recipes loaded so far; only the loading thread touches it
 
 static void note_pipeline_queue_drained() {
   if (!g_prewarmActive.exchange(false, std::memory_order_acq_rel)) {
@@ -956,6 +1022,11 @@ static void note_pipeline_queue_drained() {
   // every drained burst stalls the device lock mid-race. Later first-use compiles are
   // covered by the shutdown serialize.
   webgpu::serialize_pipeline_caches();
+  // Built pipelines no longer need their shader modules, and Dawn keeps the parsed WGSL inside each.
+  gx::clear_shader_module_cache();
+#if defined(_WIN32)
+  HeapCompact(GetProcessHeap(), 0);
+#endif
   const auto elapsed =
       std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - g_prewarmStart);
   const auto stats = webgpu::blob_cache_stats();
@@ -979,8 +1050,8 @@ static void compile_pending_pipeline(PendingPipeline pending) {
     }
   }
   g_pipelineCv.notify_all();
-  --queuedPipelines;
-  if (queuedPipelines.load() == 0) {
+  // One atomic step: with a separate load, two workers finishing together could both see zero.
+  if (--queuedPipelines == 0) {
     note_pipeline_queue_drained();
   }
 }
@@ -1093,6 +1164,7 @@ static void load_pipeline_cache_entries(ShaderType type, uint32_t configVersion,
       }
     }
 
+    ++g_prewarmQueued;
     find_pipeline_impl(type, config, [=] { return create(config); }, false, firstFrameUsed);
   }
 
@@ -1105,23 +1177,123 @@ static void load_pipeline_cache_entries(ShaderType type, uint32_t configVersion,
   sqlite3_clear_bindings(g_pipelineCacheLoadStmt);
 }
 
+static void migrate_legacy_gx_pipelines() {
+  if (!prepare_pipeline_cache_db()) {
+    return;
+  }
+
+  auto ret = sqlite3_bind_int(g_pipelineCacheLoadStmt, 1, underlying(ShaderType::GX));
+  if (ret != SQLITE_OK) {
+    Log.error("Failed to bind legacy GX migration type: {}", sqlite3_errmsg(g_pipelineCacheDb));
+    pipeline_cache_abort();
+    return;
+  }
+  ret = sqlite3_bind_int(g_pipelineCacheLoadStmt, 2, static_cast<int>(gx::GXPipelineConfigVersionV19));
+  if (ret != SQLITE_OK) {
+    Log.error("Failed to bind legacy GX migration version: {}", sqlite3_errmsg(g_pipelineCacheDb));
+    pipeline_cache_abort();
+    return;
+  }
+
+  absl::flat_hash_map<PipelineRef, PipelineCacheWrite> migrated;
+  uint32_t legacyCount = 0;
+  while ((ret = sqlite3_step(g_pipelineCacheLoadStmt)) == SQLITE_ROW) {
+    const auto storedHash = static_cast<PipelineRef>(sqlite3_column_int64(g_pipelineCacheLoadStmt, 0));
+    const auto* configBlob = static_cast<const uint8_t*>(sqlite3_column_blob(g_pipelineCacheLoadStmt, 1));
+    const auto configSize = sqlite3_column_bytes(g_pipelineCacheLoadStmt, 1);
+    const auto firstFrameUsed = static_cast<uint32_t>(sqlite3_column_int64(g_pipelineCacheLoadStmt, 2));
+    if (configSize != static_cast<int>(sizeof(gx::PipelineConfig)) || configBlob == nullptr) {
+      continue;
+    }
+    if (xxh3_hash_s(configBlob, static_cast<size_t>(configSize), static_cast<HashType>(ShaderType::GX)) != storedHash) {
+      continue;
+    }
+    gx::PipelineConfig config;
+    std::memcpy(&config, configBlob, sizeof(config));
+    if (!gx::valid_pipeline_config(config, gx::GXPipelineConfigVersionV19)) {
+      continue;
+    }
+    ++legacyCount;
+    gx::canonicalize_pipeline_config(config);
+    if (!gx::valid_pipeline_config(config)) {
+      continue;
+    }
+    const PipelineRef newHash = xxh3_hash(config, static_cast<HashType>(ShaderType::GX));
+    auto [it, inserted] = migrated.try_emplace(newHash, PipelineCacheWrite{});
+    if (inserted) {
+      it->second = make_pipeline_cache_write(ShaderType::GX, newHash, config, firstFrameUsed);
+    } else if (firstFrameUsed < it->second.firstFrameUsed) {
+      it->second.firstFrameUsed = firstFrameUsed;
+    }
+  }
+
+  const bool readFailed = ret != SQLITE_DONE;
+  if (readFailed) {
+    Log.error("Failed to read legacy GX pipeline cache rows: {}", sqlite3_errmsg(g_pipelineCacheDb));
+  }
+  sqlite3_reset(g_pipelineCacheLoadStmt);
+  sqlite3_clear_bindings(g_pipelineCacheLoadStmt);
+  if (readFailed) {
+    pipeline_cache_abort();
+    return;
+  }
+  if (migrated.empty()) {
+    return;
+  }
+
+  bool writeFailed = false;
+  {
+    sqlite::Transaction tx(g_pipelineCacheDb, Log, true);
+    if (!tx) {
+      Log.error("Failed to begin legacy GX pipeline migration transaction");
+      writeFailed = true;
+    } else {
+      for (const auto& [_, write] : migrated) {
+        if (!write_pipeline_cache_record(write)) {
+          writeFailed = true;
+          break;
+        }
+      }
+      if (!writeFailed) {
+        tx.commit();
+      }
+    }
+  }
+  if (writeFailed) {
+    pipeline_cache_abort();
+    return;
+  }
+  Log.info("Migrated {} legacy v{} GX pipeline cache rows into {} unique v{} pipelines", legacyCount,
+           gx::GXPipelineConfigVersionV19, migrated.size(), gx::GXPipelineConfigVersion);
+}
+
 static void load_pipeline_cache() {
   if (!prepare_pipeline_cache_db()) {
+    return;
+  }
+  migrate_legacy_gx_pipelines();
+  if (g_pipelineCacheBroken) {
     return;
   }
   prune_old_pipeline_cache_versions();
   if (g_pipelineCacheBroken) {
     return;
   }
+  // The workers are already running. Without this extra count they could drain the queue between two
+  // recipes, before g_prewarmActive is set, and the end of the prewarm would never be noticed.
+  g_prewarmStart = std::chrono::steady_clock::now();
+  g_prewarmQueued = 0;
+  ++queuedPipelines;
   load_pipeline_cache_entries<clear::PipelineConfig>(ShaderType::Clear, clear::ClearPipelineConfigVersion,
                                                      clear::create_pipeline);
   load_pipeline_cache_entries<gx::PipelineConfig>(ShaderType::GX, gx::GXPipelineConfigVersion,
                                                   gx::create_pipeline);
-  const auto queued = queuedPipelines.load();
-  if (queued > 0) {
-    g_prewarmCount = queued;
-    g_prewarmStart = std::chrono::steady_clock::now();
+  g_prewarmCount = static_cast<uint32_t>(g_prewarmQueued);
+  if (g_prewarmCount > 0) {
     g_prewarmActive.store(true, std::memory_order_release);
+  }
+  if (--queuedPipelines == 0) {
+    note_pipeline_queue_drained();
   }
 }
 

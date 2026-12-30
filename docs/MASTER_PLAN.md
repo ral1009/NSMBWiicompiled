@@ -3156,6 +3156,32 @@ Contributed by HodgkinsStudios in PRs ral1009/NSMBWiicompiled#25-#33. The code, 
 - Release the fix (0.4.1). Not tested: a real revision 2 disc, the setup window on screen.
 - Issue 37 needs the full `NSMBWCompiled.log` and what the player was doing.
 
+## 2026-12-24 — PRs 40 and 41 combined, fixed and compared with main (branch `pr40-41-fixed`, not merged)
+
+**What I did**
+- Fixed CI (YamlDotNet), merged PR 41 (fewer shaders) and PR 40 (less memory), and removed the two parts of PR 40 that were unsafe. Details in `docs/issues.md`.
+- Compared a PAL dev build with main (`ca7d037`) in portable copies, RTX 4060, 4x resolution, 180 fps:
+
+| | main | branch |
+|---|---|---|
+| First launch, peak private memory | 3,554 MiB | 762 MiB |
+| First launch, shader compile | 23.5 s | 5.0 s |
+| Later launches, in a level | 1,018-1,101 MiB | 659-692 MiB |
+| 8-3, average fps (one run each) | 148 | 164 |
+| 1-1, GPU ms per second (two runs each) | 328, 289 | 303, 302 |
+
+- Same picture on both in the shots compared: 1-4 and its underwater room, 8-3, 1-Tower's boss room, the World 1 map. No errors with two players at 21:9, the HD pack, or Vulkan. Peak use of the smaller frame buffers was 35% (vertices).
+
+**What broke**
+- Nothing in the game. Closing the window about a second after it opens is ignored, but main does that too.
+
+**What I learned**
+- The GPU ran at a higher clock (about 2,830 against 2,420-2,630 MHz) in the branch's 1-1 runs, so equal milliseconds hide roughly 10% more GPU work. That is the cost of PR 41's shared vertex code.
+- 64 MB of MEM2 works on PAL. The check that made us revert it before (`func_80227DB0`) appears to be the debug serial port's.
+
+**What's next**
+- Frame rate on the Iris Xe laptop, where 10% more GPU work and `-Os` matter most. Not tested either: the USA and compat builds, a release build, 3-4 players, a long session.
+
 ## 2026-12-30 — 0.4.0 reports read: a mod crash, a damaged-register crash, three pull requests
 
 **What I did**

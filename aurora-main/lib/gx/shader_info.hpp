@@ -12,7 +12,7 @@ struct UniformRanges {
 
 ShaderInfo build_shader_info(const ShaderConfig& config) noexcept;
 Light prepare_shader_light(Light light) noexcept;
-UniformRanges build_uniform(const ShaderInfo& info, uint32_t vtxStart, const BindGroupRanges& ranges,
+UniformRanges build_uniform(const ShaderInfo& info, GXVtxFmt fmt, uint32_t vtxStart, const BindGroupRanges& ranges,
                             const FrameInterpolationDrawIdentity& drawIdentity, bool perspective,
                             uint16_t usedPnMtxMask = 1) noexcept;
 u8 color_channel(GXChannelID id) noexcept;

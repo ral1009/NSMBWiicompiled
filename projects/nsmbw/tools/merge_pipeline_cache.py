@@ -49,7 +49,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("output")
     parser.add_argument("inputs", nargs="+")
-    parser.add_argument("--version", type=int, default=19, help="GXPipelineConfigVersion to keep (default 19)")
+    parser.add_argument("--version", type=int, default=20, help="GXPipelineConfigVersion to keep (default 20)")
     args = parser.parse_args()
 
     out = open_output(args.output)
