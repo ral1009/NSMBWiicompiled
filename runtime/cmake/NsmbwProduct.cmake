@@ -344,6 +344,17 @@ if(MKW_BUILD_NSMBW)
         endif()
     endforeach()
 
+    # The bundled xxHash selects its XXH3 vector path at compile time. Match the
+    # game DLL's CPU baseline for full texture digests without changing cache keys.
+    # Leave externally supplied libraries and shared product builds alone.
+    if(NOT MKW_BUILD_MKW AND TARGET xxhash AND COMMAND FetchContent_GetProperties)
+        FetchContent_GetProperties(xxhash SOURCE_DIR bundled_xxhash_dir)
+        get_target_property(xxhash_source xxhash SOURCE_DIR)
+        if(xxhash_source STREQUAL "${bundled_xxhash_dir}/cmake_unofficial")
+            target_compile_options(xxhash PRIVATE ${MKW_HOST_MARCH_FLAG})
+        endif()
+    endif()
+
     # The address layer's tables for a non-PAL build (nsmbw_va.h). Every NSMBW target gets them,
     # including the game DLL target defined below.
     set(NSMBW_VERSION_TARGETS nsmbw_translated nsmbw_native nsmbw_data_init nsmbw_runtime_common)

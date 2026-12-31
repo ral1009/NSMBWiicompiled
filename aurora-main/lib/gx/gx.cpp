@@ -2196,10 +2196,9 @@ static u8 index_attr_size(GXAttr attr, GXCompCnt cnt, GXAttrType type) noexcept 
   return indexSize;
 }
 
-void pack_dynamic_vertex_layout(GXVtxFmt fmt, u8& outVtxStride, std::array<u32, 4>& outMtxIdxOff,
-                                std::array<u32, 12>& outAttrDesc) noexcept {
-  outMtxIdxOff = {};
-  outAttrDesc = {};
+static void pack_dynamic_vertex_layout(GXVtxFmt fmt, DynamicVertexLayout& layout) noexcept {
+  layout.words = {};
+  auto& [outMtxIdxOff, outAttrDesc] = layout.words;
   const auto& vtxFmt = g_gxState.vtxFmts[fmt];
   u8 vtxOffset = 0;
   for (int i = GX_VA_PNMTXIDX; i <= GX_VA_TEX7; ++i) {
@@ -2246,7 +2245,16 @@ void pack_dynamic_vertex_layout(GXVtxFmt fmt, u8& outVtxStride, std::array<u32, 
                           (nrmIndex3 << 31u);
     }
   }
-  outVtxStride = vtxOffset;
+  layout.stride = vtxOffset;
+}
+
+const DynamicVertexLayout& dynamic_vertex_layout(GXVtxFmt fmt) noexcept {
+  auto& layout = g_gxState.vertexLayouts[fmt];
+  if (!g_gxState.vertexLayoutValid[fmt]) {
+    pack_dynamic_vertex_layout(fmt, layout);
+    g_gxState.vertexLayoutValid[fmt] = true;
+  }
+  return layout;
 }
 
 void canonicalize_pipeline_config(PipelineConfig& config) noexcept {

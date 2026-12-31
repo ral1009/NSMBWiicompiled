@@ -586,10 +586,7 @@ UniformRanges build_uniform(const ShaderInfo& info, GXVtxFmt fmt, u32 vtxStart, 
   const u32 currentPostexSlot = std::min<u32>(g_gxState.currentPnMtx, MaxPostexMtx - 1);
   const u32 currentNrmSlot = std::min<u32>(g_gxState.currentPnMtx, MaxPnMtx - 1);
 
-  u8 vtxStride = 0;
-  std::array<u32, 4> mtxIdxOff{};
-  std::array<u32, 12> attrDesc{};
-  pack_dynamic_vertex_layout(fmt, vtxStride, mtxIdxOff, attrDesc);
+  const auto& vertexLayout = dynamic_vertex_layout(fmt);
 
   const GXBlendMode effBlendMode = info.usesEdgeFade ? GX_BM_BLEND : g_gxState.blendMode;
   const GXFogType effFogType = effective_pipeline_fog_type(
@@ -597,7 +594,7 @@ UniformRanges build_uniform(const ShaderInfo& info, GXVtxFmt fmt, u32 vtxStart, 
       effBlendMode, g_gxState.blendOp);
   const u32 fogRangeAdjust =
       (effFogType != GX_FOG_NONE && (g_gxState.fogRange[0] & (1u << 10)) != 0) ? 1u : 0u;
-  const u32 dynamicStateX = static_cast<u32>(vtxStride) |
+  const u32 dynamicStateX = static_cast<u32>(vertexLayout.stride) |
                             ((static_cast<u32>(effFogType) & 0xFFu) << 8u) |
                             (fogRangeAdjust << 16u);
   u32 dynamicStateY = 0;
@@ -633,8 +630,7 @@ UniformRanges build_uniform(const ShaderInfo& info, GXVtxFmt fmt, u32 vtxStart, 
   for (const auto& vaRange : ranges.vaRanges) {
     stage_u32(vaRange.offset);
   }
-  stage(mtxIdxOff.data(), sizeof(mtxIdxOff));
-  stage(attrDesc.data(), sizeof(attrDesc));
+  stage(&vertexLayout.words, sizeof(vertexLayout.words));
   if (info.lineMode != 0) {
     if (info.lineMode == 3) { // GX_POINTS
       stage_f32(static_cast<f32>(g_gxState.pointSize) / 6.f);

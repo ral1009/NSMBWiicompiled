@@ -1797,8 +1797,9 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
     for (int attr = GX_VA_PNMTXIDX; attr <= GX_VA_CLR1; ++attr) {
       svd[attr] = vd[attr];
     }
-    mark_pipeline_state_dirty();
+    g_gxState.stateDirty = true;
     g_gxState.clearVtxSizeCache();
+    g_gxState.vertexLayoutValid.fill(false);
     break;
   }
 
@@ -1817,8 +1818,9 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
     for (int attr = GX_VA_TEX0; attr <= GX_VA_TEX7; ++attr) {
       svd[attr] = vd[attr];
     }
-    mark_pipeline_state_dirty();
+    g_gxState.stateDirty = true;
     g_gxState.clearVtxSizeCache();
+    g_gxState.vertexLayoutValid.fill(false);
     break;
   }
 
@@ -1873,8 +1875,9 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
       vf.attrs[GX_VA_TEX0].cnt = static_cast<GXCompCnt>(bp_get(value, 1, 21));
       vf.attrs[GX_VA_TEX0].type = static_cast<GXCompType>(bp_get(value, 3, 22));
       vf.attrs[GX_VA_TEX0].frac = static_cast<u8>(bp_get(value, 5, 25));
-      mark_pipeline_state_dirty();
+      g_gxState.stateDirty = true;
       g_gxState.clearVtxSizeCache();
+      g_gxState.vertexLayoutValid[fmt] = false;
     }
     // VAT B registers (0x80-0x87)
     else if (addr >= 0x80 && addr <= 0x87) {
@@ -1892,8 +1895,9 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
       vf.attrs[GX_VA_TEX4].cnt = static_cast<GXCompCnt>(bp_get(value, 1, 27));
       vf.attrs[GX_VA_TEX4].type = static_cast<GXCompType>(bp_get(value, 3, 28));
       // TEX4 frac is in VAT C
-      mark_pipeline_state_dirty();
+      g_gxState.stateDirty = true;
       g_gxState.clearVtxSizeCache();
+      g_gxState.vertexLayoutValid[fmt] = false;
     }
     // VAT C registers (0x90-0x97)
     else if (addr >= 0x90 && addr <= 0x97) {
@@ -1909,8 +1913,9 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
       vf.attrs[GX_VA_TEX7].cnt = static_cast<GXCompCnt>(bp_get(value, 1, 23));
       vf.attrs[GX_VA_TEX7].type = static_cast<GXCompType>(bp_get(value, 3, 24));
       vf.attrs[GX_VA_TEX7].frac = static_cast<u8>(bp_get(value, 5, 27));
-      mark_pipeline_state_dirty();
+      g_gxState.stateDirty = true;
       g_gxState.clearVtxSizeCache();
+      g_gxState.vertexLayoutValid[fmt] = false;
     }
     // Array base addresses (0xA0-0xAF)
     else if (addr >= 0xA0 && addr <= 0xAF) {
@@ -1924,7 +1929,8 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
         const auto newStride = static_cast<u8>(value);
         if (array.stride != newStride) {
           array.stride = newStride;
-          mark_pipeline_state_dirty();
+          g_gxState.vertexLayoutValid.fill(false);
+          g_gxState.stateDirty = true;
         }
       }
     }
@@ -2431,6 +2437,22 @@ static const CachedPipelineState& cached_pipeline_state(const PipelineConfig& co
   return entry.state;
 }
 
+// Match the vertex fields retained by populate_pipeline_config. VCD, VAT and
+// array writes still separate draws and invalidate packed uniforms, but only
+// attribute presence and the normal basis can change the compiled pipeline.
+static u32 pipeline_vertex_key(GXVtxFmt fmt) noexcept {
+  static_assert(GX_VA_TEX7 < 31);
+  u32 key = 0;
+  for (int i = GX_VA_PNMTXIDX; i <= GX_VA_TEX7; ++i) {
+    key |= static_cast<u32>(g_gxState.vtxDesc[i] != GX_NONE) << i;
+  }
+  const auto count = g_gxState.vtxFmts[fmt].attrs[GX_VA_NRM].cnt;
+  if (g_gxState.vtxDesc[GX_VA_NRM] != GX_NONE && (count == GX_NRM_NBT || count == GX_NRM_NBT3)) {
+    key |= 1u << 31;
+  }
+  return key;
+}
+
 // Resolving a pipeline the long way costs a ~2.7KB zero-init, a full populate_pipeline_config, an XXH3 over the whole config and a memcmp against the hash-indexed slot -- roughly 11KB of memory traffic for a result that is almost always identical to the previous draw's.
 static const CachedPipelineState& resolve_pipeline_state(GXPrimitive prim, GXVtxFmt fmt) {
   struct Memo {
@@ -2438,15 +2460,16 @@ static const CachedPipelineState& resolve_pipeline_state(GXPrimitive prim, GXVtx
     u32 generation = 0;
     u32 sampleCount = 0;
     GXPrimitive prim = static_cast<GXPrimitive>(0);
-    GXVtxFmt fmt = static_cast<GXVtxFmt>(0);
+    u32 vertexKey = 0;
   };
   static Memo memo{};
 
   update_level_draw_class(); // level pillarbox (gx.cpp); may bump the generation
   const u32 sampleCount = gfx::get_sample_count();
   const u32 generation = g_gxState.pipelineStateGeneration;
+  const u32 vertexKey = pipeline_vertex_key(fmt);
   if (memo.state != nullptr && memo.generation == generation && memo.sampleCount == sampleCount &&
-      memo.prim == prim && memo.fmt == fmt) LIKELY {
+      memo.prim == prim && memo.vertexKey == vertexKey) LIKELY {
     return *memo.state;
   }
 
@@ -2459,7 +2482,7 @@ static const CachedPipelineState& resolve_pipeline_state(GXPrimitive prim, GXVtx
       .generation = generation,
       .sampleCount = sampleCount,
       .prim = prim,
-      .fmt = fmt,
+      .vertexKey = vertexKey,
   };
   return state;
 }
@@ -3258,10 +3281,14 @@ bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
     if (array.data != newData || array.size != arraySize || array.le != le) {
       array.data = newData;
       array.size = arraySize;
+      // Only stride and byte order enter the layout. A new address changes the upload alone.
+      if (array.le != le) {
+        g_gxState.vertexLayoutValid.fill(false);
+      }
       array.le = le;
       // Only drop the cached upload when the backing array actually changes.
       array.cachedRange = {};
-      mark_pipeline_state_dirty();
+      g_gxState.stateDirty = true;
     }
   } else if (subCmd == GX_LOAD_AURORA_TEXOBJ) {
     CHECK(pos + 34 <= size, "GX_LOAD_AURORA_TEXOBJ read overrun");

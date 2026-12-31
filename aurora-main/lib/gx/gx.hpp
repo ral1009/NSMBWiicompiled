@@ -250,6 +250,18 @@ struct VtxFmt {
   std::array<VtxAttrFmt, MaxVtxAttr> attrs;
 };
 static_assert(std::has_unique_object_representations_v<VtxFmt>);
+// These two arrays are adjacent in the uniform buffer. Stride lives in dynamic_state.x.
+struct VertexLayoutWords {
+  std::array<u32, 4> mtxIdxOff;
+  std::array<u32, 12> attrDesc;
+};
+static_assert(sizeof(VertexLayoutWords) == 64);
+
+struct DynamicVertexLayout {
+  VertexLayoutWords words;
+  u8 stride;
+};
+
 struct PnMtx {
   Mat3x4<float> pos;
   Mat3x4<float> nrm;
@@ -364,6 +376,8 @@ struct GXState {
   std::array<GXAttrType, MaxVtxAttr> vtxDesc;
   std::array<GXAttrType, MaxVtxAttr> sourceVtxDesc;
   std::array<VtxFmt, MaxVtxFmt> vtxFmts;
+  std::array<DynamicVertexLayout, MaxVtxFmt> vertexLayouts{};
+  std::array<bool, MaxVtxFmt> vertexLayoutValid{};
   std::array<TevSwap, MaxTevSwap> tevSwapTable{
       TevSwap{},
       TevSwap{GX_CH_RED, GX_CH_RED, GX_CH_RED, GX_CH_ALPHA},
@@ -483,8 +497,7 @@ void set_logical_scissor(const gfx::ClipRect& scissor) noexcept;
 void set_render_scissor(const gfx::ClipRect& scissor) noexcept;
 const gfx::TextureBind& get_texture(GXTexMapID id) noexcept;
 void resolve_sampled_textures(const ShaderInfo& info) noexcept;
-void pack_dynamic_vertex_layout(GXVtxFmt fmt, u8& outVtxStride, std::array<u32, 4>& outMtxIdxOff,
-                                std::array<u32, 12>& outAttrDesc) noexcept;
+const DynamicVertexLayout& dynamic_vertex_layout(GXVtxFmt fmt) noexcept;
 
 inline float clear_depth_value() {
   return std::min(static_cast<float>(g_gxState.clearDepth) / 16777216.f, 16777215.f / 16777216.f);
