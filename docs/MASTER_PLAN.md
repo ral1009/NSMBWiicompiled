@@ -3260,6 +3260,7 @@ Contributed by HodgkinsStudios in PRs ral1009/NSMBWiicompiled#25-#33. The code, 
 | Both | 104, 106 | 1,095, 1,047 MB |
 
 - At 60 fps all modes hold 60 at 2x resolution, and so does the opening movie with Upscaled.
+- The packaged zip (`3791121`), unpacked outside the repo: USA, PAL compat and USA compat with both settings on, and PAL with the HD pack (Upscaled on and off), each go from title to map to 1-1 with the right picture. Switching to Upscaled in F10 during 1-1 works without a restart.
 
 **What's next**
 - Issue 37 and 42 stay open: both logs we have are with the mod New Horizons on, which changes game code. No guard was added, because the game uses the missing part again right after, so a guard would only move the crash.
