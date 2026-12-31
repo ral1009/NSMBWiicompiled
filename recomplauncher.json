@@ -92,6 +92,28 @@
       "defaults": { "video/texture_replacements": "false" }
     },
     {
+      "id": "texture_filter",
+      "label": "Game Textures",
+      "help": "How the game's own textures are drawn. HD textures are used first when they are on.",
+      "group": "Video",
+      "choices": [
+        { "label": "Original", "set": { "video/texture_filter": "\"original\"" } },
+        { "label": "Smooth", "set": { "video/texture_filter": "\"smooth\"" } },
+        { "label": "Upscaled", "set": { "video/texture_filter": "\"upscaled\"" } }
+      ],
+      "defaults": { "video/texture_filter": "\"original\"" }
+    },
+    {
+      "id": "anti_aliasing",
+      "label": "Anti-Aliasing",
+      "group": "Video",
+      "choices": [
+        { "label": "Off", "set": { "video/anti_aliasing": "0" } },
+        { "label": "4x", "set": { "video/anti_aliasing": "4" } }
+      ],
+      "defaults": { "video/anti_aliasing": "0" }
+    },
+    {
       "id": "show_fps",
       "label": "FPS Counter",
       "group": "Video",

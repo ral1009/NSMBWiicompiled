@@ -1164,6 +1164,20 @@ static void load_pipeline_cache_entries(ShaderType type, uint32_t configVersion,
       }
     }
 
+    if constexpr (std::is_same_v<PipelineConfig, gx::PipelineConfig> || std::is_same_v<PipelineConfig, clear::PipelineConfig>) {
+      // Recipes are stored per sample count and the shipped ones are all for 1. With anti-aliasing
+      // on, the main picture needs each at its count, and the small offscreen pictures still use 1.
+      const uint32_t samples = webgpu::g_graphicsConfig.msaaSamples;
+      if (config.msaaSamples != 1 && config.msaaSamples != samples) {
+        continue; // recorded with another setting
+      }
+      if (samples > 1 && config.msaaSamples == 1) {
+        PipelineConfig multisampled = config;
+        multisampled.msaaSamples = samples;
+        ++g_prewarmQueued;
+        find_pipeline_impl(type, multisampled, [=] { return create(multisampled); }, false, firstFrameUsed);
+      }
+    }
     ++g_prewarmQueued;
     find_pipeline_impl(type, config, [=] { return create(config); }, false, firstFrameUsed);
   }

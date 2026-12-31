@@ -1,4 +1,5 @@
 #include "depth_peek.hpp"
+#include "texture_upscale.hpp"
 
 #include "../dolphin/vi/vi_internal.hpp"
 #include "../gx/gx.hpp"
@@ -340,7 +341,7 @@ void poll() noexcept {
   }
 }
 
-void encode_frame_snapshot(const wgpu::CommandEncoder& cmd, const wgpu::TextureView& depthView,
+void encode_frame_snapshot(const wgpu::CommandEncoder& cmd, const wgpu::TextureView& sourceDepthView,
                            wgpu::Extent3D sourceSize, uint32_t msaaSamples) noexcept {
   ZoneScoped;
   const auto now = Clock::now();
@@ -354,12 +355,11 @@ void encode_frame_snapshot(const wgpu::CommandEncoder& cmd, const wgpu::TextureV
   }
 
   const auto dstSize = vi::configured_fb_size();
-  if (!depthView || dstSize.x == 0 || dstSize.y == 0 || sourceSize.width == 0 || sourceSize.height == 0) {
+  if (!sourceDepthView || dstSize.x == 0 || dstSize.y == 0 || sourceSize.width == 0 || sourceSize.height == 0) {
     return;
   }
-  if (msaaSamples > 1) {
-    Log.fatal("Depth Peek from multisampled EFB targets is not supported");
-  }
+  const wgpu::TextureView depthView =
+      msaaSamples > 1 ? depth_resolve::run(cmd, sourceDepthView, sourceSize) : sourceDepthView;
 
   const Params params = make_params(sourceSize, dstSize);
   wgpu::Buffer storageBuffer;

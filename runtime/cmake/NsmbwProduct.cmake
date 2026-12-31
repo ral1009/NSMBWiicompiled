@@ -456,7 +456,7 @@ if(MKW_BUILD_NSMBW)
         mkw::pugixml mkw::toml11 mkw::cryptopp)
     if(WIN32)
         target_link_libraries(NSMBWGame PRIVATE
-            dbghelp user32 winmm ws2_32 iphlpapi secur32 crypt32 windowsapp setupapi winusb shell32 ole32)
+            dbghelp user32 winmm ws2_32 iphlpapi secur32 crypt32 windowsapp setupapi winusb shell32 ole32 bcrypt)
     else()
         target_link_libraries(NSMBWGame PRIVATE mkw::libco)
         target_link_options(NSMBWGame PRIVATE -Wl,--no-undefined)

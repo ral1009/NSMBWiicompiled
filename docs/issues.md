@@ -1396,6 +1396,38 @@ the affected translations and shard manifest. Both map to the same USA addresses
 - **Verified:** the developer's Switch UI pack (28 files) on the PAL release: its A, Y, + and - icons show on the World 1 map. Not checked: the shake bubble, a course message, and the pack together with an HD pack.
 - **Scope:** General (loader, source rectangle); the picture-font cells are NSMBW-specific.
 
+## 2026-12-30 - A damaged game file crashed the game at every start, and looked like a bug (GitHub issue 47)
+
+- **Symptom:** one player's 0.4.0 PAL game crashed while loading the title at every start, with half-overwritten registers: r1 = 0xFDA8FD98, r2 = 0x80438043.
+- **Root cause:** a wrong bit in the player's `NSMBWCompiled-P1.dll`, on disk or as loaded into memory. Those values are the 4-byte store of 0x8043FDA8 landing 2 bytes too far. The store is the end of `func_8008E560`, `44 89 7E 04` (`mov [rsi+4], r15d`); with one bit flipped its last byte is `06`. The published 0.4.0 DLL with only that bit changed (file offset 0x34146CF) crashes at the same place with the same values; the untouched one reaches the title.
+- **Fix:** the file can only be replaced by the player. `package_nsmbw.ps1` now writes `checksums.txt` (SHA-256 of every program file), and after a crash `nsmbw_file_check.cpp` compares the files with it. The crash window and the log then name the damaged file.
+- **Verified:** 0.4.1 PAL release, two portable copies crashed on purpose: with one byte changed in the DLL the window and log name it, without that they show the normal text. Not checked: that the player's file really is damaged (their answer is pending). A bit that goes wrong only in memory is not found, since the check reads the file.
+- **Scope:** General.
+
+## 2026-12-30 - Blocks and some textures drew as hard squares at high resolution (GitHub issue 45)
+
+- **Symptom:** without an HD pack, ? blocks, bricks and other textures look blocky at 4x.
+- **Root cause:** those textures ask the GPU for "nearest" sampling (one texel per pixel, no blending). At 480 lines nobody sees it; at 4x each texel is a square of several pixels.
+- **Fix:** F10 > Graphics > Game textures. *Original* is the old picture. *Smooth* samples every texture linearly (`gx.cpp`, `TextureBind::get_descriptor`). *Upscaled* also enlarges each texture 4x (2x above 512x512 texels) on the GPU as it loads, with a filter that blends along edges instead of across them (`texture_upscale.cpp`, our own). Textures the cache cannot keep, or whose memory changes every few frames, are left alone, or they would be enlarged again each time. HD-pack textures go first. Live, saved as `[video] texture_filter`.
+- **Verified:** the same frame of 1-1 and of the World 1 map saved at 4x in each mode: blocks have hard squares in Original, none in Smooth, and clean curved edges in Upscaled. The filter can't add detail, so it does not replace an HD pack.
+- **Scope:** General.
+
+## 2026-12-30 - No anti-aliasing (GitHub issue 44)
+
+- **Symptom:** stair-steps on the edges of 3D models at lower resolutions.
+- **Root cause:** aurora can render with MSAA (several samples per pixel at polygon edges) but NSMBW never asked for it, and it stopped the game at the first copy or read of the depth buffer, which the game does.
+- **Fix:** F10 > Graphics > Anti-aliasing (Off / 4x, after a restart; `[video] anti_aliasing`). A small pass turns the multisampled depth buffer into a normal one before those copies (`depth_resolve` in `texture_upscale.cpp`, used by `common.cpp` and `depth_peek.cpp`), and the prepared shaders are also built for 4 samples (`pipeline_cache.cpp`). 2x and 8x are not offered: WebGPU only guarantees 4.
+- **Verified:** PAL, title, map and 1-1 at 4x: right picture, smooth outlines on the sign and the mushroom house. Edges inside a texture (blocks, sprites with cut-outs) are not polygon edges, so MSAA does not change them.
+- **Scope:** General.
+
+## 2026-12-30 - The mouse pointer stayed over the picture while playing (GitHub issue 43)
+
+- **Symptom:** the pointer showed over the game for 5 s after any movement, also in a course.
+- **Root cause:** it was hidden only by a timer, whatever the game was doing.
+- **Fix:** in a course (not paused, F10 closed) it is hidden even while the mouse moves; elsewhere after 3 s, because the menus use the mouse (`settings_overlay.cpp` `UpdateCursorAutoHide`).
+- **Verified:** PAL, with the mouse treated as always moving (`NSMBW_LOG_CURSOR=moving`): shown on the title and map, hidden when 1-1 starts, shown when F10 opens, hidden when it closes. Checked in the log, not by eye.
+- **Scope:** General timer; the "in a course" test is NSMBW-specific.
+
 ## Open / unconfirmed items
 
 Not fixed, or fixed by a guess. Listed so the scope split later does not miss them.
@@ -1453,4 +1485,3 @@ Not fixed, or fixed by a guess. Listed so the scope split later does not miss th
 - Map Add/Drop (2026-12-19): while player 1's own card is open it counts as not joined, so another player can take player 1's current character (seen: player 2 confirmed Mario, then player 1's Mario confirm was refused until it moved). The same rule the game applies between players 2-4; left as is.
 - USA crash after 267 s (GitHub issue 37, 0.4.0, 2026-12-22): not reproduced, object not identified. `missing_target 0x0`, LR 0x8016596C in E1 = PAL 0x80165AAC, `m3d::anmMatClr_c::child_c::create`. **What failed:** the colour-animation resource passed in was null (a name lookup in a loaded model file found nothing). `AnmObjMatClrRes::Construct` (E1 0x80243D20) loads it into r8 and returns null at once when it is 0; the log has r8=0, and CTR still holds the allocator set-up call (0x802B9A90), so no allocation was tried. Not a full heap (the earlier guess). **When:** while the world map was loading. The scene, 0x815E74FC, is the address of the WORLD_MAP scene in our own USA log (`nsmbw_usa9`), and the stack is its execute (0x80927750) -> `dScene_c::preExecute` -> `sPhase_c::callMethod`. **Not known:** which map object. The report cuts off frames 0-9, and matching frame sizes leaves several candidates, the player model (0x800D3470, `PB_`/`PH_star_color`) among them; the map scenery helper 0x800F1660 is ruled out (it checks for null). `commonPack`, `createPack` and `fBase_make` are native here and push no guest frame. The function names printed in a USA log are PAL names at USA addresses, so they are wrong. **2026-12-30:** the full log the reporter then attached is the issue 42 run (same registers), on the same PC. It has the Riivolution mod New Horizons v1.2.0 on, which changes game code we cannot apply (next entry). A mod model file without that animation would fail this way, but whether the mod was on in this run is not known.
 - USA crash after 183 s with a mod (GitHub issue 42, 0.4.0, read 2026-12-30): not reproduced (we don't have the mod). `missing_jump_target 0x0` while a course loads: `N_marioClear_00` is looked up in the course-clear layout (E1 0x80779A80 -> `LytBase_c::NPaneRegister`, LR 0x800C8D98) and the layout has no root pane. The stack still holds the file name asked for, `corseClear_EngUS_00.brly..`; the US disc's own archive has it. The log says New Horizons v1.2.0 replaced 12 disc files by filename, and 6 of its 22 memory patches change game code and were skipped. Likely, not proven: the mod's `corseClear.arc` has no `EngUS_00` layout (one made for another region or language, or one its skipped code would have handled). Check by listing that archive. Ours to fix either way: warn before starting a mod whose code patches are skipped.
-- PAL crash loading the title, every start (GitHub issue 47, 0.4.0, 2026-12-30): cause unknown, not reproduced. No mods. The host's copy of the guest registers was damaged: r1 = 0xFDA8FD98 (should be 0x8043FD98) and r2 = 0x80438043 (should be 0x80433360), i.e. four bytes in a row, the top half of r1 and the bottom half of r2, while r0, r3 and r13 are right. It happened between two calls in a row in 0x801549E0 (0x8008E560 and 0x8008E590). Ruled out: the snow title biome by itself (0.4.0 PAL release, a clean portable copy, `NSMBW_TITLE_BIOME=snow`: title loaded 3 times, no crash). Next: a second log from the reporter. The same address again means our bug; a different one points at memory or CPU trouble on that PC.

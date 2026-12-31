@@ -242,7 +242,7 @@ struct ResolutionItem {
 
 using Clock = std::chrono::steady_clock;
 
-constexpr auto kCursorAutoHideDelay = std::chrono::seconds(5);
+constexpr auto kCursorAutoHideDelay = std::chrono::seconds(3);
 Clock::time_point g_lastMouseActivity{Clock::now()};
 bool g_cursorHidden = false;
 
@@ -969,12 +969,22 @@ bool IsMouseActivity(const SDL_Event& event) {
 // Runs on the thread that pumps SDL events (the same one that calls Draw), so
 // the SDL cursor calls are safe here.
 void UpdateCursorAutoHide() {
+    // NSMBW_LOG_CURSOR=moving: as if the mouse never rests, to test hiding during a course.
+    static const bool kMouseAlwaysMoving = [] {
+        const char* env = std::getenv("NSMBW_LOG_CURSOR");
+        return env != nullptr && std::string_view(env) == "moving";
+    }();
     const bool shouldHide =
-        !g_topBarVisible && Clock::now() - g_lastMouseActivity >= kCursorAutoHideDelay;
+        !g_topBarVisible &&
+        ((!kMouseAlwaysMoving && Clock::now() - g_lastMouseActivity >= kCursorAutoHideDelay) ||
+         // In a course the mouse points at nothing: hidden even while it moves (GitHub issue 43).
+         (!InputBlocked() && g_productMenu.pointerUnused != nullptr && g_productMenu.pointerUnused()));
     if (shouldHide == g_cursorHidden) {
         return;
     }
     g_cursorHidden = shouldHide;
+    static const bool log = std::getenv("NSMBW_LOG_CURSOR") != nullptr;
+    if (log) std::fprintf(stderr, "[overlay] cursor %s\n", shouldHide ? "hidden" : "shown");
     if (shouldHide) {
         SDL_HideCursor();
     } else {
@@ -1251,6 +1261,14 @@ void SetHdTextures(bool enabled) noexcept {
     RuntimeConfigFile::SetTextureReplacements(enabled);
 }
 bool HdTexturesNeedRestart() noexcept { return !aurora_texture_replacements_available(); }
+
+int TextureFilter() noexcept { return RuntimeConfigFile::TextureFilter(); }
+void SetTextureFilter(int mode) noexcept {
+    aurora_set_texture_mode(uint32_t(mode));
+    RuntimeConfigFile::SetTextureFilter(mode);
+}
+bool AntiAliasing() noexcept { return RuntimeConfigFile::AntiAliasing() > 1; }
+void SetAntiAliasing(bool on) noexcept { RuntimeConfigFile::SetAntiAliasing(on ? 4 : 0); }
 
 bool CopyFilterDisabled() noexcept { return g_disableCopyFilter; }
 void SetCopyFilterDisabled(bool disabled) noexcept {

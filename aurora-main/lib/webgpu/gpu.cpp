@@ -307,6 +307,40 @@ void nsmbw_diag_peek_texture_standalone(const wgpu::Texture& tex, uint32_t texWi
   g_queue.Submit(1, &cmdBuf);
 }
 
+// Copies an RGBA8 texture to the CPU and writes it as a .ppm once the GPU has run `encoder`.
+void save_texture_ppm(const wgpu::CommandEncoder& encoder, const wgpu::Texture& tex, uint32_t width, uint32_t height,
+                      const std::string& path) {
+  const uint32_t bytesPerRow = (width * 4 + 255) / 256 * 256;
+  const bool bgra = tex.GetFormat() == wgpu::TextureFormat::BGRA8Unorm;
+  const wgpu::BufferDescriptor descriptor{
+      .label = "Frame dump",
+      .usage = wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead,
+      .size = static_cast<uint64_t>(bytesPerRow) * height,
+  };
+  wgpu::Buffer buffer = g_device.CreateBuffer(&descriptor);
+  const wgpu::TexelCopyTextureInfo src{.texture = tex};
+  const wgpu::TexelCopyBufferInfo dst{.layout = {.bytesPerRow = bytesPerRow, .rowsPerImage = height}, .buffer = buffer};
+  const wgpu::Extent3D size{width, height, 1};
+  encoder.CopyTextureToBuffer(&src, &dst, &size);
+  buffer.MapAsync(wgpu::MapMode::Read, 0, descriptor.size, wgpu::CallbackMode::AllowSpontaneous,
+                  [buffer, path, width, height, bytesPerRow, bgra](wgpu::MapAsyncStatus status, wgpu::StringView) {
+                    if (status != wgpu::MapAsyncStatus::Success) return;
+                    const auto* bytes = static_cast<const uint8_t*>(buffer.GetConstMappedRange());
+                    std::FILE* file = bytes != nullptr ? std::fopen(path.c_str(), "wb") : nullptr;
+                    if (file == nullptr) return;
+                    std::fprintf(file, "P6\n%u %u\n255\n", width, height);
+                    std::vector<uint8_t> row(width * 3);
+                    for (uint32_t y = 0; y < height; ++y) {
+                      const uint8_t* p = bytes + static_cast<size_t>(y) * bytesPerRow;
+                      for (uint32_t x = 0; x < width; ++x) {
+                        for (int c = 0; c < 3; ++c) row[x * 3 + c] = p[x * 4 + (bgra ? 2 - c : c)];
+                      }
+                      std::fwrite(row.data(), 1, row.size(), file);
+                    }
+                    std::fclose(file);
+                  });
+}
+
 void nsmbw_diag_peek_texture(const wgpu::CommandEncoder& encoder, const wgpu::Texture& tex, uint32_t texWidth,
                              uint32_t texHeight, const char* stage) {
   if (!tex || texWidth == 0 || texHeight == 0) {

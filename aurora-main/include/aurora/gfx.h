@@ -89,6 +89,10 @@ void aurora_flush_pipeline_cache();
 void aurora_set_disable_copy_filter(bool disabled);
 bool aurora_get_disable_copy_filter();
 
+// How the game's own textures are drawn: 0 as the game asks, 1 always linearly filtered, 2 also
+// enlarged with an edge-following filter as they load. Live; pack textures are not affected.
+void aurora_set_texture_mode(uint32_t mode);
+
 // Live switch for Dolphin-style texture packs. Only has an effect when
 // AuroraConfig::allowTextureReplacements was set at init (that builds the pack index);
 // available() reports whether it was.

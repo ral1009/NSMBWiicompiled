@@ -11,6 +11,7 @@
 #include "pipeline_cache.hpp"
 #include "tex_copy_conv.hpp"
 #include "tex_palette_conv.hpp"
+#include "texture_upscale.hpp"
 #include "texture_replacement.hpp"
 #include "texture.hpp"
 #include "../window.hpp"
@@ -1021,6 +1022,8 @@ void shutdown() {
   depth_peek::shutdown();
   tex_copy_conv::shutdown();
   tex_palette_conv::shutdown();
+  texture_upscale::shutdown();
+  depth_resolve::shutdown();
   texture_replacement::shutdown();
   gx::shutdown();
 
@@ -1728,7 +1731,7 @@ static void render_impl(std::vector<RenderPass>& renderPasses, wgpu::CommandEnco
         resolveSourceView = passInfo.resolveSourceSnapshot->sampleTextureView;
       }
       if (isDepth && passInfo.msaaSamples > 1) {
-        Log.fatal("Depth tex copies from multisampled EFB targets are not supported");
+        resolveSourceView = depth_resolve::run(cmd, passInfo.copySourceDepthView, passInfo.targetSize);
       }
       const tex_copy_conv::ConvRequest convReq{
           .fmt = passInfo.resolveFormat,
@@ -1769,6 +1772,25 @@ static void render_impl(std::vector<RenderPass>& renderPasses, wgpu::CommandEnco
         if (webgpu::g_timestampQueriesEnabled) {
           g_timingCopyCountSite[1].fetch_add(1, std::memory_order_relaxed);
           g_timingCopyTexelsSite[1].fetch_add(static_cast<uint64_t>(size.width) * size.height, std::memory_order_relaxed);
+        }
+      }
+      // NSMBW_DUMP_FRAMES=<dir>: the game's finished picture at render resolution, every
+      // NSMBW_DUMP_FRAME_EVERY frames (120), as <scene>_<frames into it>.ppm. Needs no visible window.
+      static const char* const dumpDir = std::getenv("NSMBW_DUMP_FRAMES");
+      if (dumpDir != nullptr && passInfo.resolveTarget->size.width >= passInfo.targetSize.width &&
+          passInfo.resolveTarget->size.height * 4 >= passInfo.targetSize.height * 3) {
+        static const char* const everyText = std::getenv("NSMBW_DUMP_FRAME_EVERY");
+        static const uint32_t every = everyText != nullptr ? std::max(std::atoi(everyText), 1) : 120;
+        static uint32_t scene = UINT32_MAX, visit = 0, frame = 0;
+        if (scene != g_nsmbwCurrentSceneProfile) {
+          scene = g_nsmbwCurrentSceneProfile;
+          frame = 0;
+          ++visit;
+        }
+        if (++frame % every == 0) {
+          webgpu::save_texture_ppm(cmd, passInfo.resolveTarget->texture, passInfo.resolveTarget->size.width,
+                                   passInfo.resolveTarget->size.height,
+                                   fmt::format("{}/v{:02}_s{}_{:05}.ppm", dumpDir, visit, scene, frame));
         }
       }
       static bool firedB = false;

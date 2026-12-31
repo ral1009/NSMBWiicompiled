@@ -5,6 +5,8 @@
 // game until the player attached the whole file, which showed a mod whose code patches are skipped.
 #include "nsmbw_crash_summary.h"
 
+#include "nsmbw_file_check.h"
+
 #include "hle/storage/riivolution.h"
 #include "runtime_config.h"
 
@@ -48,6 +50,7 @@ namespace {
 // Filled by Prepare. A plain buffer: Print runs in a crashing process and must not allocate.
 char g_mods[1024] = "not read yet (crashed while starting)";
 bool g_haveMods = false;
+char g_damagedFile[128] = "";  // set in Report
 std::atomic_bool g_reported{false};
 char g_exceptionText[512] = "";
 
@@ -109,6 +112,7 @@ namespace {
 
 void PrintSummary(bool missingFile) noexcept {
     std::fprintf(stderr, "[nsmbw] ---- summary ----\n");
+    if (g_damagedFile[0] != '\0') std::fprintf(stderr, "[nsmbw] DAMAGED FILE: %s (differs from checksums.txt)\n", g_damagedFile);
     if (missingFile) std::fprintf(stderr, "[nsmbw] missing screen file just before: %s\n", g_missingFile);
     std::fprintf(stderr, "[nsmbw] version %s, game %s, scene %u (%s)\n[nsmbw] mods: %s\n", NSMBW_VERSION,
                  NSMBW_GAME_TAG, g_nsmbwCurrentSceneProfile, SceneName(g_nsmbwCurrentSceneProfile), g_mods);
@@ -134,7 +138,12 @@ bool ShowWindow(std::string_view category, std::string_view details, bool missin
     // Scripted runs have nobody to close it; NSMBW_CRASH_WINDOW=1 shows it to them anyway.
     if (std::getenv("NSMBW_AUTO_PRESS_SELFTEST") != nullptr && std::getenv("NSMBW_CRASH_WINDOW") == nullptr) return false;
     char reason[1024];
-    if (missingFile) {
+    if (g_damagedFile[0] != '\0') {
+        std::snprintf(reason, sizeof(reason),
+                      "The game's file \"%s\" is damaged: it's no longer the same as when it was downloaded. That can "
+                      "crash the game anywhere.\n\nRestart the PC, then extract the download again over this folder. If a "
+                      "file gets damaged again, check the PC's memory and drive.", g_damagedFile);
+    } else if (missingFile) {
         std::snprintf(reason, sizeof(reason), "The game needed the screen file \"%s\", and it isn't in the game's files.%s",
                       g_missingFile, g_haveMods ? " A mod has probably replaced the file that should contain it." : "");
     } else if (category.empty() && details.empty()) {
@@ -149,7 +158,8 @@ bool ShowWindow(std::string_view category, std::string_view details, bool missin
                   "The game had to stop.\n\nWhat went wrong:\n%s\n\nWhere: %s\nMods: %s\n\n%s\n\n"
                   "Show the log file? (Attach it if you report this.)",
                   reason, SceneName(g_nsmbwCurrentSceneProfile), g_mods,
-                  g_haveMods ? "Try again with the mods off: hold Shift while starting the game and choose Mods..."
+                  g_damagedFile[0] != '\0' ? "Your save is kept separately and isn't affected."
+                  : g_haveMods ? "Try again with the mods off: hold Shift while starting the game and choose Mods..."
                              : "If it happens again at the same place, please report it on the project's GitHub page.");
     // On its own thread: a message box needs more stack than a guest fiber has, and the crashed thread
     // may own the game window, which would then have to answer the box's messages.
@@ -166,7 +176,9 @@ bool ShowWindow(std::string_view category, std::string_view details, bool missin
 void Report(std::string_view category, std::string_view details) noexcept {
     if (g_reported.exchange(true)) return;
     const bool missingFile = MissingFileJustNow();  // before the window: it waits for the player
-    PrintSummary(missingFile);
+    PrintSummary(missingFile);  // before the check below too, in case that one fails
+    std::snprintf(g_damagedFile, sizeof(g_damagedFile), "%s", nsmbw_file_check::DamagedFile().c_str());
+    if (g_damagedFile[0] != '\0') PrintSummary(missingFile);
 #ifdef _WIN32
     if (ShowWindow(category, details, missingFile)) {
         PrintSummary(missingFile);  // again: other threads kept logging while the window was open

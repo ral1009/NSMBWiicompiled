@@ -29,6 +29,8 @@ struct ProductMenu {
     void (*handleEvents)(const AuroraEvent* events) noexcept;
     // Once per frame inside the ImGui frame, after the F10 bar.
     void (*draw)() noexcept;
+    // True while the pointer has no use (playing a course), so it is hidden at once.
+    bool (*pointerUnused)() noexcept;
 };
 void SetProductMenu(const ProductMenu& menu) noexcept;
 
@@ -91,6 +93,12 @@ bool HudStarCoins() noexcept;
 void SetHudStarCoins(bool shown) noexcept;
 bool HudScore() noexcept;
 void SetHudScore(bool shown) noexcept;
+// NSMBW: how the game's own textures are drawn: 0 original, 1 smooth, 2 upscaled. Live.
+int TextureFilter() noexcept;
+void SetTextureFilter(int mode) noexcept;
+// NSMBW: 4x MSAA. Applied at the next start (the render targets and every pipeline depend on it).
+bool AntiAliasing() noexcept;
+void SetAntiAliasing(bool on) noexcept;
 bool ShowFps() noexcept;
 void SetShowFps(bool show) noexcept;
 // NSMBW aspect ratio presets (16:9, 21:9, 4:3 letterboxed). Saved as [video] aspect_ratio; applies

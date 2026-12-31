@@ -3201,7 +3201,7 @@ Contributed by HodgkinsStudios in PRs ral1009/NSMBWiicompiled#25-#33. The code, 
 
 **What's next**
 - Release the disc fix. Warn about mods whose code patches are skipped. Name active mods and skipped code patches at the end of a crash log.
-- Issue 47 needs a second log from the player.
+- Issue 47 needs a second log from the player. (Solved later the same day, see below.)
 
 ## 2026-12-30 — 0.4.1: less memory, a window that explains crashes, Dolphin icon packs
 
@@ -3234,3 +3234,33 @@ Contributed by HodgkinsStudios in PRs ral1009/NSMBWiicompiled#25-#33. The code, 
 **What's next**
 - The Iris Xe laptop before publishing: about 6% more GPU work matters most there.
 - Not tested: a real play session, a CPU without AVX2, starting from RecompLauncher.
+
+## 2026-12-30 (later) — 0.4.1: issue 47 solved, texture modes, anti-aliasing, pointer hidden while playing
+
+**What I did**
+- Issue 47 (crash at every start for one player): the player's game file has a wrong bit. The two damaged registers are one 4-byte write landing 2 bytes too far, and one flipped bit in one instruction of the published DLL gives the same crash with the same values. The package now carries checksums, and the crash window names a damaged file.
+- Issue 45: F10 > Graphics > Game textures: Original / Smooth / Upscaled. Upscaled enlarges each texture once, on the GPU, when it loads.
+- Issue 44: F10 > Graphics > Anti-aliasing (MSAA: the GPU takes 4 samples per pixel at polygon edges and averages them).
+- Issue 43: the mouse pointer is hidden during a course.
+
+**What broke**
+- Before release, by reading the code: the first upscaler would have enlarged textures that change all the time on every draw. Those are now skipped.
+- First screenshots suggested the upscaler did nothing for blocks. The preview had been shrunk without smoothing; the full-size frame showed it working. Hence `NSMBW_DUMP_FRAMES`, which saves the real picture.
+
+**What I learned**
+- The blocky look has two causes. Some textures ask for "nearest" sampling, which Smooth fixes. The rest are just small, and only a filter that follows edges (or an HD pack) helps.
+
+**Evidence** (PAL release, RTX 4060, 8-3, 4x resolution, 180 fps set, two alternating runs each; compare only within this table)
+
+| | Average fps | Peak memory |
+|---|---|---|
+| Original | 128, 137 | 738, 651 MB |
+| Upscaled | 133, 133 | 984, 888 MB |
+| 4x anti-aliasing | 94, 113 | 887, 800 MB |
+| Both | 104, 106 | 1,095, 1,047 MB |
+
+- At 60 fps all modes hold 60 at 2x resolution, and so does the opening movie with Upscaled.
+
+**What's next**
+- Issue 37 and 42 stay open: both logs we have are with the mod New Horizons on, which changes game code. No guard was added, because the game uses the missing part again right after, so a guard would only move the crash.
+- The Iris Xe laptop before publishing.

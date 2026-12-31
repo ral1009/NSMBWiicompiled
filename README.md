@@ -55,7 +55,7 @@ Press **F10**, or choose **Options** in the pause menu or the world-map menu. Th
 
 **Save** in that world-map menu always does a full save and lets you keep playing, at any point in the game. The original only offers Quick Save, which quits to the title screen, until you beat the final boss.
 
-- **Graphics:** windowed, borderless or fullscreen; resolution from native (528p) up to 6K; aspect ratio (16:9, an experimental 21:9, or the game's own letterboxed 4:3); frame interpolation; HD textures
+- **Graphics:** windowed, borderless or fullscreen; resolution from native (528p) up to 6K; aspect ratio (16:9, an experimental 21:9, or the game's own letterboxed 4:3); frame interpolation; HD textures; smooth or upscaled drawing of the game's own textures; 4x anti-aliasing
 - **Audio:** separate volumes for music, sound effects and menu sounds
 - **Gameplay:** infinite lives, unlimited time, player collision, the power-up freeze, a death counter and level timer, and which HUD parts are shown (coins, Star Coins, score)
 - **Input:** pick which controller each player uses, motion tilt, and rebind any button, including to combinations such as L + R

@@ -43,6 +43,8 @@ struct RuntimeUserConfig {
     std::optional<bool> skipUnreadyPipelines;
     std::optional<bool> disableCopyFilter;
     std::optional<bool> textureReplacements;
+    std::optional<std::string> textureFilter; // NSMBW: [video] texture_filter, "original" | "smooth" | "upscaled"
+    std::optional<uint32_t> antiAliasing;      // NSMBW: [video] anti_aliasing, MSAA samples: 0 (off) or 4
     std::optional<bool> textureDumps;
     std::optional<bool> showFps;
     std::optional<float> audioVolume;
@@ -477,6 +479,8 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.showFps = FindConfigValue<bool>(document, "video", "show_fps");
     config.buttonIcons = FindConfigValue<std::string>(document, "controller", "button_icons");
     config.textureReplacements = FindConfigValue<bool>(document, "video", "texture_replacements");
+    config.textureFilter = FindConfigValue<std::string>(document, "video", "texture_filter");
+    config.antiAliasing = FindConfigUint(document, "video", "anti_aliasing");
     config.textureDumps = FindConfigValue<bool>(document, "video", "texture_dumps");
 
     auto readVolume = [&](std::string_view key) -> std::optional<float> {
@@ -715,6 +719,17 @@ inline bool SetDisableCopyFilter(bool value) {
 inline bool SetTextureReplacements(bool value) {
     Mutable().textureReplacements = value;
     return WriteSetting("video", "texture_replacements", value ? "true" : "false");
+}
+
+inline constexpr const char* kTextureFilterNames[] = {"original", "smooth", "upscaled"};
+inline bool SetTextureFilter(int mode) {
+    const char* name = kTextureFilterNames[mode < 0 || mode > 2 ? 0 : mode];
+    Mutable().textureFilter = name;
+    return WriteSetting("video", "texture_filter", std::string("\"") + name + "\"");
+}
+inline bool SetAntiAliasing(uint32_t samples) {
+    Mutable().antiAliasing = samples;
+    return WriteSetting("video", "anti_aliasing", std::to_string(samples));
 }
 
 inline bool SetWidescreen(bool value) {
@@ -1215,6 +1230,18 @@ inline std::string ButtonIcons(std::string fallback = "auto") {
 
 inline bool ShowFps(bool fallback = true) {
     return Get().showFps.value_or(fallback);
+}
+
+// 0 original, 1 smooth, 2 upscaled (aurora_set_texture_mode). NSMBW_TEXTURE_FILTER=<0..2> overrides.
+inline int TextureFilter() {
+    if (const char* env = std::getenv("NSMBW_TEXTURE_FILTER")) return std::atoi(env);
+    const std::string name = Get().textureFilter.value_or("original");
+    return name == "upscaled" ? 2 : name == "smooth" ? 1 : 0;
+}
+// MSAA samples, 1 = off. Only 4 is offered: WebGPU guarantees no other count. NSMBW_MSAA overrides.
+inline uint32_t AntiAliasing() {
+    const char* env = std::getenv("NSMBW_MSAA");
+    return (env ? uint32_t(std::atoi(env)) : Get().antiAliasing.value_or(0)) == 4 ? 4 : 1;
 }
 
 inline bool TextureReplacements(bool fallback = false) {

@@ -493,6 +493,8 @@ bool InitializeAuroraWindow(AuroraInfo& outInfo) {
     // pack could not be turned on until a restart.
     config.allowTextureReplacements = true;
     aurora_set_texture_replacements_enabled(RuntimeConfigFile::TextureReplacements(false));
+    aurora_set_texture_mode(uint32_t(RuntimeConfigFile::TextureFilter()));
+    config.msaa = RuntimeConfigFile::AntiAliasing();
     config.allowTextureDumps = RuntimeConfigFile::TextureReplacements(false) && RuntimeConfigFile::TextureDumps(false);
     // We already own guest memory via Memory::Init() above; don't have aurora allocate its own.
     config.mem1Size = 0;

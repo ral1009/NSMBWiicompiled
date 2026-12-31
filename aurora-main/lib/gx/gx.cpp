@@ -11,6 +11,7 @@
 #include "../gfx/texture.hpp"
 #include "../gfx/texture_convert.hpp"
 #include "../gfx/texture_replacement.hpp"
+#include "../gfx/texture_upscale.hpp"
 #include "gx_fmt.hpp"
 #include "scaled_tile_cache.hpp"
 
@@ -705,8 +706,15 @@ gfx::TextureHandle resolve_static_texture(const GXTexObj_& obj) {
     const u32 dataSize = GXGetTexBufferSize(static_cast<u16>(obj.width()), static_cast<u16>(obj.height()),
                                             obj.format(), obj.has_mips(),
                                             obj.has_mips() ? static_cast<u8>(obj.mip_count() - 1) : 0);
-    handle = gfx::new_static_texture_2d(obj.width(), obj.height(), obj.mip_count(), obj.format(),
-                                        {static_cast<const uint8_t*>(obj.data), dataSize}, false, nameStr);
+    if (canCacheUpload && gfx::texture_upscale::wants(obj)) {
+      handle = gfx::texture_upscale::make(
+          obj, gfx::convert_texture(obj.format(), obj.width(), obj.height(), obj.mip_count(),
+                                    {static_cast<const uint8_t*>(obj.data), dataSize}));
+    }
+    if (!handle) {
+      handle = gfx::new_static_texture_2d(obj.width(), obj.height(), obj.mip_count(), obj.format(),
+                                          {static_cast<const uint8_t*>(obj.data), dataSize}, false, nameStr);
+    }
   }
   if (canCacheUpload) {
     store_cached_texture(obj, handle);
@@ -846,10 +854,15 @@ gfx::TextureHandle resolve_static_palette_texture(const GXTexObj_& obj, const GX
     if (converted.data.empty()) {
       return {};
     }
-    handle =
-        gfx::new_static_texture_2d(obj.width(), obj.height(), obj.mip_count(), GX_TF_RGBA8_PC,
-                                   {converted.data.data(), converted.data.size()}, false, "GX Static Palette Texture");
-    handle->hasArbitraryMips = converted.hasArbitraryMips;
+    if (!obj.no_cache() && can_cache_static_texture_upload(obj) && gfx::texture_upscale::wants(obj)) {
+      handle = gfx::texture_upscale::make(obj, converted);
+    }
+    if (!handle) {
+      handle = gfx::new_static_texture_2d(obj.width(), obj.height(), obj.mip_count(), GX_TF_RGBA8_PC,
+                                          {converted.data.data(), converted.data.size()}, false,
+                                          "GX Static Palette Texture");
+      handle->hasArbitraryMips = converted.hasArbitraryMips;
+    }
   }
   if (!obj.no_cache() && !tlut.no_cache()) {
     store_cached_texture(obj, handle, tlut.tlutObjId, tlut.tlutDataVersion);
@@ -1630,7 +1643,8 @@ void resolve_sampled_textures(const ShaderInfo& info) noexcept {
   // HD texture pack switched on/off from the settings menu: every cached texture may be the wrong
   // one (pack art or original), so resolve everything from scratch.
   static u32 s_seenReplacementRevision = 0;
-  if (const u32 revision = gfx::texture_replacement::revision(); revision != s_seenReplacementRevision) {
+  if (const u32 revision = gfx::texture_replacement::revision() + gfx::texture_upscale::revision();
+      revision != s_seenReplacementRevision) {
     s_seenReplacementRevision = revision;
     drop_all_static_textures();
   }
@@ -2738,7 +2752,13 @@ static bool supports_wgpu_aniso(wgpu::FilterMode magFilter, wgpu::FilterMode min
 
 wgpu::SamplerDescriptor aurora::gfx::TextureBind::get_descriptor() const noexcept {
   auto [minFilter, mipFilter] = wgpu_filter_mode(texObj.min_filter());
-  const auto [magFilter, _] = wgpu_filter_mode(texObj.mag_filter());
+  auto [magFilter, _] = wgpu_filter_mode(texObj.mag_filter());
+  // Some of the game's textures ask for "nearest", which draws hard squares at higher resolutions
+  // (GitHub issue 45). The texture setting's smooth modes filter those too.
+  if (texture_upscale::mode() != texture_upscale::Mode::Original) {
+    magFilter = wgpu::FilterMode::Linear;
+    minFilter = wgpu::FilterMode::Linear;
+  }
   float minLod = texObj.min_lod();
   float maxLod = texObj.max_lod();
   if (ref && ref->isReplacement) {

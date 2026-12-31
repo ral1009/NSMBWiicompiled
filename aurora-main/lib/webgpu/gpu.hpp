@@ -78,6 +78,8 @@ void set_present_source_override(wgpu::BindGroup bindGroup, wgpu::Texture textur
                                  wgpu::TextureFormat format) noexcept;
 void clear_present_source_override() noexcept;
 // TEMPORARY DIAGNOSTIC: NSMBW black-screen isolation. Remove before merging.
+void save_texture_ppm(const wgpu::CommandEncoder& encoder, const wgpu::Texture& tex, uint32_t width, uint32_t height,
+                      const std::string& path);
 void nsmbw_diag_peek_texture(const wgpu::CommandEncoder& encoder, const wgpu::Texture& tex, uint32_t texWidth,
                              uint32_t texHeight, const char* stage);
 void nsmbw_diag_peek_texture_standalone(const wgpu::Texture& tex, uint32_t texWidth, uint32_t texHeight,

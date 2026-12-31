@@ -11,6 +11,7 @@ extern std::atomic<uint64_t> g_finalizeInterpolationMaxNanos;
 #include "gfx/common.hpp"
 #include "gfx/efb_ram_copy.hpp"
 #include "gfx/texture_replacement.hpp"
+#include "gfx/texture_upscale.hpp"
 #include "gx/fifo.hpp"
 #include "gx/shader_info.hpp"
 #include "imgui.hpp"
@@ -2135,6 +2136,9 @@ void aurora_set_log_level(AuroraLogLevel level) { aurora::g_config.logLevel = le
 void aurora_set_pause_on_focus_lost(bool value) { aurora::g_config.pauseOnFocusLost = value; }
 void aurora_set_disable_copy_filter(bool disabled) { aurora::g_config.disableCopyFilter = disabled; }
 bool aurora_get_disable_copy_filter() { return aurora::g_config.disableCopyFilter; }
+void aurora_set_texture_mode(uint32_t mode) {
+  aurora::gfx::texture_upscale::set_mode(static_cast<aurora::gfx::texture_upscale::Mode>(mode > 2 ? 0 : mode));
+}
 void aurora_set_texture_replacements_enabled(bool enabled) {
   aurora::gfx::texture_replacement::set_enabled(enabled);
 }

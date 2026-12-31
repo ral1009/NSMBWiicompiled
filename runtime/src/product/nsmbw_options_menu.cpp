@@ -194,6 +194,10 @@ std::vector<Row> BuildRows(int tab) {
         rows.push_back({T("HD textures"), Kind::Toggle, {}, settings::HdTextures() ? 1 : 0,
                         [](int v) { settings::SetHdTextures(v != 0); }, {},
                         settings::HdTexturesNeedRestart() ? T("Applies after a restart") : ""});
+        rows.push_back({T("Game textures"), Kind::Picker, {T("Original"), T("Smooth"), T("Upscaled")}, settings::TextureFilter(),
+                        [](int v) { settings::SetTextureFilter(v); }, {}, T("HD textures are used first when they are on")});
+        rows.push_back({T("Anti-aliasing"), Kind::Picker, {T("Off"), "4x"}, settings::AntiAliasing() ? 1 : 0,
+                        [](int v) { settings::SetAntiAliasing(v != 0); }, {}, T("Applies after a restart")});
         // Moved here from System (2026-11-30): it changes how the picture looks.
         rows.push_back({T("Copy filter"), Kind::Toggle, {}, settings::CopyFilterDisabled() ? 0 : 1,
                         [](int v) { settings::SetCopyFilterDisabled(v == 0); }});
@@ -1902,7 +1906,9 @@ int32_t TakeSound() noexcept {
 }
 
 void Register() noexcept {
-    settings_overlay::SetProductMenu({&IsOpen, &SetOpen, &HandleEvents, &Draw});
+    settings_overlay::SetProductMenu({&IsOpen, &SetOpen, &HandleEvents, &Draw, []() noexcept {
+        return nsmbw_controls::CurrentContext() == nsmbw_controls::Context::Gameplay;
+    }});
 }
 
 } // namespace nsmbw_options_menu
