@@ -1799,6 +1799,7 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
     }
     mark_pipeline_state_dirty();
     g_gxState.clearVtxSizeCache();
+    g_gxState.vertexLayoutValid.fill(false);
     break;
   }
 
@@ -1819,6 +1820,7 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
     }
     mark_pipeline_state_dirty();
     g_gxState.clearVtxSizeCache();
+    g_gxState.vertexLayoutValid.fill(false);
     break;
   }
 
@@ -1875,6 +1877,7 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
       vf.attrs[GX_VA_TEX0].frac = static_cast<u8>(bp_get(value, 5, 25));
       mark_pipeline_state_dirty();
       g_gxState.clearVtxSizeCache();
+      g_gxState.vertexLayoutValid[fmt] = false;
     }
     // VAT B registers (0x80-0x87)
     else if (addr >= 0x80 && addr <= 0x87) {
@@ -1894,6 +1897,7 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
       // TEX4 frac is in VAT C
       mark_pipeline_state_dirty();
       g_gxState.clearVtxSizeCache();
+      g_gxState.vertexLayoutValid[fmt] = false;
     }
     // VAT C registers (0x90-0x97)
     else if (addr >= 0x90 && addr <= 0x97) {
@@ -1911,6 +1915,7 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
       vf.attrs[GX_VA_TEX7].frac = static_cast<u8>(bp_get(value, 5, 27));
       mark_pipeline_state_dirty();
       g_gxState.clearVtxSizeCache();
+      g_gxState.vertexLayoutValid[fmt] = false;
     }
     // Array base addresses (0xA0-0xAF)
     else if (addr >= 0xA0 && addr <= 0xAF) {
@@ -1924,6 +1929,7 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
         const auto newStride = static_cast<u8>(value);
         if (array.stride != newStride) {
           array.stride = newStride;
+          g_gxState.vertexLayoutValid.fill(false);
           mark_pipeline_state_dirty();
         }
       }
@@ -3258,6 +3264,10 @@ bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
     if (array.data != newData || array.size != arraySize || array.le != le) {
       array.data = newData;
       array.size = arraySize;
+      // Only stride and byte order enter the layout. A new address changes the upload alone.
+      if (array.le != le) {
+        g_gxState.vertexLayoutValid.fill(false);
+      }
       array.le = le;
       // Only drop the cached upload when the backing array actually changes.
       array.cachedRange = {};
